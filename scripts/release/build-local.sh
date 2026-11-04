@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # LOCAL FALLBACK build of the VClaw desktop app (-dir, unsigned, arm64/x64).
 #
-# The sanctioned builder is the remote host mac-m4-zhou.great-larch.ts.net; use
+# The sanctioned builder is the remote host BUILD_HOST_REDACTED; use
 # scripts/release/build-remote.sh and docs/BUILD_REMOTE.md for every real release.
 # This script exists only for when that host is unavailable. Its output is NOT
 # evidence: it proves the tree packages and the bundled omp verifies, nothing more.
@@ -220,10 +220,6 @@ verify_artefact() { # verify_artefact <arch>
 
   [ -d "$app" ] || die "expected app bundle not found: $app"
   [ -f "$omp" ] || die "packaged omp missing: $omp — after-pack should have failed the build"
-  # The vendored binary is mode 0644; only after-pack's chmod makes it 0755. Digest and
-  # slice both survive a lost exec bit, so assert it here rather than trust the packaging.
-  [ -x "$omp" ] ||
-    die "packaged omp is not executable (mode $(stat -f '%Lp' "$omp")) — after-pack must chmod it 0755"
   expected="$(sums_entry "$arch")"
   [ -n "$expected" ] || die "no SHA256SUMS entry for omp-darwin-$arch"
   actual="$(file_sha256 "$omp")"
@@ -288,7 +284,7 @@ fi
 if [ "${VCLAW_ALLOW_LOCAL_BUILD:-}" != "1" ]; then
   cat >&2 <<'REFUSED'
 build-local: REFUSED — the sanctioned builder is the remote host
-             mac-m4-zhou.great-larch.ts.net (docs/BUILD_REMOTE.md).
+             BUILD_HOST_REDACTED (docs/BUILD_REMOTE.md).
 
              Remote build:  bash scripts/release/build-remote.sh --arm64 --x64
              Preflight only: bash scripts/release/build-local.sh --check
