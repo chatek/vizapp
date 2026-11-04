@@ -1,30 +1,8 @@
-# VClaw Desktop
+# VClaw
 
 VClaw is a desktop workspace for [Pi](https://pi.dev/), [OMP](https://github.com/can1357/oh-my-pi), and [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent). It gives all three coding agents the same friendly interface on macOS, Linux, and Windows while leaving each harness in charge of its own models, logins, and saved sessions.
 
 <img width="2234" height="1332" alt="VClaw desktop workspace" src="https://github.com/user-attachments/assets/864ff0e1-71cc-49da-955f-f226710ef890" />
-
-## What the `vizmaster` branch adds
-
-> **Repo lineage (2026-11-15 handover):** chatek/VizApp (new public repo, URL pending public-mirror selection; audit of record in the operator estate) — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15). `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to commit there, and VizApp periodically merges `upstream/vizmaster` to stay current (merge cadence by design, not a submodule). Generic (non-vizmaster) desktop work continues in `vclaw-desktop` `main`. The operator has confirmed vlink features are part of VizApp; rollout collaboration on vlink features beyond the merge cadence is coordinated lane-to-lane as those rollouts happen.
-
-This branch is the long-running **VizMaster member vertical** — a self-contained world that carries the product and the build/publish flow listed below. The generic product lives on `main`, which stays the single long-lived branch for Pi / OMP / Prime Agent users and the only branch the parent repo records; `vizmaster` is related to it only through the pinned-sha snapshot relationship described in [docs/MEMBER_BUILD.md](docs/MEMBER_BUILD.md). Lane ownership is canonical in [docs/BOUNDARIES.md](docs/BOUNDARIES.md).
-
-Relative to `main`, this branch adds — all of it exists only here, not on `main`:
-
-**Product** (profile: [`product/vizmaster.json`](product/vizmaster.json); [docs/PRODUCT_PROFILES.md](docs/PRODUCT_PROFILES.md)):
-
-- A marketplace home, an OMP-only harness menu, and the Catppuccin Mocha theme with its theming infrastructure (`a616c8a`).
-- A `browserHome` migration so the stored browser home page beats the old default, not just the code default (`c49cc37`).
-- Member posture tests pinning the above (`tests/frontend/vizmaster-posture.test.tsx`).
-
-**Build & publish** (full flow: [docs/BUILD.md](docs/BUILD.md) and [docs/RELEASE_FLOW.md](docs/RELEASE_FLOW.md)):
-
-- The validated OMP binary bundled into the app, with after-pack refusal of a drifted binary (`7c4c43c`) and the electron-builder numeric-arch fix (`cabbc52`).
-- The remote-first build flow with a single entry point, `scripts/release/build-remote.sh` (`1b2c62b`), producing an unsigned `.dmg` and `.app` `.zip` per architecture published as one draft (`16871f5`).
-- The member build path: member payload + profile, a pre-packaging assert, and explicit clean-state provenance (`babc937`, with the measured full-sha gate `346127d`/`736b96f`, source-remote provenance `4b0f901`, and the profile-must-match-HEAD refusal `f2b9a0f`).
-- Ruled identity: `VClaw` / `com.vclaw.desktop` with no hand-typed release id (`5ffc361`).
-- The Forgejo publish driver `scripts/release/release-forgejo.sh`, including `--skip-build` for publishing a proven build (`ee212d9` and successors).
 
 ## Three harnesses, one workspace
 
@@ -106,20 +84,17 @@ Ask User and computer control are off by default. You can enable, disable, or re
 
 1. Install Pi, OMP, Prime Agent, or any combination of the three.
 2. Sign in or configure a model provider through each harness's own CLI.
-3. Download VClaw from the [release page](https://forgejo.ruffe-court.ts.net/chatek/vclaw-desktop/releases), or run it from source.
+3. Download VClaw from the [release page](https://vmaker-pi.TAILNET_REDACTED/forgejo/chatek/vclaw-app/releases), or run it from source.
 4. Add a project folder and start a session.
-
-> ★ 2026-11-11 — The Forgejo instance moved from a subpath to the root: `…/forgejo/<org>/<repo>` is now `…/<org>/<repo>` (e.g. `https://forgejo.ruffe-court.ts.net/chatek/vclaw-desktop`). Browser URLs redirect, but **git does not follow the redirect** — update any `origin`/push remote with `git remote set-url` to the new scheme.
 
 VClaw checks common install locations automatically. If a harness is missing, open **Settings → Harness** to refresh detection or choose its executable.
 
-A release provides, per architecture, an unsigned `.dmg` installer and the `.app` `.zip`, both
-built only on the project's macOS build host and named `-unsigned` until a Developer ID exists —
-Gatekeeper needs an override on first launch. `docs/RELEASE_BUILD_HOST.md` is the alternative
-`package.mjs` packaging path on that same host, not the source of the published dmg. Linux and
-Windows packaging recipes live in [FORK.md](FORK.md) but are not published by the release flow
-([docs/RELEASE_FLOW.md](docs/RELEASE_FLOW.md)). Who may ask what of whom, and what a release is
-for the receiving lane, is [docs/BOUNDARIES.md](docs/BOUNDARIES.md).
+A release provides the macOS `.app` zip for both architectures, built only on the project's
+macOS build host and named `-unsigned` until a Developer ID exists — Gatekeeper needs an override
+on first launch. The DMG comes from the separate installer flow
+([docs/RELEASE_BUILD_HOST.md](docs/RELEASE_BUILD_HOST.md)). Linux and Windows packaging recipes
+live in [FORK.md](FORK.md) but are not published by the release flow
+([docs/RELEASE_FLOW.md](docs/RELEASE_FLOW.md)).
 
 Harness provider credentials stay with the harness. Optional voice keys are encrypted with the operating system's secure storage, and local `whisper.cpp` dictation needs no API key.
 
@@ -132,15 +107,6 @@ Harness provider credentials stay with the harness. Optional voice keys are encr
     <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=am-will/gooey-pi&type=date&legend=top-left&sealed_token=Gyqf4f7-dQQMVcOLDzasYvuEMUjpCSlTbbitvVvzi1dyMJRIttzqLWN-D1cijN9r-TqFj2A-ibdETPCeMHGsKGYRJrAzd9VflC7tpdapc0tRiSBi6qrSJQ" />
   </picture>
 </a>
-
-## The `vizmaster` branch
-
-`vizmaster` is a long-running **member-vertical branch** of this repo, kept as its own world. It carries the same generic base as `main` plus member-facing work that `main` deliberately does not carry, because `main` is the generic product:
-
-- **Product features for the member experience** — a marketplace home, an OMP-only harness menu, the Catppuccin Mocha theme and its theming infrastructure, a `browserHome` migration, and member posture tests (`tests/frontend/vizmaster-posture.test.tsx`).
-- **Member build and publish flow** — a bundled OMP binary with an after-pack refusal of a drifted one, per-architecture unsigned `.dmg` + `.app` `.zip` artifacts from `scripts/release/build-remote.sh`, the member build path (`--member`: payload + profile, pre-packaging assert, clean-state provenance), ruled `VClaw` / `com.vclaw.desktop` identity, and the Forgejo publish driver `scripts/release/release-forgejo.sh`.
-
-`main`'s build does not bundle OMP and does not produce member artifacts. The build-flow docs ([docs/BUILD.md](docs/BUILD.md), [docs/BUILD_REMOTE.md](docs/BUILD_REMOTE.md)) exist on both branches, but only the `vizmaster` versions describe the member flow. The branch relationship is described in [docs/MEMBER_BUILD.md](docs/MEMBER_BUILD.md), and lane ownership in `docs/BOUNDARIES.md` on the `vizmaster` branch. The parent repo records only `main` commits, so `main` is the sole integration point.
 
 ## Run from source
 
