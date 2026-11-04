@@ -100,7 +100,7 @@ Every build writes one, next to the zip (arm64 shown; x64 differs only in `arch`
   "schema": 1,
   "builtAt": "2026-11-04T16:15:50Z",
   "host": "BUILD_USER_REDACTED",
-  "source": { "repo": "vclaw-desktop", "branch": "vizmaster", "commit": "cabbc52495bb8174b344599312b2911c50f6a2cd" },
+  "source": { "repo": "vclaw-desktop", "remote": "https://vmaker-pi.TAILNET_REDACTED/forgejo/chatek/vclaw-app", "branch": "vizmaster", "commit": "cabbc52495bb8174b344599312b2911c50f6a2cd" },
   "arch": "arm64",
   "product": { "id": "vclaw", "name": "VClaw", "appId": "com.vclaw.desktop" },
   "artifact": { "file": "VClaw-arm64-app.zip", "bytes": 249687816, "sha256": "e4780cb30a63272a25af02a1f2ab1adb75b7d8d1808cffdce8bd14dab9d3b247" },
@@ -111,6 +111,13 @@ Every build writes one, next to the zip (arm64 shown; x64 differs only in `arch`
 }
 ```
 
+`source.remote` is deliberate: **two repositories carry a `vizmaster` branch** — this checkout's
+`origin` (Forgejo `chatek/vclaw-app`, tip `cabbc52…`) and GitHub `chatek/vclaw-desktop` (tip
+`c49cc37…` per the member lane). A tuple naming only `repo: vclaw-desktop` + sha cannot say which
+record it came from, and a pin against the wrong repo is the stale-artefact class again. The remote
+URL makes the pin self-describing; designating which repo is the record is a lead decision, not a
+driver one.
+
 `build-remote.sh --check` can be run on the receiving side to re-prove a host still matches; the
 digests in `BUILD.json` are the bytes that were actually pulled (zip sha256 is taken on the host
 *before* transfer and re-computed locally after it).
@@ -120,7 +127,7 @@ digests in `BUILD.json` are the bytes that were actually pulled (zip sha256 is t
 | file | written by | contents | meaning |
 |---|---|---|---|
 | `release-remote/<arch>/BUILD.json` (**release**) | this driver, beside the artefact, never inside the app | full 40-char commit, branch, product id/appId, zip bytes+sha256, `omp` digest+slices, electron version, `signing` | what these exact bytes are |
-| `VizMaster.app/Contents/Resources/<MEMBER_ID>/BUILD.json` (**payload**) | the **member** repo: `scripts/build-info.mjs`, copied into the payload by `bundle-vizmaster.mjs` (`bundle:vcclaw`); this build only carries it, and `.github/workflows/release.yml:312-327` asserts it afterwards | eight keys incl. `vizmasterVersion`, `vizmasterCommit`, `vclawVersion`, `vclawCommit`, `builtAt`, `dirty`, `vclawDirty` — **short shas** | which member/vclaw pair the payload was cut from |
+| `VClaw.app/Contents/Resources/product/payload/BUILD.json` (**payload**) | the **member** repo: `scripts/build-info.mjs`, copied into the payload by `bundle-vizmaster.mjs` (`bundle:vcclaw`); this build only carries it, and the mounted-dmg assert in `release.yml` reads it afterwards | eight keys incl. `vizmasterVersion`, `vizmasterCommit`, `vclawVersion`, `vclawCommit`, `builtAt`, `dirty`, `vclawDirty` — **short shas** | which member/vclaw pair the payload was cut from |
 | `~/<Name>/BUILD.json` (**runtime seed**) | the app itself, `writeBuildJson()` in `electron/main/default-project.ts:186-203`, at first-launch project seed; skipped when the installed `release` already matches | `{release, name, seededAt}` merged over keys the payload already carried | which payload release a user's project was seeded from |
 
 Attribution matters: `electron/main/product-profile.ts:55` is the JSDoc on
@@ -273,8 +280,8 @@ at it would ship arm64 Electron. Cross-arch builds get their Electron from `ELEC
 | electron-builder `• file source doesn't exist  from=…/product/profile.active.json` (**warning only**) | the generated profile was never staged | stage `$VCLAW_PROFILE` → `product/profile.active.json` before packaging; otherwise the app has no `resources/product.json` |
 | a failing remote command looks successful — the build exits 0 and the driver carries on | **`tailscale ssh` always returns 0**: `tailscale ssh host -- 'exit 5'` → local `rc=0` | every remote invocation in the driver carries an in-band `__VCLAW_RC__=<n>` marker and reads the status from it; never trust the ssh exit code, and never write a driver without this |
 | driver verifies `release/mac-x64/VClaw.app` and reports `missing …/release/mac-x64/VClaw.app` although the build was green | electron-builder puts x64 in `release/mac`, only non-x64 arches get a suffix | map the dir per arch (`out_dir_for()`); never assume `release/mac-<arch>` |
-| a member build has `product.json` id `vizmaster` but `CFBundleIdentifier com.vclaw.desktop` and a `VClaw.app` bundle | the profile's identity was never passed to electron-builder | pass `--config.productName/--config.appId` from the profile and assert the packaged appId (the driver does) |
-| `lipo: can't open input file …/Contents/MacOS/VClaw` on a member build | the executable is named after `productName` (`VizMaster`), not `VClaw` | derive the executable from `CFBundleExecutable`, never hardcode it |
+| a member build's packaged identity disagrees with `product/vizmaster.json` (the profile says `com.vclaw.desktop`, the package says something else) | the profile's identity was not passed to electron-builder | pass `--config.productName/--config.appId` from the profile and assert the packaged appId (the driver does); `product.json` **id** stays `vizmaster` by design |
+| `lipo: can't open input file …/Contents/MacOS/VClaw` on a member build | the executable is named after the profile's `productName`, not a hardcoded name | derive the executable from `CFBundleExecutable`, never hardcode it |
 | `omp-darwin-x64` missing on the host and an `--x64` build requested | the release set is synced per arch right before that arch builds | the driver syncs it; `--check` reports it as `FAIL omp x64 — missing …` before you spend a build |
 | `Error: bundled omp: no SHA256SUMS entry for omp-darwin-<arch>` | binary present, `SHA256SUMS.txt` stale | re-copy the release set together, never a lone binary |
 | `Error: bundled omp: sha256 mismatch — expected … got …` | truncated/partial transfer | both sides are hashed during sync; a partial reaches `.partial` and never lands |
@@ -301,20 +308,52 @@ member build from this tree — measured, rc=0, 1m06s:
 | `CFBundleIdentifier` | `com.vclaw.desktop` | `app.vizmaster.desktop` |
 | collected zip | `VClaw-arm64-app.zip` | `VizMaster-arm64-app.zip` (249,691,722 B, sha256 `bc3b25054ec5…`) |
 
+> **2026-11-05 operator ruling — the member profile keeps the GENERIC identity.**
+> `product/vizmaster.json` must carry `productName: "VClaw"` / `appId: "com.vclaw.desktop"`. The
+> member build is meant to install **over** a generic install: same userData, one updater channel,
+> in-place upgrade, and the existing `~/VizMaster` workspace preserved. The member row above is the
+> **pre-ruling** measurement; `product.json` id stays `vizmaster` (it names the artifact and the
+> profile), and once the profile change is committed the bundle/executable/`CFBundleIdentifier`
+> become `VClaw.app` / `VClaw` / `com.vclaw.desktop`. `package.mjs` derives exactly the generic
+> build's identity, so the packaged `CFBundleIdentifier` must equal the generic artifact's.
+>
+> **State at the time of writing:** the ruling is applied in the working tree but **not committed**,
+> and this driver builds the *commit* — so a build of the current HEAD still packages the pre-ruling
+> profile (`VizMaster` / `app.vizmaster.desktop`). The driver now refuses that divergence: a profile
+> that differs from HEAD aborts with `product profile … has uncommitted changes, but this build
+> packages the profile committed at <sha>`, and `--check` reports `FAIL profile — … differs from
+> HEAD`. Re-measure the member build once the profile change is committed.
+
+Contract v2 uses ONE payload location: `product/payload`, shipped by the static `extraResources`
+entry and named by `defaultProject.from`. The legacy integrator's `vendor/<member>` +
+`{from: 'vendor/vizmaster', to: 'vizmaster'}` route seeds nothing under this profile (the directory
+exists but is the README placeholder) and is retired — `defaultProject.from` must be
+`product/payload`, and `package.mjs` refuses any other value. The mounted-dmg assert reads
+`Resources/product/payload/BUILD.json`. `defaultProject.version` is checked in as
+`0.0.0+unrendered` and is rendered by `package.mjs` from `product/payload/BUILD.json`'s `release`;
+otherwise one artifact would carry two release ids and the seeded project's `BUILD.json` would name
+a stale one.
+
 The profile's `identity.productName` / `identity.appId` are passed as
 `--config.productName=…` / `--config.appId=…`, exactly as `package.mjs` does, and the driver
 **asserts** the packaged `CFBundleIdentifier` and `product.json` id against the profile — a
 mismatch aborts. Two traps made that assertion earn its keep:
 
-* **Without those flags the payload ships as VClaw.** Measured: `product.json` said `vizmaster`
-  while `CFBundleIdentifier` was still `com.vclaw.desktop` and the bundle was still `VClaw.app` —
-  every gate green, wrong product identity.
-* **App and executable names follow `productName`.** Any hardcoded `VClaw.app` /
-  `Contents/MacOS/VClaw` in a gate breaks a member build (`lipo` on a nonexistent path → the gate
-  fails, which is how this was found). Both are derived now: the bundle from the profile, the
-  executable from `CFBundleExecutable` via `plutil`.
+* **Without those flags the packaged identity silently diverges from the profile.** Pre-ruling
+  measurement: `product.json` said `vizmaster` while `CFBundleIdentifier` was still
+  `com.vclaw.desktop` and the bundle was still `VClaw.app` — every gate green, profile and package
+  disagreeing. The assert compares them, so with the 2026-11-05 generic identity both sides are
+  `com.vclaw.desktop` and the member build intentionally matches the generic artifact.
+* **App and executable names follow `productName`.** A gate that hardcodes a bundle name only works
+  for the profile whose identity matches it: a `VizMaster.app` hardcode broke the pre-ruling member
+  build (`lipo` on a nonexistent path → the gate fails, which is how this was found), and a
+  `VClaw.app` hardcode would break any member that later selects a different `productName`. Both are
+  derived now: the bundle from the profile, the executable from `CFBundleExecutable` via `plutil`.
 
-Only the generic default was proven for x64; the member profile was proven for arm64.
+Only the generic default was proven for x64; the member profile was proven for arm64 **pre-ruling**.
+Post-ruling values follow from the same mechanism (`APP_NAME` from the profile, so the bundle is
+`VClaw.app`, executable `VClaw`, `CFBundleIdentifier com.vclaw.desktop`, `product.json` id still
+`vizmaster`) but are unmeasured until that profile change is committed.
 
 ### What `VCLAW_PROFILE` does **not** do
 
@@ -324,9 +363,17 @@ layout. Measured on the pulled member bundle: `Contents/Resources/` holds
 `Contents/Resources/vizmaster/` and no payload `BUILD.json`. A real member release is the CI
 `member` job (`.github/workflows/release.yml`): checkout the member repo at the pinned 40-hex sha →
 `npm run bundle:<member>` → `npm run integrate:<member> -- --vclaw "$GITHUB_WORKSPACE"` →
-`integrate … --check` → `npm run package:mac -- --member "$MEMBER_ID"`. The **integrate** step is
-what writes the member overlay (`Resources/<MEMBER_ID>/`, payload dist, agent extension) into this
-checkout; a `--dir` build without it cannot satisfy the mounted-dmg assert.
+`integrate … --check` → `npm run package:mac -- --member "$MEMBER_ID" --profile "product/$MEMBER_ID.json"`. The **integrate** step is
+what writes the member overlay into this checkout; contract v2 puts the payload at
+`product/payload` (one location, seeded from `Resources/product/payload`), and the legacy
+`Resources/<MEMBER_ID>/` route is retired.
+
+`package.mjs --member` now fails closed **before** electron-builder when `product/payload/dist`
+is absent, when `product/payload` carries only `README.md`, when the profile's
+`defaultProject.from` is not `product/payload`, or when `product/payload/BUILD.json` has no
+`release` id. A missing or early integrate therefore cannot produce a plausible artifact with no
+member content, and the packaged profile cannot stamp a placeholder release. The mounted-dmg assert
+in `release.yml` then re-checks the same v2 path inside the built dmg.
 
 The payload `BUILD.json` itself is emitted by the **member** repo (`scripts/build-info.mjs`,
 copied in by `bundle-vizmaster.mjs`), and `release.yml` only validates it. The bundler fails
@@ -344,18 +391,52 @@ was run here against a dmg built from this driver's member bundle with a **synth
 | wrong pin | `FAIL: vizmasterCommit 772f4bb is not a prefix of the pinned deadbeef…`, rc=1 |
 | `dirty: true` | `FAIL: artifact carries a dirty build`, rc=1 |
 | payload `BUILD.json` removed | `FAIL: missing vizmaster/BUILD.json in the .app`, rc=1 |
+| `vclawVersion: null` | `FAIL: BUILD.json has empty/non-string values: vclawVersion`, rc=1 |
+| `vclawDirty: "false"` (string, not boolean) | `FAIL: BUILD.json dirty/vclawDirty must be booleans`, rc=1 |
 
 On this driver's real member output (no payload integration) it fails at the last check, which is
 the correct verdict: `--dir` cannot substitute for the member job.
+
+**Measured divergence from `release.yml:320-327`.** Both programs were run on the *same* fixture
+`BUILD.json` (the workflow's inline node program extracted from the YAML and invoked exactly as the
+workflow invokes it: `node -e '<program>' "$BUILD" "$MEMBER_REF" "$SHA"`):
+
+| fixture mutation | `release.yml:320-327` | member assert |
+|---|---|---|
+| all keys valid, pin matches | accepts (`payload pins ok: …`) | `PASS`, rc=0 |
+| `release: ""` | **accepts** | `FAIL: BUILD.json has empty/non-string values: release`, rc=1 |
+| `release` deleted | **accepts** | `FAIL: BUILD.json missing keys: release`, rc=1 |
+| `vclawDirty: "false"` (string) | **accepts** | `FAIL: BUILD.json dirty/vclawDirty must be booleans`, rc=1 |
+| `vclawVersion: null` | rejects (`::error::BUILD.json missing vclawVersion`) | `FAIL: BUILD.json has empty/non-string values: vclawVersion`, rc=1 |
+
+The third row is the one that matters: the in-tree gate tests `dirty === true`, so a payload whose
+dirty flag is the **string** `"false"` passes a gate meant to refuse dirty builds. It is latent
+today (the member emitter writes real booleans), but any second producer that stringifies the field
+walks through. Do not "simplify" the stricter assert to match `:320`.
 
 **Member-repo source of truth.** Measured 2026-11-05: the Forgejo mirror `chatek/vizmaster` is at
 `a77a74ef` (2026-10-26) while GitHub and the local working tree are at `800a9e5` (2026-11-05) —
 ten days stale. A payload cut from the mirror would carry a stamp naming code that is not there,
 so mirror reads are NOT-EVIDENCE for a pin until the sync is fixed.
 
-Separately, as of 2026-11-05 the workflow runs those bundle/integrate steps but sets no `VCLAW_SRC` anywhere
-(`grep VCLAW_SRC` → no matches), so whatever produces the `vclawVersion`/`vclawCommit` keys must be
-given it, or those keys come out unknown.
+The workflow now emits that provenance itself: between `Install member dependencies` and
+`Bundle the member payload at the pinned sha` it runs, with `working-directory: member`,
+
+```
+VCLAW_SRC="$GITHUB_WORKSPACE" node scripts/build-info.mjs --out app/build
+```
+
+Emitted **before** integrate on purpose: `build-info` reads the vclaw checkout's tracked state, and
+integrate deliberately dirties it, so a later emitter would stamp `vclawDirty: true` and the
+mounted-dmg assert would reject the artifact. After the dmg is verified, the member job copies that
+payload `BUILD.json` beside the dmg (`release/mac/<arch>/BUILD.json`), adds it to `SHA256SUMS`, and
+uploads it — so the handoff directory carries the vclaw sha under named keys
+(`vclawCommit`/`vclawVersion`) instead of requiring it to be inferred from the artifact tuple's
+ordering. The same job then publishes that directory to the public staging prefix
+`vclaw-desktop/member/<member>/<release>/<vclaw-sha>/<arch>/` (dmg, zip, `BUILD.json`,
+`SHA256SUMS`, `tuple.json`) with `scripts/release/publish-member-staging.mjs`: the prefix is
+append-only (an existing key is refused), and a dirty `BUILD.json` is a refusal, so the tuple can
+only say clean. See `RELEASE_HOSTING.md` §"Member handoff staging".
 
 ## x64 on an arm64 host
 
