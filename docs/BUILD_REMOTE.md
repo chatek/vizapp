@@ -85,6 +85,14 @@ the proven sequence below; pulls every artefact with digests verified both sides
 `release-remote/win/BUILD.json` (same provenance shape as the mac flow). The VM is left
 running — it is an on-demand build host, and shutting it down is a human decision.
 
+**Member payload gate (measured 2026-11-15):** the branch's `product/profile.json` is the
+vizmaster member profile, so `package.mjs` refuses to package without an integrated
+`product/payload/dist` (the v2 carrier gate, `1e96cda`). The first proven run (`160c431`)
+predates that gate — a bare QA build of today's tree needs the member payload integrated
+first (the member repo's `bundle-vizmaster.mjs` + `integrate-vcclaw.mjs`, now the VizApp
+lane's flow). The driver stops at that gate by design: it enforces the carrier's own
+member-content rule rather than packaging an empty seed.
+
 The sequence the driver runs (kept here as the reference and for manual recovery):
 
 ```powershell
