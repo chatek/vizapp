@@ -188,7 +188,7 @@ A product profile is:
   "defaultProject": { "name": "VizMaster", "from": "product/payload", "to": "~/VizMaster", "version": "0.0.0+unrendered" } }
 ```
 
-> **Repo lineage (2026-11-15 handover):** [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git)
+> **Repo lineage (2026-11-15 handover):** chatek/VizApp (new public repo, URL pending public-mirror selection; audit of record in the operator estate)
 > — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked
 > from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15).
 > `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to

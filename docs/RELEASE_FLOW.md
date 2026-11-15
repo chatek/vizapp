@@ -18,7 +18,7 @@ that moves it.
 > its own world, kept as-is; `main` remains the generic product and the only branch the parent
 > repo records. The paragraphs below are kept as dated history.
 
-> **Repo lineage (2026-11-15 handover):** [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git)
+> **Repo lineage (2026-11-15 handover):** chatek/VizApp (new public repo, URL pending public-mirror selection; audit of record in the operator estate)
 > — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked
 > from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15).
 > `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to

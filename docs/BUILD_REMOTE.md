@@ -1,7 +1,7 @@
 # Remote build — VClaw desktop, `electron-builder --mac dmg zip` flow
 
 > **2026-11-15 handover:** the vizmaster member flow described here moved to
-> [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main` (forked from this
+> chatek/VizApp (new public repo, URL pending public-mirror selection) `main` (forked from this
 > repo's `vizmaster` at `8e6cc94`); this page remains the historical procedure for this repo.
 
 The macOS app is built **only** on `chance@mac-m4-zhou.great-larch.ts.net`; a local

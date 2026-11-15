@@ -1,7 +1,7 @@
 # Producing a VClaw desktop installer (`.dmg`/`.zip`, macOS)
 
 > **2026-11-15 handover:** the vizmaster member vertical's build and git flow moved to
-> [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main`; this page remains
+> chatek/VizApp (new public repo, URL pending public-mirror selection) `main`; this page remains
 > the historical procedure for this repo.
 
 **Where this fits:** the flows and the artefact-of-record rule are in [BUILD.md](BUILD.md).

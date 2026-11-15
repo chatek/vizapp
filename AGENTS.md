@@ -30,7 +30,7 @@ macOS builds and installer packaging have one entry point; start at [`docs/BUILD
   are marked `unsigned` and default to draft.
 - `main` is the only long-lived branch; `origin/vizmaster` is legacy and retiring.
   **2026-11-15 handover:** the vizmaster (member-app) lineage moved to
-  [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main` (forked from this
+  chatek/VizApp (new public repo, URL pending public-mirror selection) `main` (forked from this
   repo's `vizmaster` at `8e6cc94`); this repo's `vizmaster` branch rests for member work and
   remains the host side for `vlink/` (the vlink lane commits here; VizApp merges
   `upstream/vizmaster` by cadence, not a submodule). Generic desktop work continues on `main`.

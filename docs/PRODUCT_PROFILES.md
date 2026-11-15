@@ -1,7 +1,7 @@
 # Product profiles — one desktop app, several products
 
 > **2026-11-15 handover:** the vizmaster member vertical's build and git flow moved to
-> [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main`; the profile
+> chatek/VizApp (new public repo, URL pending public-mirror selection) `main`; the profile
 > mechanism documented here is generic and unchanged.
 
 Status: **implemented** (2026-11-01). Sections 1–3 are the analysis that produced it; section 11

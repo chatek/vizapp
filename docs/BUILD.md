@@ -1,7 +1,7 @@
 # Building VClaw desktop
 
 > **2026-11-15 handover:** the vizmaster member vertical's build and git flow moved to
-> [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main`; the generic build
+> chatek/VizApp (new public repo, URL pending public-mirror selection) `main`; the generic build
 > flow documented here is unchanged.
 
 **Remote is primary; local is a fallback.** Every macOS artefact of record is built on the
