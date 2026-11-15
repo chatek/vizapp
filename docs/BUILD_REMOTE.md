@@ -66,7 +66,26 @@ the only machine that can produce them. Measured 2026-11-13:
 | DNS | estate servers (119.29.29.29, 8.8.8.8, 223.5.5.5, 8.8.4.4) on the Ethernet adapter; Tailscale adapter keeps MagicDNS |
 | network caveat | outbound CDN throughput is poor (~100 KB/s class to Microsoft/herdr.dev); stage large payloads via the LAN/tailnet (measured: ISO 9.1 GB at ~110 MB/s via ct17 rsync) |
 
-**Windows build procedure (PROVEN 2026-11-13/14 — first full run, QA, commit `160c431`):**
+**Windows build procedure — the driver (2026-11-15):** `scripts/release/build-remote-win.sh`
+is the Windows counterpart of `build-remote.sh` and the sanctioned entry point. From the
+workstation:
+
+```bash
+bash scripts/release/build-remote-win.sh --check   # bring the VM up + read-only preflight
+bash scripts/release/build-remote-win.sh           # full x64 QA build
+```
+
+The driver: starts the `win11` domain on `ct18` when it is shut off (or wakes it from
+`pmsuspended` — the sleep trap, measured twice) and waits for ssh; asserts every documented
+trap BEFORE a cycle is spent (pinned node 24.15.0, standby-timeout-ac = 0, VCRUNTIME140.dll,
+core.autocrlf off, clone present); syncs the exact workstation HEAD **from Forgejo** (the
+guest cannot reach github.com — push first, the driver refuses an unpushed commit); streams
+`omp-windows-x64.exe` from the vendor release set with dual-side digest verification; runs
+the proven sequence below; pulls every artefact with digests verified both sides; and emits
+`release-remote/win/BUILD.json` (same provenance shape as the mac flow). The VM is left
+running — it is an on-demand build host, and shutting it down is a human decision.
+
+The sequence the driver runs (kept here as the reference and for manual recovery):
 
 ```powershell
 # 0. prerequisites (one-time): see the toolchain notes below
@@ -85,7 +104,13 @@ node scripts/release/package.mjs --qa --platform win --arch x64 --skip-verify
 
 **First-run artefacts (2026-11-13T19:50Z):** `VClaw-1.1.17-x64.exe` 124,480,048 B
 sha256 `d4132931…e9029546`, plus appx/msix/zip/latest.yml — pulled to the workstation
-`build/` with digests verified both sides.
+`build/` with digests verified both sides. ★ 2026-11-15: artefact names now carry the
+platform segment (`VClaw-<version>-win-x64.exe`) — package.mjs's derived name, package.json
+and prepare-github-release.mjs agree on it; the first-run names above are the historical
+measurement. Also 2026-11-15: the Windows build bundles the OMP harness
+(`omp-windows-x64.exe` from the vendor release set → `resources/harness/bin/omp.exe`,
+digest-verified by after-pack) — previously a mac-only extraResource, though the binary
+was already in the pinned release set and `harness.ts` expected it on win32.
 
 **Windows traps (all measured, each cost a cycle):**
 1. **node version is load-bearing:** system node 26 LTS fails native modules with

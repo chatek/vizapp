@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { isAbsolute, join, normalize, posix, resolve, sep } from 'node:path'
 import type { HarnessId, ProductProfileSummary } from '../../src/types/api'
 
 /**
@@ -148,8 +148,14 @@ function validateDefaultProject(value: unknown, harnesses: readonly HarnessId[])
   // `from` is a Resources-relative directory: absolute paths and `..` would let a profile
   // name anything on disk, which is a build defect (or worse) rather than a variant.
   if (isAbsolute(from)) throw new ProductProfileError('defaultProject.from', `must be relative to Resources, got ${from}`)
-  const normalized = normalize(from)
-  if (normalized === '.' || normalized.startsWith('..') || normalized.split(sep).includes('..')) {
+  // Normalize with BOTH separators accepted but ALWAYS return the canonical forward-slash
+  // form: on win32, normalize() would rewrite 'product/payload' to 'product\payload',
+  // silently mutating the profile so every later equality check against the v2 convention
+  // ('product/payload') fails on Windows while passing on mac/linux (measured 2026-11-15 —
+  // the first proven Windows run predates the v2 payload check). posix.normalize keeps
+  // forward slashes on every platform, and `..` detection splits on both separators below.
+  const normalized = posix.normalize(from)
+  if (normalized === '.' || normalized.startsWith('..') || normalized.split('/').includes('..') || normalized.split('\\').includes('..')) {
     throw new ProductProfileError('defaultProject.from', `must stay inside Resources, got ${from}`)
   }
 

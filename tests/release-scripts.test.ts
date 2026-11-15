@@ -1277,6 +1277,25 @@ describe('GitHub Release publication', () => {
       'latest-linux.yml',
     ])
     expect(() => parseReleasePlatforms('mac,mac')).toThrow(/duplicates/)
+  })
+
+  test('the Windows artifact name agrees across package.json, package.mjs derivation and the release asset list', () => {
+    // The 2026-11-15 review found a three-way mismatch: package.mjs derived
+    // VClaw-<version>-x64.exe while package.json and this asset list expected
+    // the platform segment. prepare-github-release would not find the files.
+    const buildConfig = readFileSync('package.json', 'utf8')
+    expect(buildConfig).toContain('"artifactName": "${productName}-${version}-win-${arch}.${ext}"')
+    // package.mjs derives the name for --config.<platform>.artifactName; assert the
+    // derivation logic textually (it is a template literal in the script).
+    const packageMjs = readFileSync('scripts/release/package.mjs', 'utf8')
+    expect(packageMjs).toContain("platform === 'win' ? '-win' : ''")
+    // And the asset list the release prep looks for:
+    expect(expectedGitHubReleaseAssets('0.2.0', ['win'])).toContain('VClaw-0.2.0-win-x64.exe')
+    expect(expectedGitHubReleaseAssets('0.2.0', ['win'])).toContain('VClaw-0.2.0-win-x64.zip')
+  })
+
+  test('rejects duplicate or unsupported platform sets', () => {
+    expect(() => parseReleasePlatforms('mac,mac')).toThrow(/duplicates/)
     expect(() => parseReleasePlatforms('mac,android')).toThrow(/Unsupported/)
   })
 

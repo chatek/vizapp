@@ -186,6 +186,12 @@
         "appx"
       ],
       "artifactName": "${productName}-${version}-win-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "../vendors/oh-my-pi/releases/v18.16.0/omp-windows-${arch}.exe",
+          "to": "harness/bin/omp.exe"
+        }
+      ],
       "icon": "assets/icon.png",
       "asarUnpack": [
         "**/node_modules/node-pty/prebuilds/win32-${arch}/pty.node",
