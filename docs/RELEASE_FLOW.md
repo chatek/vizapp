@@ -18,6 +18,16 @@ that moves it.
 > its own world, kept as-is; `main` remains the generic product and the only branch the parent
 > repo records. The paragraphs below are kept as dated history.
 
+> **Repo lineage (2026-11-15 handover):** [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git)
+> — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked
+> from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15).
+> `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to
+> commit there, and VizApp periodically merges `upstream/vizmaster` to stay current (merge
+> cadence by design, not a submodule). Generic (non-vizmaster) desktop work continues in
+> `vclaw-desktop` `main`. The operator has confirmed vlink features are part of VizApp;
+> rollout collaboration on vlink features beyond the merge cadence is coordinated
+> lane-to-lane as those rollouts happen.
+
 **`main` is the single long-lived branch.** The generic product is whatever `main` packages.
 A member vertical is not a branch of this repo: the member rides `main` at a **pinned commit**
 and expresses its branding as a product profile (`product/<member>.json`, `FORK.md`), not as

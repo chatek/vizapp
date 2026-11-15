@@ -6,6 +6,8 @@ VClaw is a desktop workspace for [Pi](https://pi.dev/), [OMP](https://github.com
 
 ## What the `vizmaster` branch adds
 
+> **Repo lineage (2026-11-15 handover):** [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15). `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to commit there, and VizApp periodically merges `upstream/vizmaster` to stay current (merge cadence by design, not a submodule). Generic (non-vizmaster) desktop work continues in `vclaw-desktop` `main`. The operator has confirmed vlink features are part of VizApp; rollout collaboration on vlink features beyond the merge cadence is coordinated lane-to-lane as those rollouts happen.
+
 This branch is the long-running **VizMaster member vertical** — a self-contained world that carries the product and the build/publish flow listed below. The generic product lives on `main`, which stays the single long-lived branch for Pi / OMP / Prime Agent users and the only branch the parent repo records; `vizmaster` is related to it only through the pinned-sha snapshot relationship described in [docs/MEMBER_BUILD.md](docs/MEMBER_BUILD.md). Lane ownership is canonical in [docs/BOUNDARIES.md](docs/BOUNDARIES.md).
 
 Relative to `main`, this branch adds — all of it exists only here, not on `main`:

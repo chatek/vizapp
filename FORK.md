@@ -188,6 +188,16 @@ A product profile is:
   "defaultProject": { "name": "VizMaster", "from": "product/payload", "to": "~/VizMaster", "version": "0.0.0+unrendered" } }
 ```
 
+> **Repo lineage (2026-11-15 handover):** [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git)
+> — branch `main` — is the authoritative repo for the vizmaster (member-app) lineage, forked
+> from `vclaw-desktop` `vizmaster` at `8e6cc94` (first merge to `32c13f6` landed 2026-11-15).
+> `vclaw-desktop` `vizmaster` remains the host side for `vlink/`; the vlink lane continues to
+> commit there, and VizApp periodically merges `upstream/vizmaster` to stay current (merge
+> cadence by design, not a submodule). Generic (non-vizmaster) desktop work continues in
+> `vclaw-desktop` `main`. The operator has confirmed vlink features are part of VizApp;
+> rollout collaboration on vlink features beyond the merge cadence is coordinated
+> lane-to-lane as those rollouts happen.
+
 The member keeps the generic identity (`com.vclaw.desktop` / `VClaw`) by operator ruling
 (2026-11-05) so it upgrades in place over a generic install and shares one userData directory and
 updater channel. `version` is a placeholder: `package.mjs` renders the payload's release id from

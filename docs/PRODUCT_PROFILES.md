@@ -1,5 +1,9 @@
 # Product profiles — one desktop app, several products
 
+> **2026-11-15 handover:** the vizmaster member vertical's build and git flow moved to
+> [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main`; the profile
+> mechanism documented here is generic and unchanged.
+
 Status: **implemented** (2026-11-01). Sections 1–3 are the analysis that produced it; section 11
 records what actually landed and where the implementation had to differ from the sketch. Raised by the operator after
 using the arm64 build: the shipped app offers three harnesses where the product wants one, and a

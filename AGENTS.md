@@ -29,6 +29,11 @@ macOS builds and installer packaging have one entry point; start at [`docs/BUILD
 - **Nobody signs today** (0 codesigning identities on the host and the workstation). Releases
   are marked `unsigned` and default to draft.
 - `main` is the only long-lived branch; `origin/vizmaster` is legacy and retiring.
+  **2026-11-15 handover:** the vizmaster (member-app) lineage moved to
+  [VizApp](https://forgejo.ruffe-court.ts.net/chatek/VizApp.git) `main` (forked from this
+  repo's `vizmaster` at `8e6cc94`); this repo's `vizmaster` branch rests for member work and
+  remains the host side for `vlink/` (the vlink lane commits here; VizApp merges
+  `upstream/vizmaster` by cadence, not a submodule). Generic desktop work continues on `main`.
 - **The handoff is a published Forgejo release URL on `chatek/vclaw-desktop`**, and this repo's
   responsibility ends there. Lane ownership, what a lane may ask of another, and the
   anti-patterns are [`docs/BOUNDARIES.md`](docs/BOUNDARIES.md) — read it before describing any
