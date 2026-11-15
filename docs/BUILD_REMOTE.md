@@ -136,6 +136,12 @@ was already in the pinned release set and `harness.ts` expected it on win32.
    `node_modules/node-pty/deps/winpty/src/winpty.gyp` (LOCAL-ONLY edits; prebuilts are
    NAPI-stable, non-Spectre build is fine for QA). The proper fix upstream is to stop
    force-rebuilding node-pty (it ships prebuilts — see daintree #4145 for the analysis).
+   ★ CORRECTED 2026-11-16 (measured on the vanilla-main build): `npm ci --ignore-scripts`
+   does NOT avoid this — `package.mjs` → electron-builder → `@electron/rebuild` rebuilds
+   node-pty REGARDLESS, so the gyp patch must be applied AFTER npm ci on every build.
+   The vanilla-main driver (`build-remote-win.sh`, commit 114bf703) automates this in its
+   build body; this retroactively explains why the first manual build needed the patches
+   despite the ignore-scripts note above.
 5. **`verify-vendor-patches.mjs` portability:** needs `npm.cmd` + `spawnSync … shell:true`
    on win32 (two local patches; upstream-worthy).
 6. **Windows sleep suspends the VM mid-build** (`pmsuspended` at the hypervisor, twice):
