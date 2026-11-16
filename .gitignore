@@ -50,19 +50,3 @@ product/profile.active.json
 !/product/payload/skills/**
 !/product/payload/code/
 !/product/payload/code/**
-# The vizshow dashboard payload layout (2026-11-16): authored content tracked,
-# integrator build output (dist/) stays ignored — regenerated per build.
-!/product/payload/BUILD.json
-!/product/payload/src/
-!/product/payload/src/**
-!/product/payload/index.html
-!/product/payload/package.json
-!/product/payload/package-lock.json
-!/product/payload/tsconfig.json
-!/product/payload/vite.config.ts
-!/product/payload/vite.vizshow.config.ts
-!/product/payload/VIZSHOW.md
-!/product/payload/START_HERE.md
-!/product/payload/LECTURE_notes.md
-!/product/payload/LICENSE
-!/product/payload/SECURITY.md
