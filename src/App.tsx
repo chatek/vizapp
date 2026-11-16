@@ -479,7 +479,7 @@ export default function App() {
   // Play-streams delta 1 (login-jump, D5): when the desktop gains its vclaw identity
   // (the operator's 'app login' — the inbox spool appears), the Browser pane jumps to
   // the play surface. TWO LOGINS BY DESIGN: this jump does NOT carry a web session —
-  // the pane arrives empty and runs the landing's Authelia sign-in once (D5); the play
+  // the pane arrives empty and runs the landing's Autentico sign-in once (D5); the play
   // shell then reads that same-origin session. Fired only on the no-identity → identity
   // transition, once per app run, so a re-derive or spool refresh never re-navigates.
   useEffect(() => {
