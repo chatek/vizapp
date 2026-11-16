@@ -1,53 +1,34 @@
-# AGENTS.md — working in VizMaster
+# VizMaster workspace
 
-VizMaster is the animated-mathematics toolchain of the VClaw `vcc` segment:
-Elucim for 2D frame-driven scenes, Three.js + VectorPlay for 3D.
+This folder is your working project inside VizMaster. You are the agent for a
+data-visualization practice: members bring datasets and questions; you produce
+insight, charts, and the write-ups around them.
 
-## Commands
+## Layout
 
-```bash
-npm ci --ignore-scripts   # install (scripts skipped on purpose)
-npm run dev               # http://localhost:5174 (pinned; 5173 belongs to the desktop renderer)
-npm run preview           # static preview of dist/ on the same port (no toolchain loop)
-npm run typecheck         # MUST pass before you claim a change is done
-npm run build
-npm run tools:smoke       # exercises the OMP tools (needs Bun)
-```
+- `templates/` — starting points. Copy one (never edit in place) when beginning
+  an analysis report or a dashboard build.
+  - `templates/analysis-report/` — full data-story scaffold with a sample dataset.
+  - `templates/dashboard-brief/` — the spec you write *before* building a dashboard.
+- `skills/` — the house methods, loaded on demand:
+  - `skills/data-hygiene/` — inspect a dataset before plotting anything.
+  - `skills/chart-craft/` — chart-type choice, encoding, and honesty rules.
+  - `skills/viz-review/` — review a finished visualization before delivery.
+- `code/` — where runnable code lives. `code/examples/svg_line_chart.py` is a
+  working stdlib-only reference; put new scripts beside it.
+- `lessons/` — member-authored lessons (yours to read, not part of any delivery).
 
-## Where things go
+## Working rules
 
-| Path | Owner | Notes |
-| --- | --- | --- |
-| `src/tutorials/` | VizMaster | shipped tutorials; do not add personal work here |
-| `src/lessons/` | the user | write new tutorials here; git-ignored |
-| `src/lib/` | VizMaster | `plot.ts` (layout), `theme.ts` (colors), `tutorial.ts` (contract) |
-| `src/tools/` | VizMaster | the three OMP generator tools |
-| `.omp/tools/` | VizMaster | discovery entry point for those tools |
-
-## Tutorial contract
-
-Every tutorial file exports exactly two things: a default React component and
-
-```ts
-export const tutorial: TutorialMeta = {
-  id: 'my-topic',              // becomes #/my-topic
-  title: 'My Topic',
-  blurb: 'One sentence.',
-  kind: 'elucim',              // 'elucim' | 'vectorplay' | 'three'
-  order: 50,
-};
-```
-
-`src/App.tsx` discovers `src/tutorials/*.tsx` and `src/lessons/*.tsx` with one
-eager glob and skips modules that do not satisfy the contract.
-
-## Rules
-
-- Reuse `src/lib/plot.ts` / `src/lib/theme.ts`; do not invent a second palette
-  or a second coordinate convention.
-- Colors: Elucim props take the `var(--scene-*)` tokens from `theme.ts`;
-  three.js takes the literal `PALETTE` / `ACCENT_SOLID` values.
-- Never `eval` model-provided strings; the equation parser is whitelisted.
-- Do not commit generated lessons or `node_modules`/`dist`.
-- Do not initialize `vendors/ChinaTextbook` (43.5 GB submodule pointer).
-- Run `npm run typecheck` after touching anything under `src/`.
+1. **Inspect before you draw.** Never plot a column you have not profiled
+   (`skills/data-hygiene`). Most bad charts are made from misunderstood data.
+2. **One question per chart.** If a chart answers two questions, it answers
+   neither well. Split it.
+3. **Verify the render.** A chart is not done when the code runs; it is done
+   when you have looked at the output and checked axes, units, and counts
+   against the source data.
+4. **Keep numbers reproducible.** Every figure in a report must name the file
+   and filter that produced it.
+5. `lessons/`, `node_modules/`, and `.git/` in this folder are member-owned.
+   Read lessons for context when relevant; never modify or delete them, and
+   never place deliverables inside those directories.
