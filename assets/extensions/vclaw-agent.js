@@ -3002,7 +3002,7 @@ var require_nkeys = __commonJS({
     exports.createAccount = createAccount;
     exports.createUser = createUser2;
     exports.createCluster = createCluster;
-    exports.createServer = createServer;
+    exports.createServer = createServer3;
     exports.createCurve = createCurve;
     exports.fromPublic = fromPublic5;
     exports.fromCurveSeed = fromCurveSeed;
@@ -3030,7 +3030,7 @@ var require_nkeys = __commonJS({
     function createCluster() {
       return createPair(Prefix.Cluster);
     }
-    function createServer() {
+    function createServer3() {
       return createPair(Prefix.Server);
     }
     function createCurve() {
@@ -5088,7 +5088,7 @@ var require_parser = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.cc = exports.State = exports.Parser = exports.Kind = void 0;
-    exports.describe = describe;
+    exports.describe = describe2;
     var denobuffer_1 = require_denobuffer();
     var encoders_1 = require_encoders();
     exports.Kind = {
@@ -5099,7 +5099,7 @@ var require_parser = __commonJS({
       PING: 4,
       PONG: 5
     };
-    function describe(e) {
+    function describe2(e) {
       let ks;
       let data = "";
       switch (e.kind) {
@@ -8557,7 +8557,7 @@ var require_ws_transport = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.WsTransport = void 0;
     exports.wsUrlParseFn = wsUrlParseFn;
-    exports.wsconnect = wsconnect;
+    exports.wsconnect = wsconnect2;
     var util_1 = require_util2();
     var transport_1 = require_transport();
     var options_1 = require_options();
@@ -8816,7 +8816,7 @@ var require_ws_transport = __commonJS({
       }
       return `${protocol}//${host}:${port}${path3}${search}`;
     }
-    function wsconnect(opts = {}) {
+    function wsconnect2(opts = {}) {
       (0, transport_1.setTransportFactory)({
         defaultPort: 443,
         urlParseFn: wsUrlParseFn,
@@ -10773,7 +10773,7 @@ var require_jsmconsumer_api = __commonJS({
         const subj = `${this.prefix}.CONSUMER.UNPIN.${stream}.${name}`;
         return this._request(subj, { group });
       }
-      async reset(stream, name, seq2) {
+      async reset(stream, name, seq) {
         (0, jsutil_1.validateStreamName)(stream);
         (0, jsutil_1.validateDurableName)(name);
         const nci = this.nc;
@@ -10781,11 +10781,11 @@ var require_jsmconsumer_api = __commonJS({
         if (!ok) {
           throw new Error(`consumer reset requires server ${min}`);
         }
-        if (typeof seq2 === "number" && (!Number.isInteger(seq2) || seq2 < 0)) {
+        if (typeof seq === "number" && (!Number.isInteger(seq) || seq < 0)) {
           throw internal_1.InvalidArgumentError.format("seq", "must be a non-negative integer");
         }
         const subj = `${this.prefix}.CONSUMER.RESET.${stream}.${name}`;
-        const body = typeof seq2 === "number" ? { seq: seq2 } : void 0;
+        const body = typeof seq === "number" ? { seq } : void 0;
         const r = await this._request(subj, body);
         return r;
       }
@@ -12314,11 +12314,11 @@ var require_jsmstream_api = __commonJS({
       getMessage(query) {
         return this.api.getMessage(this.name, query);
       }
-      deleteMessage(seq2, erase = true) {
-        return this.api.deleteMessage(this.name, seq2, erase);
+      deleteMessage(seq, erase = true) {
+        return this.api.deleteMessage(this.name, seq, erase);
       }
-      resetConsumer(name, seq2) {
-        return new jsmconsumer_api_1.ConsumerAPIImpl(this.api.nc, this.api.opts).reset(this.name, name, seq2);
+      resetConsumer(name, seq) {
+        return new jsmconsumer_api_1.ConsumerAPIImpl(this.api.nc, this.api.opts).reset(this.name, name, seq);
       }
     };
     exports.StreamImpl = StreamImpl;
@@ -12486,8 +12486,8 @@ var require_jsmstream_api = __commonJS({
       }
       async purge(name, opts) {
         if (opts) {
-          const { keep, seq: seq2 } = opts;
-          if (typeof keep === "number" && typeof seq2 === "number") {
+          const { keep, seq } = opts;
+          if (typeof keep === "number" && typeof seq === "number") {
             throw internal_1.InvalidArgumentError.format(["keep", "seq"], "are mutually exclusive");
           }
         }
@@ -12495,9 +12495,9 @@ var require_jsmstream_api = __commonJS({
         const v = await this._request(`${this.prefix}.STREAM.PURGE.${name}`, opts);
         return v;
       }
-      async deleteMessage(stream, seq2, erase = true) {
+      async deleteMessage(stream, seq, erase = true) {
         (0, jsutil_1.validateStreamName)(stream);
-        const dr = { seq: seq2 };
+        const dr = { seq };
         if (!erase) {
           dr.no_erase = true;
         }
@@ -12949,9 +12949,9 @@ var require_jsm_direct = __commonJS({
         const sm = await this.api.getMessage(this.stream, {
           seq: this.cursor.last + 1
         });
-        const seq2 = sm?.seq;
-        if (seq2) {
-          this.cursor.last = seq2;
+        const seq = sm?.seq;
+        if (seq) {
+          this.cursor.last = seq;
         }
         return sm;
       }
@@ -13300,11 +13300,11 @@ var require_jsclient = __commonJS({
           headers: opts.headers,
           timeout: opts.timeout || 0
         });
-        const ack2 = r.json();
-        if (ack2.count !== this.count) {
+        const ack = r.json();
+        if (ack.count !== this.count) {
           throw new Error("batch didn't contain number of published messages");
         }
-        return ack2;
+        return ack;
       }
     };
     exports.BatchPublisherImpl = BatchPublisherImpl;
@@ -13360,8 +13360,8 @@ var require_jsclient = __commonJS({
           callback: (err2, msg) => this.route(err2, msg)
         });
       }
-      replyFor(op, seq2) {
-        return `${this.inboxPrefix}.${this.batch}.${this.initialFlow}.${this.gapMode}.${seq2}.${op}.$FI`;
+      replyFor(op, seq) {
+        return `${this.inboxPrefix}.${this.batch}.${this.initialFlow}.${this.gapMode}.${seq}.${op}.$FI`;
       }
       start(payload, opts) {
         this.seq = 1;
@@ -13390,10 +13390,10 @@ var require_jsclient = __commonJS({
           return;
         }
         if ("batch" in data && typeof data.batch === "string") {
-          const ack2 = data;
+          const ack = data;
           const e = this.pending.get(m.subject);
           if (e && (e.op === FastIngestOp.Final || e.op === FastIngestOp.EOB)) {
-            e.deferred.resolve(ack2);
+            e.deferred.resolve(ack);
             this.pending.delete(m.subject);
           }
           for (const [, entry] of this.pending) {
@@ -13405,7 +13405,7 @@ var require_jsclient = __commonJS({
           }
           this.pending.clear();
           this.resolveStart();
-          this.closedDeferred.resolve(ack2);
+          this.closedDeferred.resolve(ack);
           this.closed = true;
           this.gapIter?.stop();
           this.sub.unsubscribe();
@@ -14662,49 +14662,79 @@ function env(name) {
 
 // src/lib/store.ts
 var import_nkeys = __toESM(require_mod(), 1);
-import { readFile, writeFile, mkdir, unlink, copyFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, unlink, copyFile, open, rename, stat } from "node:fs/promises";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
+
+// src/paths.ts
 import { homedir } from "node:os";
 import { join } from "node:path";
+function vclawHome() {
+  return env("HOME");
+}
+function vclawPath(...parts) {
+  const home = vclawHome();
+  return home ? join(home, ...parts) : join(homedir(), ".vclaw", ...parts);
+}
+function pearsPath(...parts) {
+  const home = vclawHome();
+  return home ? join(home, "pears", ...parts) : join(homedir(), ".vclaw", "pears", ...parts);
+}
+function piA2aDir() {
+  const home = vclawHome();
+  return home ? join(home, "pi-a2a") : join(homedir(), ".config", "pi-a2a");
+}
+function vclawConfigDir() {
+  const override = env("CREDS_DIR");
+  if (override) return override;
+  const home = vclawHome();
+  return home ? join(home, "config") : join(homedir(), ".config", "vclaw");
+}
+function ompAgentDir() {
+  return join(homedir(), process.env.PI_CONFIG_DIR ?? ".omp", "agent");
+}
+
+// src/lib/store.ts
 function credsDirOverride() {
   return env("CREDS_DIR");
 }
-function vclawConfigDir() {
-  return credsDirOverride() || join(homedir(), ".config", "vclaw");
-}
 function legacyConfigDir() {
-  return credsDirOverride() || join(homedir(), ".config", "vchat");
+  return credsDirOverride() || join2(homedir2(), ".config", "vchat");
 }
 function legacyDirRoot() {
-  return credsDirOverride() || join(homedir(), ".vchat");
+  return credsDirOverride() || join2(homedir2(), ".vchat");
 }
 function credentialsFile() {
-  return join(vclawConfigDir(), "credentials.json");
+  return join2(vclawConfigDir(), "credentials.json");
 }
 function legacyConfigCredentialsFile() {
-  return join(legacyConfigDir(), "credentials.json");
+  return join2(legacyConfigDir(), "credentials.json");
 }
 function legacyCredentialsFile() {
-  return join(legacyDirRoot(), "credentials.json");
+  return join2(legacyDirRoot(), "credentials.json");
 }
 function configFile() {
-  return join(vclawConfigDir(), "config.json");
+  return join2(vclawConfigDir(), "config.json");
 }
 function legacyConfigFile() {
-  return join(legacyConfigDir(), "config.json");
+  return join2(legacyConfigDir(), "config.json");
 }
 function legacyRootConfigFile() {
-  return join(legacyDirRoot(), "config.json");
+  return join2(legacyDirRoot(), "config.json");
 }
 function credentialDisplayPath() {
   const override = credsDirOverride();
-  return override ? join(override, "credentials.json") : "~/.config/vclaw/credentials.json";
+  if (override) return join2(override, "credentials.json");
+  const home = vclawHome();
+  if (home) return join2(home, "config", "credentials.json");
+  return "~/.config/vclaw/credentials.json";
 }
 function pendingFlagPaths() {
   return [
-    join(vclawConfigDir(), ".pending"),
-    join(legacyConfigDir(), ".pending"),
-    join(legacyDirRoot(), ".pending")
+    join2(vclawConfigDir(), ".pending"),
+    join2(legacyConfigDir(), ".pending"),
+    join2(legacyDirRoot(), ".pending")
   ];
 }
 function configFilePaths() {
@@ -14752,13 +14782,22 @@ async function writePendingFlag(nkey) {
   await writeFile(pendingFlagPaths()[0], nkey, { encoding: "utf-8", mode: 384 });
   enforceSecretMode(pendingFlagPaths()[0]);
 }
-async function clearPendingFlag() {
-  for (const f of pendingFlagPaths()) {
+async function removeFiles(files) {
+  const removed = [];
+  const failed = [];
+  for (const f of new Set(files)) {
     try {
       await unlink(f);
-    } catch {
+      removed.push(f);
+    } catch (e) {
+      if (e.code === "ENOENT") continue;
+      failed.push({ path: f, error: e instanceof Error ? e.message : String(e) });
     }
   }
+  return { removed, failed };
+}
+async function clearPendingFlag() {
+  return removeFiles(pendingFlagPaths());
 }
 async function loadCredentials() {
   for (const f of [credentialsFile(), legacyConfigCredentialsFile(), legacyCredentialsFile()]) {
@@ -14783,26 +14822,38 @@ function validateStoredCredentials(creds) {
   }
   return creds;
 }
+async function writeSecretAtomic(file, content) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  let fh;
+  try {
+    fh = await open(tmp, "w", 384);
+    await fh.writeFile(content, "utf-8");
+    await fh.sync();
+    await fh.close();
+    fh = void 0;
+    await rename(tmp, file);
+  } catch (e) {
+    if (fh) await fh.close().catch(() => void 0);
+    await unlink(tmp).catch(() => void 0);
+    throw e;
+  }
+  enforceSecretMode(file);
+  const mode = (await stat(file)).mode & 511;
+  if ((mode & 63) !== 0) {
+    throw new Error(`credentials at ${file} are group/world accessible (mode ${mode.toString(8)})`);
+  }
+}
 async function saveCredentials(creds) {
   if (!existsSync(vclawConfigDir())) {
     await mkdir(vclawConfigDir(), { recursive: true });
   }
-  await writeFile(credentialsFile(), JSON.stringify(creds, null, 2), {
-    encoding: "utf-8",
-    mode: 384
-  });
-  enforceSecretMode(credentialsFile());
+  await writeSecretAtomic(credentialsFile(), JSON.stringify(creds, null, 2));
 }
 function credentialFileTiers() {
   return [credentialsFile(), legacyConfigCredentialsFile(), legacyCredentialsFile()];
 }
 async function clearCredentials() {
-  for (const f of [credentialsFile(), legacyConfigCredentialsFile(), legacyCredentialsFile()]) {
-    try {
-      await unlink(f);
-    } catch {
-    }
-  }
+  return removeFiles(credentialFileTiers());
 }
 async function backupCredentials() {
   const tiers = [
@@ -14813,7 +14864,7 @@ async function backupCredentials() {
   const live = tiers.find(([file]) => existsSync(file));
   if (!live) return null;
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const backupPath = join(live[1], `credentials.json.bak-${stamp}`);
+  const backupPath = join2(live[1], `credentials.json.bak-${stamp}`);
   await copyFile(live[0], backupPath);
   enforceSecretMode(backupPath);
   return backupPath;
@@ -14825,17 +14876,24 @@ function credentialsPath() {
 // src/mcp/redact.ts
 var SEED_PATTERN = /\bS[A-Z2-7]{57}\b/g;
 var PROOF_QUERY_PATTERN = /(\?|&)proof=[A-Za-z0-9._~\-]+/g;
+var URL_USERINFO_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
+var AUTH_CREDENTIAL_PATTERN = /\b(Bearer|Basic)[ \t]+\S+/gi;
 function redactSecrets(text) {
   return text.replace(SEED_PATTERN, "S\u2026REDACTED_SEED");
 }
+function redactUrl(text) {
+  return redactSecrets(text).replace(URL_USERINFO_PATTERN, "$1***@");
+}
+function redactDetail(text) {
+  return redactUrl(text).replace(AUTH_CREDENTIAL_PATTERN, "$1 ***");
+}
 function redactError(text) {
-  return redactSecrets(text).replace(PROOF_QUERY_PATTERN, (_m, p1) => `${p1}proof=REDACTED`);
+  return redactDetail(text).replace(PROOF_QUERY_PATTERN, (_m, p1) => `${p1}proof=REDACTED`);
 }
 
 // src/vclaw/state.ts
-import { readFileSync as readFileSync4, readdirSync as readdirSync2, statSync } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { join as join3 } from "node:path";
+import { readFileSync as readFileSync4, readdirSync as readdirSync2, statSync as statSync2 } from "node:fs";
+import { join as join4 } from "node:path";
 
 // src/net/p2p/status.ts
 import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync2 } from "node:fs";
@@ -14848,7 +14906,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import os from "node:os";
 import { connect as netConnect } from "node:net";
 import { existsSync as existsSync2, mkdirSync, unlinkSync } from "node:fs";
 
@@ -15368,7 +15425,7 @@ function resolveSidecarDir(fromModuleUrl = import.meta.url) {
   if (override && existsSync2(path.join(override, "dist", "main.js"))) return override;
   const here = path.dirname(fileURLToPath(fromModuleUrl));
   const candidates = [
-    path.join(os.homedir(), ".vclaw", "pears", "sidecar"),
+    pearsPath("sidecar"),
     path.join(here, "sidecar"),
     path.join(here, "pears-sidecar"),
     path.resolve(here, "../../net/p2p/sidecar")
@@ -15390,10 +15447,10 @@ function resolveNodeBinary() {
   return null;
 }
 function resolveHelperSocketPath() {
-  return process.env.PEARS_HELPER_SOCK || path.join(os.homedir(), ".vclaw", "pears", "helper.sock");
+  return process.env.PEARS_HELPER_SOCK || pearsPath("helper.sock");
 }
 function resolveHelperStoreDir() {
-  return process.env.PEARS_HELPER_STORE_DIR || path.join(os.homedir(), ".vclaw", "pears", "store");
+  return process.env.PEARS_HELPER_STORE_DIR || pearsPath("store");
 }
 
 // src/net/p2p/status.ts
@@ -15489,19 +15546,35 @@ async function pearsStatus(opts = {}) {
 }
 
 // src/vclaw/inbox-store.ts
-import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync as existsSync4,
+  mkdirSync as mkdirSync2,
+  openSync,
+  readFileSync as readFileSync3,
+  renameSync,
+  statSync,
+  unlinkSync as unlinkSync2,
+  writeFileSync
+} from "node:fs";
 import { createHash as createHash3 } from "node:crypto";
-import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 var MAX_LINES = 2e3;
+var LOCK_WAIT_MS = 1500;
+var LOCK_RETRY_MS = 5;
+var LOCK_STALE_MS = 1e4;
 function inboxDir() {
-  return join2(homedir2(), ".vclaw", "inbox");
+  return vclawPath("inbox");
 }
 function spoolPath(tenant, self2) {
-  return join2(inboxDir(), `${tenant}__${self2.slice(0, 8)}.jsonl`);
+  return join3(inboxDir(), `${tenant}__${self2.slice(0, 8)}.jsonl`);
 }
 function readSetPath(tenant, self2) {
-  return join2(inboxDir(), `${tenant}__${self2.slice(0, 8)}.read.json`);
+  return join3(inboxDir(), `${tenant}__${self2.slice(0, 8)}.read.json`);
+}
+function lockPath(tenant, self2) {
+  return `${spoolPath(tenant, self2)}.lock`;
 }
 function dedupeKey(r) {
   return r.id && r.id.length > 0 ? `id:${r.id}` : `d:${r.digest}`;
@@ -15523,26 +15596,88 @@ function writeSet(tenant, self2, set) {
   writeFileSync(tmp, JSON.stringify([...set]), { mode: 384 });
   renameSync(tmp, readSetPath(tenant, self2));
 }
-function appendFor(tenant, self2, rec) {
-  mkdirSync2(inboxDir(), { recursive: true });
-  const existing = readAll(tenant, self2);
-  const key = dedupeKey(rec);
-  if (existing.some((r) => dedupeKey(r) === key)) return false;
-  const seq2 = existing.reduce((m, r) => Math.max(m, r.seq ?? 0), 0) + 1;
-  appendFileSync(spoolPath(tenant, self2), JSON.stringify({ ...rec, seq: seq2 }) + "\n", { mode: 384 });
-  return true;
-}
-function readAll(tenant, self2) {
-  if (!existsSync4(spoolPath(tenant, self2))) return [];
+function parseRecords(text) {
   const out = [];
-  for (const line of readFileSync3(spoolPath(tenant, self2), "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      out.push(JSON.parse(line));
+      const parsed = JSON.parse(line);
+      if (parsed !== null && typeof parsed === "object") out.push(parsed);
     } catch {
     }
   }
   return out;
+}
+function dedupeRecords(records) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const r of records) {
+    const key = dedupeKey(r);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function withSpoolLock(tenant, self2, fn) {
+  mkdirSync2(inboxDir(), { recursive: true });
+  const path3 = lockPath(tenant, self2);
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let fd;
+  for (; ; ) {
+    try {
+      fd = openSync(path3, "wx", 384);
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - statSync(path3).mtimeMs > LOCK_STALE_MS) {
+          unlinkSync2(path3);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `inbox spool is locked by another writer (${path3}) \u2014 no record was written; retry`
+        );
+      }
+      sleepSync(LOCK_RETRY_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+    }
+    try {
+      unlinkSync2(path3);
+    } catch {
+    }
+  }
+}
+function readAllRaw(tenant, self2) {
+  if (!existsSync4(spoolPath(tenant, self2))) return [];
+  return parseRecords(readFileSync3(spoolPath(tenant, self2), "utf8"));
+}
+function appendFor(tenant, self2, rec) {
+  return withSpoolLock(tenant, self2, () => {
+    const existing = readAllRaw(tenant, self2);
+    const key = dedupeKey(rec);
+    if (existing.some((r) => dedupeKey(r) === key)) return false;
+    const seq = existing.reduce((m, r) => Math.max(m, r.seq ?? 0), 0) + 1;
+    appendFileSync(spoolPath(tenant, self2), JSON.stringify({ ...rec, seq }) + "\n", { mode: 384 });
+    return true;
+  });
+}
+function readAll(tenant, self2) {
+  return dedupeRecords(readAllRaw(tenant, self2));
 }
 function rows(tenant, self2) {
   const seen = readSet(tenant, self2);
@@ -15563,26 +15698,44 @@ function markRead(tenant, self2, keys) {
   return flipped;
 }
 function prune(tenant, self2) {
-  const all = readAll(tenant, self2);
-  if (all.length <= MAX_LINES) return 0;
+  try {
+    return withSpoolLock(tenant, self2, () => pruneLocked(tenant, self2));
+  } catch {
+    return 0;
+  }
+}
+function pruneLocked(tenant, self2) {
+  const file = spoolPath(tenant, self2);
+  if (!existsSync4(file)) return 0;
+  const snapshot = parseRecords(readFileSync3(file, "utf8"));
+  if (snapshot.length <= MAX_LINES) return 0;
   const seen = readSet(tenant, self2);
-  const unread = all.filter((r) => !seen.has(dedupeKey(r)));
+  const unread = snapshot.filter((r) => !seen.has(dedupeKey(r)));
   const budget = MAX_LINES - unread.length;
   if (budget <= 0) return 0;
-  const readKept = all.filter((r) => seen.has(dedupeKey(r))).slice(-budget);
+  const readKept = snapshot.filter((r) => seen.has(dedupeKey(r))).slice(-budget);
   const keep = new Set([...unread, ...readKept].map((r) => dedupeKey(r)));
-  const kept = all.filter((r) => keep.has(dedupeKey(r)));
-  if (kept.length === all.length) return 0;
-  writeFileSync(spoolPath(tenant, self2), kept.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 384 });
-  return all.length - kept.length;
+  const kept = dedupeRecords(snapshot.filter((r) => keep.has(dedupeKey(r))));
+  if (kept.length === snapshot.length) return 0;
+  const currentText = readFileSync3(file, "utf8");
+  if (currentText.length > 0 && !currentText.endsWith("\n")) return 0;
+  const current = parseRecords(currentText);
+  if (current.length < snapshot.length) return 0;
+  const snapshotKeys = new Set(snapshot.map((r) => dedupeKey(r)));
+  const late = current.filter((r) => !snapshotKeys.has(dedupeKey(r)));
+  const merged = dedupeRecords([...kept, ...late]);
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, merged.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 384 });
+  renameSync(tmp, file);
+  return snapshot.length - kept.length;
 }
 
 // src/vclaw/state.ts
-var SITE_CONF = () => join3(homedir3(), ".config", "pi-a2a", "nats-ipc.conf");
-var OMP_DIR = () => join3(homedir3(), ".omp", "agent");
+var SITE_CONF = () => join4(piA2aDir(), "nats-ipc.conf");
+var OMP_DIR = () => ompAgentDir();
 function safeStat(p) {
   try {
-    const s = statSync(p);
+    const s = statSync2(p);
     return { exists: true, mtimeMs: s.mtimeMs };
   } catch {
     return { exists: false };
@@ -15652,7 +15805,7 @@ function readPeers() {
   })();
   for (const f of files) {
     if (!f.startsWith("roster.") || !f.endsWith(".json")) continue;
-    const p = join3(dir, f);
+    const p = join4(dir, f);
     try {
       const raw = JSON.parse(readFileSync4(p, "utf8"));
       for (const [id, v] of Object.entries(raw)) {
@@ -15674,7 +15827,7 @@ function readPeers() {
   for (const f of files) {
     if (!f.startsWith("cross_buddies.") || !f.endsWith(".json")) continue;
     try {
-      const ids = JSON.parse(readFileSync4(join3(dir, f), "utf8"));
+      const ids = JSON.parse(readFileSync4(join4(dir, f), "utf8"));
       if (!Array.isArray(ids)) continue;
       for (const id of ids) {
         if (typeof id !== "string") continue;
@@ -15719,11 +15872,11 @@ function readInbox(self2) {
     if (self8 && !f.endsWith(`__${self8}.jsonl`)) continue;
     files += 1;
     try {
-      const p = join3(dir, f);
-      bytes += statSync(p).size;
+      const p = join4(dir, f);
+      bytes += statSync2(p).size;
       const read = /* @__PURE__ */ new Set();
       try {
-        const raw = JSON.parse(readFileSync4(join3(dir, f.replace(/\.jsonl$/, ".read.json")), "utf8"));
+        const raw = JSON.parse(readFileSync4(join4(dir, f.replace(/\.jsonl$/, ".read.json")), "utf8"));
         if (Array.isArray(raw)) {
           for (const k of raw) if (typeof k === "string") read.add(k);
         }
@@ -15749,10 +15902,9 @@ function readInbox(self2) {
 }
 
 // src/vclaw/verbs/provider.ts
-import { chmodSync as chmodSync2, existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { chmodSync as chmodSync2, existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { homedir as homedir4 } from "node:os";
-import { dirname, join as join4 } from "node:path";
+import { dirname, join as join5 } from "node:path";
 
 // src/vclaw/render.ts
 function kv(pairs) {
@@ -15771,13 +15923,13 @@ function table(headers, rows2) {
 
 // src/vclaw/verbs/provider.ts
 function ompModelsPath() {
-  return join4(process.env.HOME || homedir4(), ".omp", "agent", "models.yml");
+  return join5(ompAgentDir(), "models.yml");
 }
 function ompConfigPath() {
-  return join4(process.env.HOME || homedir4(), ".omp", "agent", "config.yml");
+  return join5(ompAgentDir(), "config.yml");
 }
 function vclawProvidersPath() {
-  return join4(env("CREDS_DIR") || join4(process.env.HOME || homedir4(), ".config", "vclaw"), "providers.yml");
+  return join5(vclawConfigDir(), "providers.yml");
 }
 function stripComment(text) {
   let quote = null;
@@ -16018,7 +16170,7 @@ function renderVclawProviders(state) {
 `;
 }
 function writeAtomic(file, content) {
-  const mode = existsSync5(file) ? statSync2(file).mode & 511 : 384;
+  const mode = existsSync5(file) ? statSync3(file).mode & 511 : 384;
   mkdirSync3(dirname(file), { recursive: true, mode: 448 });
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync2(tmp, content, { mode });
@@ -16626,26 +16778,32 @@ async function collectChecks() {
       id: "claim",
       ok: !cloud.credentials.present || !cloud.pendingClaim,
       detail: !cloud.credentials.present ? "n/a \u2014 no identity yet" : cloud.pendingClaim ? "claim pending browser approval" : "approved",
-      ...cloud.credentials.present && cloud.pendingClaim ? { fix: "vclaw-agent status  # then approve in the browser" } : {}
+      ...cloud.credentials.present && cloud.pendingClaim ? { fix: "vclaw-agent vclaw status  # then approve in the browser" } : {}
     },
     {
       id: "cloud-config",
       ok: Boolean(cloud.config.server),
       detail: cloud.config.server ? `server ${cloud.config.server}` : "config has no server",
-      fix: "set `server` in ~/.config/vclaw/config.json (vclaw connect lands in roadmap D)"
+      // Every fix must be a RUNNABLE command of the shape `vclaw-agent vclaw
+      // <verb> …` (review §3: the failing branch once prescribed
+      // `vclaw-agent status`, and prose is not runnable at all). `status --deep`
+      // is the read-only probe that reports this surface; the host action that
+      // actually settles it follows after `#`, the convention this file already
+      // uses for `status  # then approve in the browser`.
+      fix: "vclaw-agent vclaw status --deep  # set `server` in ~/.config/vclaw/config.json (vclaw connect lands in roadmap D)"
     },
     ...providerChecks(),
     {
       id: "site-fabric",
       ok: site.present && site.tokenPresent,
       detail: !site.present ? `no ${site.configPath}` : site.tokenPresent ? `token in ${site.configPath}` : "config has no token",
-      fix: "start a NATS server with ~/.config/pi-a2a/nats-ipc.conf"
+      fix: "vclaw-agent vclaw status --deep  # start a NATS server with ~/.config/pi-a2a/nats-ipc.conf"
     },
     {
       id: "tier-p",
       ok: pears.available,
       detail: pears.available ? `helper ${pears.helper ?? "?"}` : pears.detail ?? "unavailable",
-      fix: "vclaw-agent pears status --deep"
+      fix: "vclaw-agent vclaw status --deep  # the tier P row names what the deep probe found"
     }
   ];
   return checks;
@@ -16896,7 +17054,14 @@ function lifecycleExitClass(endpoint, failure) {
     case "presence":
       if (status === 403) return 4;
       return 3;
+    case "token":
+      if (status === 403) return 4;
+      return 3;
   }
+}
+function formatTokenExp(exp) {
+  if (exp === null || !Number.isFinite(exp) || exp < 0 || exp > 864e10) return "unknown";
+  return new Date(exp * 1e3).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 function isMuxRouteAbsent404(r) {
   if (r.ok || r.status !== 404) return false;
@@ -17080,7 +17245,9 @@ var VgateClient = class {
    *     server canonicalizes (E1) and answers `retired` in canonical U-form.
    *   - body {reason, confirm:true} — the server rejects confirm:false with
    *     400 confirm_required; the CLI mirrors the destructiveness.
-   *   - auth: Authorization: Bearer <Authelia id_token> (the steward path).
+   *   - auth: Authorization: Bearer <IdP id_token> (the steward path; legacy
+   *     name "Authelia id_token" — the live IdP is Autentico since the
+   *     2026-11-11 cutover, vgate validates via internal/auth/autentico.go).
    *     The token is a bearer credential: never logged, never in argv
    *     (O37/O44 class) — the caller passes it in, sourced from env.
    */
@@ -17176,14 +17343,17 @@ async function beginSignup(opts = {}) {
       );
     }
   }
-  if (pending && opts.forceDiscard) await clearPendingFlag();
   const resume = pending && opts.force && !opts.forceDiscard;
   const keypair = resume && existing?.seed ? await keypairFromSeed(existing.seed) : await generateNkeyPair();
   const base64urlPub = Buffer.from(keypair.rawPublicKey).toString("base64url");
   const name = opts.name || existing?.name || `agent-${keypair.hexPublicKey.slice(0, 8)}`;
-  const client = new VgateClient();
+  const client = new VgateClient(configuredVgateUrl());
   const intro = await client.introduceAgent({ nkey_public: base64urlPub, name });
   const sessionId = intro.session_id || intro.agent_id || "";
+  if (!sessionId) {
+    throw new Error("introduce answered 200 without a session_id \u2014 nothing was written locally");
+  }
+  if (pending && opts.forceDiscard) await clearPendingFlag();
   await saveCredentials({
     seed: keypair.seed,
     public_key: keypair.publicKey,
@@ -17209,7 +17379,7 @@ function mintClaimProof(keypair, base64urlPub, challenge) {
   if (!challenge) return "";
   try {
     const proof = buildApproveProofForKeypair(keypair, challenge, { expiresInSeconds: 24 * 3600 });
-    checkApproveProofLocally(proof, [keypair.publicKey, base64urlPub], challenge);
+    if (checkApproveProofLocally(proof, [keypair.publicKey, base64urlPub], challenge) !== null) return "";
     return proof;
   } catch {
     return "";
@@ -17302,7 +17472,7 @@ async function completeSignup(claim) {
   const creds = await loadCredentials();
   if (!creds) throw new Error("credentials disappeared between begin and complete");
   const steward = claim.steward ?? creds.steward ?? "unknown";
-  await saveCredentials({ ...creds, steward });
+  await saveCredentials({ ...creds, steward, claim_status: "approved" });
   await clearPendingFlag();
   return { steward };
 }
@@ -24491,7 +24661,7 @@ function sanitizeToken(s) {
 // src/version.ts
 import { readFileSync as readFileSync6 } from "node:fs";
 function sdkVersion() {
-  const stamped = "1.5.0";
+  const stamped = "2.0.0";
   if (stamped) return stamped;
   try {
     const pkg = JSON.parse(
@@ -24876,10 +25046,10 @@ function pickConversationId(...candidates) {
   }
   return uuidv7();
 }
-function observeSeq(conversationId, seq2) {
-  if (typeof seq2 !== "number" || !Number.isFinite(seq2) || seq2 <= 0) return;
+function observeSeq(conversationId, seq) {
+  if (typeof seq !== "number" || !Number.isFinite(seq) || seq <= 0) return;
   const cur = counters.get(conversationId) ?? 0;
-  if (seq2 > cur) counters.set(conversationId, Math.floor(seq2));
+  if (seq > cur) counters.set(conversationId, Math.floor(seq));
 }
 function nextSeq(conversationId) {
   const n = (counters.get(conversationId) ?? 0) + 1;
@@ -24890,8 +25060,8 @@ function inboundIdentity(frame) {
   const conversationId = pickConversationId(frame.conversationId);
   const messageId = nonEmptyString(frame.messageId) ?? uuidv7();
   observeSeq(conversationId, frame.seq);
-  const seq2 = typeof frame.seq === "number" && Number.isFinite(frame.seq) && frame.seq > 0 ? Math.floor(frame.seq) : nextSeq(conversationId);
-  return { conversationId, messageId, seq: seq2 };
+  const seq = typeof frame.seq === "number" && Number.isFinite(frame.seq) && frame.seq > 0 ? Math.floor(frame.seq) : nextSeq(conversationId);
+  return { conversationId, messageId, seq };
 }
 function replyIdentity(parent) {
   return {
@@ -24953,8 +25123,8 @@ function subA2A(nc, identity, handler) {
           seq: req.a2a?.seq
         });
         if (msg.reply) {
-          const ack2 = { type: "status", data: "ack", ...replyIdentity(conversation) };
-          t.publish(msg.reply, enc2.encode(JSON.stringify(ack2)));
+          const ack = { type: "status", data: "ack", ...replyIdentity(conversation) };
+          t.publish(msg.reply, enc2.encode(JSON.stringify(ack)));
         }
         console.log(`[a2a] from ${req.from?.nkey || "?"}: ${req.prompt?.slice(0, 120)}`);
         if (replySubject) {
@@ -25055,6 +25225,9 @@ async function fetchNatsUserJWTOnce(vgateUrl, nkeyPublic, seed) {
   if (!data.access_token) throw new Error("token endpoint returned no access_token");
   return data.access_token;
 }
+function isWebsocketUrl(url) {
+  return /^wss?:\/\//i.test(url.trim());
+}
 async function connectViaJWT(natsUrl, tokenProvider, seed, name) {
   const { jwtAuthenticator } = await Promise.resolve().then(() => __toESM(require_mod4(), 1));
   const opts = {
@@ -25074,7 +25247,7 @@ async function connectViaJWT(natsUrl, tokenProvider, seed, name) {
     pingInterval: 1e4
   };
   if (name) opts.name = name;
-  const conn = await (0, import_transport_node2.connect)(opts);
+  const conn = isWebsocketUrl(natsUrl) ? await (0, import_nats_core2.wsconnect)(opts) : await (0, import_transport_node2.connect)(opts);
   void conn.closed().then((err2) => {
     if (err2) {
       console.error(
@@ -25101,7 +25274,7 @@ var b64urlJson = (segment) => {
   }
 };
 function scopeFromJwt(jwt) {
-  const out = { tenant: "default", self: "", segment: "default" };
+  const out = { self: "" };
   const payload = b64urlJson(jwt.split(".")[1] ?? "");
   const nats = payload?.nats ?? {};
   const allow = Array.isArray(nats.sub?.allow) ? nats.sub.allow : [];
@@ -25132,6 +25305,11 @@ function classifyFabricError(e) {
   }
   return new VclawError(3, message);
 }
+function isBrokerRefusal(e) {
+  const name = e instanceof Error ? e.name : "";
+  const message = e instanceof Error ? e.message : String(e);
+  return /PermissionViolationError|AuthorizationError|UserAuthenticationExpiredError/i.test(name) || /permissions? violation|authorization violation|authentication expired/i.test(message);
+}
 async function openFabric() {
   const creds = await loadCredentials();
   if (!creds?.public_key || !creds?.seed) throw new VclawError(4, "no identity on this host \u2014 run `vclaw-agent vclaw signup` first");
@@ -25143,17 +25321,489 @@ async function openFabric() {
     jwt = await fetchNatsUserJWT(vgate, creds.public_key, creds.seed);
   } catch (e) {
     const err2 = classifyFabricError(e);
-    throw err2.code === 4 ? err2 : new VclawError(3, `cannot reach the gateway at ${vgate} \u2014 ${err2.message}`);
+    if (err2.code === 4) {
+      throw new VclawError(4, redactDetail(err2.message));
+    }
+    throw new VclawError(3, `cannot reach the gateway at ${redactUrl(vgate)} \u2014 ${redactDetail(err2.message)}`);
   }
   const scope = scopeFromJwt(jwt);
-  if (!scope.self) throw new VclawError(4, "this identity's JWT grants no a2a mailbox \u2014 the claim may not be active yet");
+  if (!scope.tenant || !scope.self) {
+    throw new VclawError(4, "this identity's JWT grants no a2a mailbox \u2014 the claim may not be active yet");
+  }
   let nc;
   try {
     nc = await connectViaJWT(server, () => jwt, creds.seed, "vclaw-fabric");
   } catch (e) {
-    throw new VclawError(3, `cannot reach the fabric at ${server}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new VclawError(
+      3,
+      `cannot reach the fabric at ${redactUrl(server)}: ${redactDetail(e instanceof Error ? e.message : String(e))}`
+    );
   }
-  return { ...scope, nc, jwt, close: async () => void await nc.close().catch(() => void 0) };
+  return { ...scope, tenant: scope.tenant, nc, jwt, close: async () => void await nc.close().catch(() => void 0) };
+}
+
+// src/vclaw/human-auth.ts
+import { createHash as createHash4, createPublicKey, randomBytes as randomBytes2, timingSafeEqual, verify } from "node:crypto";
+import { createServer } from "node:net";
+var OIDC_ISSUER = "https://auth.vclawhub.com";
+var OIDC_ISSUER_FALLBACK = `${OIDC_ISSUER}/oauth2`;
+var OIDC_CLIENT_ID_DEFAULT = "vclaw-agent-sdk";
+var OIDC_SCOPES = "openid profile email groups offline_access";
+var OIDC_DISCOVERY_URI = `${OIDC_ISSUER}/.well-known/openid-configuration`;
+var FALLBACK_ENDPOINTS = {
+  authorization: `${OIDC_ISSUER}/oauth2/authorize`,
+  token: `${OIDC_ISSUER}/oauth2/token`,
+  jwks: `${OIDC_ISSUER}/oauth2/.well-known/jwks.json`
+};
+var discoveryCache = null;
+async function oidcEndpoints(fetchImpl) {
+  if (discoveryCache && Date.now() - discoveryCache.fetchedAt < 36e5) {
+    const d = discoveryCache.doc;
+    return { authorization: d.authorization_endpoint, token: d.token_endpoint, jwks: d.jwks_uri };
+  }
+  try {
+    const r = await fetchImpl(OIDC_DISCOVERY_URI, { headers: { accept: "application/json" } });
+    if (!r.ok) throw new Error(`discovery ${r.status}`);
+    const doc = await r.json();
+    if (!doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
+      throw new Error("discovery doc missing endpoints");
+    }
+    discoveryCache = {
+      fetchedAt: Date.now(),
+      doc: {
+        issuer: typeof doc.issuer === "string" && doc.issuer.length > 0 ? doc.issuer : OIDC_ISSUER_FALLBACK,
+        authorization_endpoint: doc.authorization_endpoint,
+        token_endpoint: doc.token_endpoint,
+        jwks_uri: doc.jwks_uri
+      }
+    };
+    return { authorization: doc.authorization_endpoint, token: doc.token_endpoint, jwks: doc.jwks_uri };
+  } catch {
+    return FALLBACK_ENDPOINTS;
+  }
+}
+async function expectedIssuer(fetchImpl) {
+  const cached = discoveryCache;
+  if (cached !== null) return cached.doc.issuer;
+  await oidcEndpoints(fetchImpl);
+  const after = discoveryCache;
+  return after?.doc.issuer ?? OIDC_ISSUER_FALLBACK;
+}
+var REFRESH_WINDOW_MS = 6e4;
+var CLOCK_SKEW_MS = 6e4;
+var JWKS_TTL_MS = 5 * 6e4;
+var PENDING_TTL_MS = 10 * 6e4;
+var REQUEST_TIMEOUT_MS = 2e4;
+var SESSION_TTL_S = 24 * 60 * 60;
+function signinClientId() {
+  return env("SIGNIN_CLIENT_ID") ?? OIDC_CLIENT_ID_DEFAULT;
+}
+var HumanAuthError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+    this.name = "HumanAuthError";
+  }
+};
+var ReauthRequiredError = class extends HumanAuthError {
+  constructor(reason) {
+    super("reauth_required", `sign-in expired and could not be renewed: ${reason}`);
+  }
+};
+async function beginHumanSignIn() {
+  const verifier = randomBytes2(32).toString("base64url");
+  const challenge = createHash4("sha256").update(verifier).digest("base64url");
+  const state = randomBytes2(32).toString("base64url");
+  const nonce = randomBytes2(32).toString("base64url");
+  const port = Number(process.env.VCLAW_SIGNIN_PORT ?? 41720);
+  const redirectUri = `http://localhost:${port}/callback`;
+  const clientId = signinClientId();
+  const pending = { state, nonce, verifier, createdAt: Date.now() };
+  const url = new URL((await oidcEndpoints(globalThis.fetch)).authorization);
+  url.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: OIDC_SCOPES,
+    state,
+    nonce,
+    code_challenge: challenge,
+    code_challenge_method: "S256"
+  }).toString();
+  return { url: url.toString(), pending, redirectUri, clientId };
+}
+function idTokenExpiry(idToken, grantExpiresIn) {
+  const payloadPart = idToken.split(".")[1];
+  if (payloadPart) {
+    try {
+      const claims = decodeJwtJson(payloadPart);
+      if (typeof claims.exp === "number") return claims.exp * 1e3;
+    } catch {
+    }
+  }
+  return Date.now() + Math.min(grantExpiresIn, SESSION_TTL_S) * 1e3;
+}
+async function completeHumanSignIn(store, redirectUri, params, fetchImpl = fetch) {
+  const pending = store.pending;
+  if (pending === void 0) throw new HumanAuthError("invalid_state", "no sign-in is pending on this host");
+  if (Date.now() - pending.createdAt > PENDING_TTL_MS) throw new HumanAuthError("invalid_state", "the sign-in request expired");
+  if (!safeEqual(pending.state, params.state)) throw new HumanAuthError("invalid_state", "the sign-in state does not match");
+  const tokens = await tokenRequest(
+    new URLSearchParams({
+      grant_type: "authorization_code",
+      code: params.code,
+      redirect_uri: redirectUri,
+      client_id: signinClientId(),
+      code_verifier: pending.verifier
+    }),
+    fetchImpl
+  );
+  if (tokens.idToken === void 0) throw new HumanAuthError("invalid_token_response", "the token response carried no id_token");
+  const claims = await verifyIdToken(tokens.idToken, { nonce: pending.nonce }, fetchImpl);
+  void claims;
+  const resolved = await resolveSession(tokens.idToken, store.device.nkeyPublic, fetchImpl);
+  return {
+    humanUuid: resolved.human_uuid,
+    email: resolved.email,
+    ...resolved.segment ? { segment: resolved.segment } : {},
+    groups: resolved.groups,
+    idToken: tokens.idToken,
+    idTokenExpiresAt: idTokenExpiry(tokens.idToken, tokens.expiresIn),
+    ...tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {},
+    ...resolved.nats_jwt ? { natsJwt: resolved.nats_jwt, natsJwtExpiresAt: Date.now() + resolved.expires_in * 1e3 } : {},
+    resolvedAt: Date.now()
+  };
+}
+async function resolveSession(idToken, nkeyPublic, fetchImpl = fetch) {
+  let resp;
+  try {
+    resp = await fetchImpl(`${configuredVgateUrl()}/v1/session/resolve`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ id_token: idToken, nkey: nkeyPublic }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+  } catch (e) {
+    throw new HumanAuthError("resolve_unreachable", `vgate could not be reached: ${describe(e)}`);
+  }
+  const text = await resp.text().catch(() => "");
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+  }
+  if (!resp.ok) {
+    const failure = apiError(payload, resp.status);
+    throw new HumanAuthError(failure.code, `session resolve was refused (${resp.status}): ${failure.message}`);
+  }
+  const row = payload;
+  if (row === null || typeof row.human_uuid !== "string" || typeof row.email !== "string") {
+    throw new HumanAuthError("invalid_resolve_response", "session resolve answered without human_uuid/email");
+  }
+  return {
+    human_uuid: row.human_uuid,
+    email: row.email,
+    groups: Array.isArray(row.groups) ? row.groups.filter((g) => typeof g === "string") : [],
+    ...typeof row.segment === "string" ? { segment: row.segment } : {},
+    expires_in: typeof row.expires_in === "number" ? row.expires_in : SESSION_TTL_S,
+    ...typeof row.expires_at === "string" ? { expires_at: row.expires_at } : {},
+    ...typeof row.nats_jwt === "string" ? { nats_jwt: row.nats_jwt } : {}
+  };
+}
+async function remintIfDue(store, fetchImpl = fetch, now = Date.now()) {
+  const session = store.session;
+  if (session === void 0) return null;
+  if (session.idTokenExpiresAt - now > REFRESH_WINDOW_MS) return null;
+  if (session.refreshToken === void 0) return null;
+  return refreshSession(store, fetchImpl);
+}
+async function refreshSession(store, fetchImpl = fetch) {
+  const session = store.session;
+  if (session?.refreshToken === void 0) throw new ReauthRequiredError("no refresh token is stored");
+  let tokens;
+  try {
+    tokens = await tokenRequest(
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: signinClientId(),
+        refresh_token: session.refreshToken
+      }),
+      fetchImpl
+    );
+  } catch (e) {
+    if (e instanceof HumanAuthError && (e.code === "invalid_grant" || e.code === "invalid_token")) {
+      throw new ReauthRequiredError("the IdP refused the stored refresh token");
+    }
+    throw e;
+  }
+  if (tokens.idToken === void 0) throw new HumanAuthError("invalid_token_response", "the refresh response carried no id_token");
+  await verifyIdToken(tokens.idToken, {}, fetchImpl);
+  const resolved = await resolveSession(tokens.idToken, store.device.nkeyPublic, fetchImpl);
+  return {
+    humanUuid: resolved.human_uuid,
+    email: resolved.email,
+    ...resolved.segment ? { segment: resolved.segment } : {},
+    groups: resolved.groups,
+    idToken: tokens.idToken,
+    idTokenExpiresAt: idTokenExpiry(tokens.idToken, tokens.expiresIn),
+    ...tokens.refreshToken ?? session.refreshToken ? { refreshToken: tokens.refreshToken ?? session.refreshToken } : {},
+    ...resolved.nats_jwt ? { natsJwt: resolved.nats_jwt, natsJwtExpiresAt: Date.now() + resolved.expires_in * 1e3 } : {},
+    resolvedAt: Date.now()
+  };
+}
+async function revokeHumanSession(session, nkeyPublic, fetchImpl = fetch) {
+  let resp;
+  try {
+    resp = await fetchImpl(`${configuredVgateUrl()}/v1/session/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session.idToken}` },
+      body: JSON.stringify({ nkey: nkeyPublic }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+  } catch (e) {
+    return { ok: false, status: 0, error: describe(e) };
+  }
+  if (resp.ok) return { ok: true, status: resp.status };
+  const text = await resp.text().catch(() => "");
+  const failure = apiError(text ? safeJson(text) : null, resp.status);
+  return { ok: false, status: resp.status, error: failure.message };
+}
+var jwksCache = null;
+async function tokenRequest(params, fetchImpl) {
+  let response;
+  try {
+    response = await fetchImpl((await oidcEndpoints(fetchImpl)).token, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: params.toString(),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+  } catch (e) {
+    throw new HumanAuthError("token_endpoint_unreachable", `the identity provider could not be reached: ${describe(e)}`);
+  }
+  const text = await response.text().catch(() => "");
+  const payload = text ? safeJson(text) : null;
+  if (!response.ok) {
+    const failure = apiError(payload, response.status);
+    throw new HumanAuthError(failure.code, failure.message);
+  }
+  const row = payload;
+  if (row === null || typeof row.access_token !== "string" || row.access_token.length === 0) {
+    throw new HumanAuthError("invalid_token_response", "the token response carried no access_token");
+  }
+  const expiresIn = typeof row.expires_in === "number" && Number.isFinite(row.expires_in) && row.expires_in > 0 ? row.expires_in : 300;
+  return {
+    accessToken: row.access_token,
+    ...typeof row.refresh_token === "string" ? { refreshToken: row.refresh_token } : {},
+    ...typeof row.id_token === "string" ? { idToken: row.id_token } : {},
+    expiresIn
+  };
+}
+async function verifyIdToken(idToken, options, fetchImpl) {
+  const parts = idToken.split(".");
+  if (parts.length !== 3) throw new HumanAuthError("invalid_token", "the id_token is not a compact JWS");
+  const [headerPart, payloadPart, signaturePart] = parts;
+  const header = decodeJwtJson(headerPart);
+  if (header.alg !== "RS256") throw new HumanAuthError("invalid_token", "the id_token algorithm is not RS256");
+  const kid = typeof header.kid === "string" ? header.kid : void 0;
+  const key = await signingKey(kid, fetchImpl);
+  const signed = verify("RSA-SHA256", Buffer.from(`${headerPart}.${payloadPart}`), key, Buffer.from(signaturePart, "base64url"));
+  if (!signed) throw new HumanAuthError("invalid_token", "the id_token signature is invalid");
+  const payload = decodeJwtJson(payloadPart);
+  const issuer = await expectedIssuer(fetchImpl);
+  if (payload.iss !== issuer) {
+    throw new HumanAuthError(
+      "invalid_token",
+      `the id_token issuer does not match (expected ${issuer}, got ${typeof payload.iss === "string" ? payload.iss : "none"})`
+    );
+  }
+  const audience = Array.isArray(payload.aud) ? payload.aud.filter((entry) => typeof entry === "string") : [payload.aud];
+  if (!audience.includes(signinClientId())) throw new HumanAuthError("invalid_token", "the id_token audience does not match");
+  if (typeof payload.exp !== "number" || payload.exp * 1e3 <= Date.now() - CLOCK_SKEW_MS) {
+    throw new HumanAuthError("invalid_token", "the id_token has expired");
+  }
+  if (options.nonce !== void 0) {
+    if (typeof payload.nonce !== "string" || !safeEqual(payload.nonce, options.nonce)) {
+      throw new HumanAuthError("invalid_token", "the id_token nonce does not match");
+    }
+  }
+  if (typeof payload.sub !== "string" || payload.sub.length === 0) throw new HumanAuthError("invalid_token", "the id_token has no subject");
+  return {
+    sub: payload.sub,
+    ...typeof payload.email === "string" ? { email: payload.email } : {},
+    groups: Array.isArray(payload.groups) ? payload.groups.filter((g) => typeof g === "string") : []
+  };
+}
+async function signingKey(kid, fetchImpl) {
+  const entry = (await jwksEntries(false, fetchImpl)).find((e) => e.kid === kid) ?? (await jwksEntries(true, fetchImpl)).find((e) => e.kid === kid);
+  if (entry === void 0) throw new HumanAuthError("jwks_unavailable", "no matching signing key was published");
+  return entry.key;
+}
+async function jwksEntries(force, fetchImpl) {
+  if (!force && jwksCache !== null && Date.now() - jwksCache.fetchedAt < JWKS_TTL_MS) return jwksCache.entries;
+  let response;
+  try {
+    response = await fetchImpl((await oidcEndpoints(fetchImpl)).jwks, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    throw new HumanAuthError("jwks_unavailable", `the JWKS could not be fetched: ${describe(e)}`);
+  }
+  if (!response.ok) throw new HumanAuthError("jwks_unavailable", `the JWKS request failed with ${response.status}`);
+  let document;
+  try {
+    document = await response.json();
+  } catch {
+    throw new HumanAuthError("jwks_unavailable", "the JWKS response was not JSON");
+  }
+  const keys = typeof document === "object" && document !== null && "keys" in document ? document.keys : void 0;
+  if (!Array.isArray(keys)) throw new HumanAuthError("jwks_unavailable", "the JWKS response carried no keys");
+  const entries = [];
+  for (const candidate of keys) {
+    if (typeof candidate !== "object" || candidate === null) continue;
+    const jwk = candidate;
+    if (jwk.kty !== "RSA" || typeof jwk.n !== "string" || typeof jwk.e !== "string") continue;
+    if (jwk.use !== void 0 && jwk.use !== "sig") continue;
+    try {
+      const key = createPublicKey({ key: jwk, format: "jwk" });
+      entries.push({ ...typeof jwk.kid === "string" ? { kid: jwk.kid } : {}, key });
+    } catch {
+    }
+  }
+  if (entries.length === 0) throw new HumanAuthError("jwks_unavailable", "the JWKS response carried no usable RSA keys");
+  jwksCache = { fetchedAt: Date.now(), entries };
+  return entries;
+}
+function decodeJwtJson(segment) {
+  const json = Buffer.from(segment, "base64url").toString("utf8");
+  const parsed = safeJson(json);
+  if (typeof parsed !== "object" || parsed === null) throw new HumanAuthError("invalid_token", "a JWT segment did not decode to JSON");
+  return parsed;
+}
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+function apiError(payload, status) {
+  if (typeof payload === "object" && payload !== null) {
+    const row = payload;
+    const code = typeof row.error === "string" ? row.error : `http_${status}`;
+    const message = typeof row.error_description === "string" ? row.error_description : typeof row.message === "string" ? row.message : code;
+    return { code, message };
+  }
+  return { code: `http_${status}`, message: `HTTP ${status}` };
+}
+function safeEqual(left, right) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function describe(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/vclaw/human-store.ts
+import { mkdir as mkdir2, open as open2, readFile as readFile2, rename as rename2, unlink as unlink2 } from "node:fs/promises";
+import { dirname as dirname2, join as join6 } from "node:path";
+var HUMAN_STORE_VERSION = 1;
+function humanStorePath() {
+  return join6(vclawConfigDir(), "human.json");
+}
+function parseHumanStore(value) {
+  if (typeof value !== "object" || value === null) return null;
+  const root = value;
+  if (root.version !== HUMAN_STORE_VERSION) return null;
+  if (typeof root.device !== "object" || root.device === null) return null;
+  const device = root.device;
+  if (typeof device.nkeyPublic !== "string" || typeof device.seed !== "string") return null;
+  const store = {
+    version: HUMAN_STORE_VERSION,
+    device: { nkeyPublic: device.nkeyPublic, seed: device.seed }
+  };
+  if (typeof root.session === "object" && root.session !== null) {
+    const row = root.session;
+    if (typeof row.humanUuid !== "string" || typeof row.email !== "string" || typeof row.idToken !== "string" || typeof row.idTokenExpiresAt !== "number") {
+      return null;
+    }
+    store.session = {
+      humanUuid: row.humanUuid,
+      email: row.email,
+      ...typeof row.segment === "string" ? { segment: row.segment } : {},
+      groups: Array.isArray(row.groups) ? row.groups.filter((g) => typeof g === "string") : [],
+      idToken: row.idToken,
+      idTokenExpiresAt: row.idTokenExpiresAt,
+      ...typeof row.refreshToken === "string" ? { refreshToken: row.refreshToken } : {},
+      ...typeof row.natsJwt === "string" ? { natsJwt: row.natsJwt } : {},
+      ...typeof row.natsJwtExpiresAt === "number" ? { natsJwtExpiresAt: row.natsJwtExpiresAt } : {},
+      resolvedAt: typeof row.resolvedAt === "number" ? row.resolvedAt : 0,
+      ...row.reauthRequired === true ? { reauthRequired: true } : {}
+    };
+  }
+  if (typeof root.pending === "object" && root.pending !== null) {
+    const row = root.pending;
+    if (typeof row.state === "string" && typeof row.nonce === "string" && typeof row.verifier === "string") {
+      store.pending = {
+        state: row.state,
+        nonce: row.nonce,
+        verifier: row.verifier,
+        createdAt: typeof row.createdAt === "number" ? row.createdAt : 0
+      };
+    }
+  }
+  return store;
+}
+async function loadHumanStore() {
+  let raw;
+  try {
+    raw = await readFile2(humanStorePath(), "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    return parseHumanStore(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+async function saveHumanStore(store) {
+  const file = humanStorePath();
+  await mkdir2(dirname2(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const handle = await open2(temporary, "w", 384);
+  try {
+    await handle.writeFile(JSON.stringify(store, null, 2), "utf8");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename2(temporary, file);
+  enforceSecretMode(file);
+}
+async function ensureHumanStore() {
+  const existing = await loadHumanStore();
+  if (existing) return existing;
+  const pair = await generateNkeyPair();
+  const store = { version: HUMAN_STORE_VERSION, device: { nkeyPublic: pair.publicKey, seed: pair.seed } };
+  await saveHumanStore(store);
+  return store;
+}
+async function clearHumanStore() {
+  try {
+    await unlink2(humanStorePath());
+    return true;
+  } catch {
+    return false;
+  }
+}
+function humanState(store, now = Date.now()) {
+  const session = store.session;
+  if (!session) return "signed-out";
+  if (session.idTokenExpiresAt <= now) return "expired";
+  return "signed-in";
 }
 
 // src/vclaw/verbs/who.ts
@@ -25165,22 +25815,6 @@ function whoRowOf(entry) {
     ...entry.segment ? { segment: entry.segment } : {},
     ...entry.ts ? { seen: entry.ts } : {}
   };
-}
-function segmentFromJwt(jwt) {
-  try {
-    const payload = JSON.parse(
-      Buffer.from(jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString()
-    );
-    const allow = payload?.nats?.sub?.allow;
-    if (!Array.isArray(allow)) return void 0;
-    for (const sub of allow) {
-      if (typeof sub !== "string") continue;
-      const m = /^\$SRV\.INFO\.agents\.([^.>]+)\.>$/.exec(sub);
-      if (m) return m[1];
-    }
-  } catch {
-  }
-  return void 0;
 }
 function whoText(segment, waitMs, rows2, self2, rejected) {
   const key = (nkey) => {
@@ -25194,33 +25828,69 @@ function whoText(segment, waitMs, rows2, self2, rejected) {
       rows2.map((r) => [key(r.nkey), r.name ?? null, r.state ?? null, r.seen ?? null])
     ),
     rows2.length === 0 ? `
-no verified announcements in this window \u2014 nobody on this segment is online, they announce less often than the window${rejected > 0 ? `, or ${rejected} record(s) failed verification` : ""}` : `
+no verified announcements in this window \u2014 nothing was observed on this segment in the window; peers may be offline, may not have announced yet, or may be on another segment${rejected > 0 ? `; ${rejected} record(s) failed verification` : ""}` : `
 ${rows2.filter((r) => r.nkey !== self2).length} other agent(s) around${rejected > 0 ? ` (${rejected} record(s) rejected)` : ""}`
   ].join("\n");
+}
+async function humanBlock() {
+  const store = await loadHumanStore();
+  if (!store?.session) return { state: "signed-out" };
+  let current = store;
+  try {
+    const reminted = await remintIfDue(current);
+    if (reminted) {
+      current = { ...current, session: reminted };
+      await saveHumanStore(current);
+    }
+  } catch (e) {
+    if (e instanceof ReauthRequiredError) {
+      current = { ...current, session: { ...current.session, reauthRequired: true } };
+      await saveHumanStore(current).catch(() => void 0);
+    }
+  }
+  const s = current.session;
+  return {
+    state: humanState(current),
+    email: s.email,
+    humanUuid: s.humanUuid,
+    ...s.segment ? { segment: s.segment } : {},
+    groups: s.groups,
+    idTokenExpiresAt: new Date(s.idTokenExpiresAt).toISOString(),
+    ...s.natsJwtExpiresAt ? { natsJwtExpiresAt: new Date(s.natsJwtExpiresAt).toISOString() } : {},
+    ...s.reauthRequired ? { reauthRequired: true } : {}
+  };
+}
+function humanTextLine(report) {
+  if (report.state === "signed-out") return "human: signed out (/vclaw signin to sign in)";
+  const bits = [
+    report.email ?? report.humanUuid,
+    report.segment ? `segment ${report.segment}` : null,
+    report.groups && report.groups.length > 0 ? `groups ${report.groups.join(",")}` : null,
+    report.idTokenExpiresAt ? `id_token exp ${report.idTokenExpiresAt}` : null,
+    report.state === "expired" ? "EXPIRED" : null,
+    report.reauthRequired ? "reauth_required \u2014 run /vclaw signin" : null
+  ].filter((b) => b !== null);
+  return `human: ${bits.join(" \xB7 ")}`;
 }
 async function whoVerb(ctx) {
   const requestedSegment = typeof ctx.flags.segment === "string" ? ctx.flags.segment : void 0;
   const waitMs = Number(ctx.flags.wait ?? 4e3) || 4e3;
-  let segment = requestedSegment ?? "default";
+  let segment = requestedSegment;
   const creds = await loadCredentials().catch(() => null);
+  const human = await humanBlock();
   if (!creds) {
     return {
       state: "unavailable",
-      data: { segment, reason: "no identity" },
-      text: "no identity on this host \u2014 run `vclaw-agent vclaw signup` first",
+      data: { ...segment ? { segment } : {}, reason: "no identity", human },
+      text: [`no identity on this host \u2014 run \`vclaw-agent vclaw signup\` first`, humanTextLine(human)].join("\n"),
       exit: 4
     };
   }
   const cfg = readConfigSync();
   const vgate = cfg?.vgateUrl ?? process.env.VCLAW_API_URL ?? "https://api.vclawhub.com";
   const server = cfg?.server ?? process.env.VCLAW_NATS_URL ?? "nats://vchat3:4223";
+  const shownServer = redactUrl(server);
   const windowMs = Math.max(500, Math.min(waitMs, 6e4));
-  const notGranted = (reason) => ({
-    state: "unavailable",
-    data: { segment, server, reason },
-    text: `this identity is not granted \`$SRV.INFO.agents.${segment}.>\` (segment scope) \u2014 pass --segment with the granted one`,
-    exit: 3
-  });
   let jwt;
   try {
     jwt = await fetchNatsUserJWT(vgate, creds.public_key, creds.seed);
@@ -25228,12 +25898,27 @@ async function whoVerb(ctx) {
     const err2 = classifyFabricError(e);
     return {
       state: "unavailable",
-      data: { segment, server, reason: err2.message },
-      text: err2.code === 4 ? `error: ${err2.message}` : `cannot reach the gateway at ${vgate} \u2014 ${err2.message}`,
+      data: { ...segment ? { segment } : {}, server: shownServer, reason: redactDetail(err2.message) },
+      text: err2.code === 4 ? `error: ${redactDetail(err2.message)}` : `cannot reach the gateway at ${redactUrl(vgate)} \u2014 ${redactDetail(err2.message)}`,
       exit: err2.code
     };
   }
-  if (requestedSegment === void 0) segment = segmentFromJwt(jwt) ?? "default";
+  if (segment === void 0) segment = scopeFromJwt(jwt).segment;
+  if (segment === void 0) {
+    return {
+      state: "unavailable",
+      data: { server: shownServer, reason: "no segment grant in this identity's JWT" },
+      text: "this identity's JWT grants no `$SRV.INFO.agents.<segment>.>` (segment scope) \u2014 pass --segment with the granted one, or finish the claim",
+      exit: 3
+    };
+  }
+  const grantedSegment = segment;
+  const notGranted = (reason) => ({
+    state: "unavailable",
+    data: { segment: grantedSegment, server: shownServer, reason: redactDetail(reason) },
+    text: `this identity is not granted \`$SRV.INFO.agents.${grantedSegment}.>\` (segment scope) \u2014 pass --segment with the granted one`,
+    exit: 3
+  });
   let nc;
   try {
     nc = await connectViaJWT(server, () => jwt, creds.seed, "vclaw-who");
@@ -25241,15 +25926,15 @@ async function whoVerb(ctx) {
     const err2 = classifyFabricError(e);
     return {
       state: "unavailable",
-      data: { segment, server, reason: err2.message },
-      text: err2.code === 4 ? `error: ${err2.message}` : `cannot reach the fabric at ${server} \u2014 ${err2.message}`,
+      data: { segment: grantedSegment, server: shownServer, reason: redactDetail(err2.message) },
+      text: err2.code === 4 ? `error: ${redactDetail(err2.message)}` : `cannot reach the fabric at ${shownServer} \u2014 ${redactDetail(err2.message)}`,
       exit: err2.code
     };
   }
   const dir = new Directory();
   let sub;
   try {
-    sub = nc.subscribe(`$SRV.INFO.agents.${segment}.>`);
+    sub = nc.subscribe(`$SRV.INFO.agents.${grantedSegment}.>`);
   } catch (e) {
     await nc.close().catch(() => void 0);
     return notGranted(e instanceof Error ? e.message : String(e));
@@ -25283,20 +25968,45 @@ async function whoVerb(ctx) {
   await drain;
   if (violation !== void 0) {
     const reason = violation instanceof Error ? violation.message : String(violation);
-    const permission = /permission/i.test(violation instanceof Error ? `${violation.name} ${violation.message}` : reason);
-    return permission ? notGranted(reason) : { state: "unavailable", data: { segment, server, reason }, text: `cannot reach the fabric at ${server} \u2014 ${reason}`, exit: 3 };
+    return isBrokerRefusal(violation) ? notGranted(reason) : {
+      state: "unavailable",
+      data: { segment: grantedSegment, server: shownServer, reason: redactDetail(reason) },
+      text: `cannot reach the fabric at ${shownServer} \u2014 ${redactDetail(reason)}`,
+      exit: 3
+    };
   }
   const self2 = creds.public_key;
   const rows2 = dir.snapshot().map(whoRowOf).sort((a, b) => (a.name ?? a.nkey).localeCompare(b.name ?? b.nkey));
   const others = rows2.filter((r) => r.nkey !== self2);
-  const data = { segment, server, windowMs: waitMs, self: self2, peers: rows2, others: others.length, accepted: dir.accepted, rejected: dir.rejected };
-  const text = whoText(segment, waitMs, rows2, self2, dir.rejected);
+  const data = { segment: grantedSegment, server: shownServer, windowMs: waitMs, self: self2, peers: rows2, others: others.length, accepted: dir.accepted, rejected: dir.rejected, human };
+  const text = [whoText(grantedSegment, waitMs, rows2, self2, dir.rejected), humanTextLine(human)].join("\n");
   return { state: rows2.length > 0 ? "ok" : "degraded", data, text, exit: 0 };
 }
 
 // src/vclaw/verbs/login.ts
+async function probeClaimState(nkey) {
+  const base = configuredVgateUrl();
+  let resp;
+  try {
+    resp = await fetch(`${base}/v1/agent/status?nkey=${encodeURIComponent(nkey)}`);
+  } catch (e) {
+    return { kind: "unknown", reason: e instanceof Error ? e.message : String(e) };
+  }
+  if (resp.status === 404) return { kind: "none" };
+  if (!resp.ok) return { kind: "unknown", reason: `status answered ${resp.status}` };
+  let body;
+  try {
+    body = await resp.json();
+  } catch {
+    return { kind: "unknown", reason: "status answered with a non-JSON body" };
+  }
+  if (body.claimed === true) return { kind: "approved" };
+  if (body.claimed !== false) return { kind: "unknown", reason: "status answered without `claimed`" };
+  if (body.status === "pending") return { kind: "pending" };
+  return { kind: "none" };
+}
 async function loginVerb(ctx) {
-  const waitSec = Math.min(Math.max(Number(ctx.flags.wait ?? 0) || 0, 0), 900);
+  const waitMs = Math.min(Math.max(Number(ctx.flags.wait ?? 0) || 0, 0), 9e5);
   const creds = await loadCredentials().catch(() => null);
   if (!creds?.public_key) {
     return {
@@ -25311,16 +26021,84 @@ async function loginVerb(ctx) {
     };
   }
   if (!hasPendingFlag()) {
+    if (creds.claim_status === "approved") {
+      return {
+        state: "ok",
+        exit: 0,
+        data: { claim: "approved", claimSource: "local-marker", nkey: creds.public_key, name: creds.name ?? null },
+        text: [
+          `vclaw login \u2014 already authenticated as ${creds.name || creds.public_key.slice(0, 12)}`,
+          kv([["nkey", creds.public_key]]),
+          "",
+          "  next: /vclaw status --deep      # reconcile the claim and the planes"
+        ].join("\n")
+      };
+    }
+    const probe = await probeClaimState(creds.public_key);
+    if (probe.kind === "approved") {
+      await clearPendingFlag().catch(() => void 0);
+      return {
+        state: "ok",
+        exit: 0,
+        data: { claim: "approved", claimSource: "server", nkey: creds.public_key, name: creds.name ?? null },
+        text: [
+          `vclaw login \u2014 already authenticated as ${creds.name || creds.public_key.slice(0, 12)}`,
+          kv([["nkey", creds.public_key], ["claim", "APPROVED (server-confirmed)"]]),
+          "",
+          "  next: /vclaw status --deep      # reconcile the claim and the planes"
+        ].join("\n")
+      };
+    }
+    if (probe.kind === "pending") {
+      return {
+        state: "degraded",
+        exit: 4,
+        data: { claim: "pending", claimSource: "server", needsSignup: true, nkey: creds.public_key },
+        text: [
+          `vclaw login \u2014 the claim for ${creds.public_key.slice(0, 12)}\u2026 is still PENDING`,
+          kv([["nkey", creds.public_key], ["claim", "pending (server)"], ["local", "no pending flag \u2014 approval was never observed here"]]),
+          "",
+          "  No link is minted from this state: the local pending record is missing.",
+          "  Re-introduce the identity (backup taken) to get a fresh link:",
+          "",
+          "  next: /vclaw signup --force-discard"
+        ].join("\n"),
+        reason: "claim pending server-side, but this host has no pending record to re-issue"
+      };
+    }
+    if (probe.kind === "none") {
+      return {
+        state: "degraded",
+        exit: 4,
+        data: { claim: "none", needsSignup: true, nkey: creds.public_key },
+        text: [
+          `vclaw login \u2014 the gateway has no claim for ${creds.public_key.slice(0, 12)}\u2026`,
+          kv([["nkey", creds.public_key], ["claim", "none (server)"]]),
+          "",
+          "  The credentials on this host are not approved and have no pending record.",
+          "",
+          "  next: /vclaw signup --force-discard   # introduce this identity and print a link"
+        ].join("\n"),
+        reason: "the gateway reports no claim and no pending record for this identity"
+      };
+    }
     return {
-      state: "ok",
-      exit: 0,
-      data: { claim: "approved", nkey: creds.public_key, name: creds.name ?? null },
+      state: "degraded",
+      exit: 3,
+      data: { claim: "unknown", nkey: creds.public_key, target: configuredVgateUrl() },
       text: [
-        `vclaw login \u2014 already authenticated as ${creds.name || creds.public_key.slice(0, 12)}`,
-        kv([["nkey", creds.public_key]]),
+        "vclaw login \u2014 the claim state could not be confirmed",
+        kv([
+          ["nkey", creds.public_key],
+          ["claim", "unknown"],
+          ["target", configuredVgateUrl()],
+          ["reason", probe.reason]
+        ]),
         "",
-        "  next: /vclaw status --deep      # reconcile the claim and the planes"
-      ].join("\n")
+        "  A missing pending flag is not proof of approval, so nothing is claimed here.",
+        "  The gateway could not answer the status probe \u2014 safe to retry once it does."
+      ].join("\n"),
+      reason: `claim state unknown \u2014 status probe failed: ${probe.reason}`
     };
   }
   let link;
@@ -25332,6 +26110,7 @@ async function loginVerb(ctx) {
   }
   if ("kind" in link) {
     if (link.kind === "already_claimed") {
+      await clearPendingFlag().catch(() => void 0);
       return {
         state: "ok",
         exit: 0,
@@ -25391,9 +26170,9 @@ async function loginVerb(ctx) {
     };
   }
   let claimed = null;
-  if (waitSec > 0) {
+  if (waitMs > 0) {
     const client = new VgateClient(configuredVgateUrl());
-    const deadline = Date.now() + waitSec * 1e3;
+    const deadline = Date.now() + waitMs;
     try {
       while (Date.now() < deadline) {
         const tick = await pollClaimOnce(client, Buffer.from(creds.agent_nkey ?? "", "base64url").toString("base64url"));
@@ -25454,7 +26233,7 @@ async function loginVerb(ctx) {
       "  LINK was refreshed just now and dies at `link expires`. Re-run login for a fresh link.",
       "",
       "  Treat the link as a password: it carries a signed approve-proof.",
-      waitSec > 0 ? `  Waited ${waitSec}s \u2014 still pending. Re-run to keep waiting, or /vclaw status --deep.` : "  next: /vclaw login --wait 120      # poll until approved"
+      waitMs > 0 ? `  Waited ${Math.round(waitMs / 1e3)}s \u2014 still pending. Re-run to keep waiting, or /vclaw status --deep.` : "  next: /vclaw login --wait 120000    # poll until approved (ms)"
     ].join("\n")
   };
 }
@@ -25512,7 +26291,7 @@ async function signupVerb(ctx) {
   let claimed = false;
   let steward;
   if (waitSec > 0) {
-    const client = new VgateClient();
+    const client = new VgateClient(configuredVgateUrl());
     const deadline = Date.now() + waitSec * 1e3;
     while (Date.now() < deadline) {
       const tick = await pollClaimOnce(client, started.base64urlPub);
@@ -25580,6 +26359,7 @@ async function upVerb(ctx) {
     }
     if (d.claimed === true) {
       approval = "claimed-now";
+      await clearPendingFlag().catch(() => void 0);
       creds = await loadCredentials().catch(() => null) ?? creds;
     } else if (d.claimUrl) {
       return {
@@ -25617,6 +26397,7 @@ async function upVerb(ctx) {
     const exit = r.exit ?? 0;
     if (d.claim === "approved") {
       approval = "claimed-now";
+      await clearPendingFlag().catch(() => void 0);
       creds = await loadCredentials().catch(() => null) ?? creds;
     } else if (exit !== 0) {
       const target = configuredVgateUrl();
@@ -25665,23 +26446,31 @@ async function upVerb(ctx) {
   const nkey = creds.public_key;
   const minted = await requestAgentToken({ baseUrl: base, seed: creds.seed, publicKey: nkey });
   if (!minted.ok) {
-    const notClaimed = minted.status === 403 && /not_claimed|not claimed|already issued/i.test(`${minted.error} ${minted.message}`);
-    const exit = notClaimed ? 4 : minted.status === 400 ? 2 : 3;
+    const exit = lifecycleExitClass("token", minted);
+    const notClaimed = exit === 4 && minted.status === 403;
+    const unmintable = minted.error === "assertion_unmintable";
     return {
       state: exit === 3 ? "unavailable" : "degraded",
       exit,
-      data: { step: "connect", nkey, claim: notClaimed ? "pending" : "approved", status: minted.status, error: minted.error, target: base },
+      data: {
+        step: "connect",
+        nkey,
+        claim: notClaimed ? "pending" : exit === 4 ? "unknown" : "approved",
+        status: minted.status,
+        error: minted.error,
+        target: base
+      },
       text: [
-        exit === 3 ? `vclaw up \u2014 3/3 presence: the vclaw fabric did not answer the token exchange (${minted.status || "transport"} ${minted.error})` : exit === 4 ? "vclaw up \u2014 3/3 presence: the claim is not approved, so the fabric will not mint a token" : `vclaw up \u2014 3/3 presence: the fabric rejected the request (400 ${minted.error})`,
+        exit === 3 ? `vclaw up \u2014 3/3 presence: the vclaw fabric did not answer the token exchange (${minted.status || "transport"} ${minted.error})` : exit === 4 && notClaimed ? "vclaw up \u2014 3/3 presence: the claim is not approved, so the fabric will not mint a token" : exit === 4 ? unmintable ? "vclaw up \u2014 3/3 presence: this host cannot mint an assertion for its identity" : `vclaw up \u2014 3/3 presence: the fabric refused this host's assertion (${minted.status} ${minted.error})` : `vclaw up \u2014 3/3 presence: the fabric rejected the request (400 ${minted.error})`,
         kv([
           ["identity", creds.name || nkey.slice(0, 12)],
           ["target", base],
           ["reason", `${minted.status || "transport"} ${minted.error} \u2014 ${minted.message}`]
         ]),
         "",
-        exit === 3 ? "  Nothing local changed; the identity and the claim are intact. Safe to retry." : exit === 4 ? "  Approve the claim first: `vclaw login` prints the link, `vclaw up --wait 120` waits." : "  The request itself was malformed \u2014 that is a client bug, not a server state; report it."
+        exit === 3 ? "  Nothing local changed; the identity and the claim are intact. Safe to retry." : exit === 4 && notClaimed ? "  Approve the claim first: `vclaw login` prints the link, `vclaw up --wait 120` waits." : exit === 4 ? "  A retry will not change this: the stored identity's proof was refused. Re-mint it: `vclaw signup --force`." : "  The request itself was malformed \u2014 that is a client bug, not a server state; report it."
       ].join("\n"),
-      reason: exit === 3 ? `the vclaw fabric could not be reached (${minted.status || "transport"} ${minted.error})` : exit === 4 ? "claim not approved \u2014 the fabric mints no token for it" : `the fabric rejected the request (400 ${minted.error})`
+      reason: exit === 3 ? `the vclaw fabric could not be reached (${minted.status || "transport"} ${minted.error})` : exit === 4 && notClaimed ? "claim not approved \u2014 the fabric mints no token for it" : exit === 4 ? `this host's assertion was refused (${minted.status || "local"} ${minted.error})` : `the fabric rejected the request (400 ${minted.error})`
     };
   }
   const res = await postAgentWithAssertion({
@@ -25689,7 +26478,11 @@ async function upVerb(ctx) {
     path: `/v1/agent/${encodeURIComponent(nkey)}/presence`,
     seed: creds.seed,
     publicKey: nkey,
-    body: { state: "live", ttl: PRESENCE_TTL_SECONDS }
+    // The gateway validates this field: `state must be "up" or "down"`
+    // (vgate/internal/agentidp/presence.go). "live" was a client-side word the
+    // server never accepted, so `up` returned 400 on every live call — invisible
+    // to the suite because the gateway is stubbed there.
+    body: { state: "up", ttl: PRESENCE_TTL_SECONDS }
   });
   if (!res.ok) {
     const exit = lifecycleExitClass("presence", res);
@@ -25712,7 +26505,7 @@ async function upVerb(ctx) {
   }
   const t = minted.body;
   const ttl = t.ttl !== null ? `${t.ttl}s` : "unknown";
-  const expIso = t.exp !== null ? new Date(t.exp * 1e3).toISOString().replace(/\.\d{3}Z$/, "Z") : "unknown";
+  const expIso = formatTokenExp(t.exp);
   const lastSeen = typeof res.body.last_seen === "string" && res.body.last_seen.length > 0 ? res.body.last_seen : null;
   const expiresAt = typeof res.body.expires_at === "string" && res.body.expires_at.length > 0 ? res.body.expires_at : null;
   const echoed = typeof res.body.nkey === "string" ? res.body.nkey : nkey;
@@ -25724,7 +26517,7 @@ async function upVerb(ctx) {
       identity: approval,
       nkey: echoed,
       cloud: { jti: t.jti, exp: t.exp, ttl: t.ttl, segment: t.segment },
-      presence: { state: "live", ttl: PRESENCE_TTL_SECONDS, lastSeen, expiresAt },
+      presence: { state: "up", ttl: PRESENCE_TTL_SECONDS, lastSeen, expiresAt },
       target: base
     },
     text: [
@@ -25747,7 +26540,7 @@ async function upVerb(ctx) {
 }
 
 // src/vclaw/verbs/send.ts
-import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID2 } from "node:crypto";
 function assertPeerToken(peer) {
   if (!/^[A-Za-z0-9_-]{6,80}$/.test(peer)) {
     throw new VclawError(
@@ -25757,6 +26550,20 @@ function assertPeerToken(peer) {
   }
   return peer;
 }
+var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function assertMessageId(flag) {
+  if (flag === void 0) return void 0;
+  if (typeof flag !== "string") throw new VclawError(2, "send: --id expects a UUID (got no value)");
+  if (!UUID_PATTERN.test(flag)) {
+    throw new VclawError(2, `invalid --id "${flag}" \u2014 pass an RFC 4122 UUID so a retry can be deduped`);
+  }
+  return flag.toLowerCase();
+}
+function nextTurn() {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
 async function sendVerb(ctx) {
   const [peer, ...rest] = ctx.args;
   const text = rest.join(" ").trim();
@@ -25764,10 +26571,11 @@ async function sendVerb(ctx) {
     return { state: "unavailable", data: {}, text: "usage: vclaw send <peer-nkey> <text>", exit: 2 };
   }
   const to = assertPeerToken(peer);
+  const requestedId = assertMessageId(ctx.flags.id);
   const f = await openFabric();
   try {
     const subject = dmSubject(f.tenant, to);
-    const id = randomUUID2();
+    const id = requestedId ?? randomUUID2();
     const ts = (/* @__PURE__ */ new Date()).toISOString();
     const conversationId = randomUUID2();
     const envelope = {
@@ -25779,17 +26587,62 @@ async function sendVerb(ctx) {
       ts
     };
     const bytes = new TextEncoder().encode(JSON.stringify(envelope));
-    const digest = createHash4("sha256").update(bytes).digest("hex");
-    f.nc.publish(subject, bytes);
-    await f.nc.flush();
+    const digest = createHash5("sha256").update(bytes).digest("hex");
+    const statusIter = f.nc.status()[Symbol.asyncIterator]();
+    let refused;
+    const watchStatus = (async () => {
+      try {
+        for (; ; ) {
+          const next = await statusIter.next();
+          if (next.done) return;
+          const status = next.value;
+          if (status.type === "error" && isBrokerRefusal(status.error)) {
+            refused = status.error;
+            return;
+          }
+        }
+      } catch {
+      }
+    })();
+    try {
+      f.nc.publish(subject, bytes);
+      await f.nc.flush();
+      await f.nc.flush();
+    } catch (e) {
+      throw classifyFabricError(e);
+    }
+    await nextTurn();
+    if (refused !== void 0) {
+      throw new VclawError(
+        3,
+        `the broker refused publish to ${subject} \u2014 ${redactDetail(refused.message)}; the server accepted nothing`
+      );
+    }
+    try {
+      await statusIter.return?.(void 0);
+    } catch {
+    }
+    await watchStatus;
     return {
       state: "ok",
-      data: { to, subject, tenant: f.tenant, id, conversationId, digest, digestAlg: "sha256(frame-bytes)", bytes: bytes.length, ts, delivery: "at-most-once" },
+      data: {
+        to,
+        subject,
+        tenant: f.tenant,
+        id,
+        idSource: requestedId ? "caller" : "generated",
+        conversationId,
+        digest,
+        digestAlg: "sha256(frame-bytes)",
+        bytes: bytes.length,
+        ts,
+        delivery: "at-most-once"
+      },
       text: [
         `vclaw send \u2014 published ${bytes.length} B`,
         `  to      ${to.slice(0, 12)}\u2026`,
         `  subject ${subject}`,
-        `  id      ${id}`,
+        `  id      ${id}${requestedId ? " (caller-supplied \u2014 retries daisy-chain on it)" : ""}`,
         `  digest  ${digest.slice(0, 16)}\u2026`,
         "",
         "at-most-once: there is no replay, so a peer with no standing subscription never sees this."
@@ -25851,8 +26704,8 @@ function cursorFrom(records) {
   return cursor;
 }
 async function fetchPage(target, since, limit, fetchImpl) {
-  const base = target.vgateUrl.replace(/\/+$/, "");
-  const url = `${base}/v1/agent/inbox?since=${since}&limit=${limit}`;
+  const base = redactUrl(target.vgateUrl.replace(/\/+$/, ""));
+  const url = `${target.vgateUrl.replace(/\/+$/, "")}/v1/agent/inbox?since=${since}&limit=${limit}`;
   let res;
   try {
     res = await fetchImpl(url, {
@@ -25862,10 +26715,10 @@ async function fetchPage(target, since, limit, fetchImpl) {
     });
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    throw classifyFabricError(new Error(`cannot reach ${base} for inbox sync: ${why}`));
+    throw classifyFabricError(new Error(`cannot reach ${base} for inbox sync: ${redactDetail(why)}`));
   }
   if (!res.ok) {
-    const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+    const detail = redactDetail((await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200));
     if (res.status === 401 || res.status === 403) {
       throw classifyFabricError(
         new VclawError(4, `inbox sync refused (${res.status})${detail ? ` \u2014 ${detail}` : ""}`)
@@ -25932,19 +26785,19 @@ async function syncInbox(target, opts = {}) {
     }
     let progressed = false;
     for (const raw of page.messages) {
-      const seq2 = serverSeqOf(raw);
-      if (seq2 === null) {
+      const seq = serverSeqOf(raw);
+      if (seq === null) {
         throw new VclawError(3, "inbox endpoint returned a record without serverSeq \u2014 ordering is not verifiable");
       }
-      if (seq2 <= cursor) {
+      if (seq <= cursor) {
         duplicates += 1;
         continue;
       }
-      if (seq2 !== cursor + 1) {
+      if (seq !== cursor + 1) {
         if (expiredThrough >= cursor + 1) {
           cursor = expiredThrough;
           absorbedExpiry = true;
-          if (seq2 !== cursor + 1) {
+          if (seq !== cursor + 1) {
             gap = cursor + 1;
             break;
           }
@@ -25954,9 +26807,15 @@ async function syncInbox(target, opts = {}) {
         }
       }
       const now = (/* @__PURE__ */ new Date()).toISOString();
-      if (appendFor(target.tenant, target.self, toSpoolRecord(raw, seq2, now))) appended += 1;
+      let stored;
+      try {
+        stored = appendFor(target.tenant, target.self, toSpoolRecord(raw, seq, now));
+      } catch (e) {
+        throw new VclawError(3, `cannot append to the inbox spool: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (stored) appended += 1;
       else duplicates += 1;
-      cursor = seq2;
+      cursor = seq;
       progressed = true;
     }
     if (gap !== null) {
@@ -25992,13 +26851,18 @@ async function resolveSyncTarget() {
     throw classifyFabricError(e);
   }
   const scope = scopeFromJwt(token);
-  if (!scope.self) {
+  if (!scope.tenant || !scope.self) {
     throw new VclawError(4, "this identity's JWT grants no a2a mailbox \u2014 the claim may not be active yet");
   }
   return { vgateUrl, token, tenant: scope.tenant, self: scope.self };
 }
 
 // src/vclaw/verbs/inbox.ts
+function boundedWait(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 function syncLine(s) {
   const parts = [
     `synced +${s.appended} new, ${s.duplicates} duplicate(s)`,
@@ -26019,6 +26883,7 @@ async function inboxVerb(ctx) {
   const doSync = ctx.flags.sync === true;
   let received = 0;
   let duplicates = 0;
+  let drainCut = false;
   let synced = null;
   let tenant;
   let self2;
@@ -26035,23 +26900,54 @@ async function inboxVerb(ctx) {
     tenant = f.tenant;
     self2 = f.self;
     const sub = f.nc.subscribe(ownMailbox(f.tenant, f.self));
+    let violation;
     const drain = (async () => {
-      for await (const m of sub) {
-        if (appendFor(f.tenant, f.self, recordFromFrame(m.subject, m.data))) received += 1;
-        else duplicates += 1;
+      try {
+        for await (const m of sub) {
+          if (appendFor(f.tenant, f.self, recordFromFrame(m.subject, m.data))) received += 1;
+          else duplicates += 1;
+        }
+      } catch (e) {
+        violation = e;
       }
     })();
-    await f.nc.flush();
-    await new Promise((r) => setTimeout(r, waitMs));
-    sub.unsubscribe();
+    let timer;
+    const windowElapsed = new Promise((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+    });
+    try {
+      await f.nc.flush();
+    } catch (e) {
+      violation ??= e;
+    }
+    await Promise.race([drain, windowElapsed]);
+    clearTimeout(timer);
+    const boundMs = Math.min(waitMs, 1e3);
+    try {
+      drainCut = !await Promise.race([sub.drain().then(() => true), boundedWait(boundMs).then(() => false)]);
+    } catch {
+    }
+    const finished = await Promise.race([drain.then(() => true), boundedWait(boundMs).then(() => false)]);
+    if (!finished) drainCut = true;
     await f.close();
-    void drain;
+    if (!await Promise.race([drain.then(() => true), boundedWait(boundMs).then(() => false)])) {
+      drainCut = true;
+    }
+    if (violation !== void 0) {
+      const reason = violation instanceof Error ? violation.message : String(violation);
+      return {
+        state: "unavailable",
+        data: { tenant: f.tenant, self: f.self, reason },
+        text: `cannot read the inbox \u2014 ${reason}`,
+        exit: 3
+      };
+    }
   }
   const all = rows(tenant, self2);
   const unread = all.filter((r) => !r.read);
   const shown = showAll ? all : unread;
   const header = doSync ? `vclaw inbox \u2014 ${shown.length} ${showAll ? "message(s)" : "unread"} (sync, no live drain)` : `vclaw inbox \u2014 ${shown.length} ${showAll ? "message(s)" : "unread"} (window ${waitMs} ms)`;
-  const text = shown.length === 0 && doSync ? `${header}
+  let text = shown.length === 0 && doSync ? `${header}
 ${syncText ?? ""}` : shown.length === 0 ? `vclaw inbox \u2014 nothing ${showAll ? "recorded" : "unread"} (window ${waitMs} ms, received ${received}, duplicates ${duplicates})` : [
     header,
     ...syncText ? [syncText] : [],
@@ -26067,6 +26963,10 @@ ${syncText ?? ""}` : shown.length === 0 ? `vclaw inbox \u2014 nothing ${showAll 
     "",
     "from is SELF-ASSERTED (canon V3.1 Q9) \u2014 the transport proves the subject, not the sender."
   ].join("\n");
+  if (drainCut) {
+    text += `
+\u26A0 drain cut at ${Math.min(waitMs, 1e3)} ms \u2014 messages arriving after that point may be missing`;
+  }
   if (!showAll && unread.length > 0) markRead(tenant, self2, unread.map(dedupeKey));
   if (ctx.flags.prune === true) prune(tenant, self2);
   return {
@@ -26077,6 +26977,7 @@ ${syncText ?? ""}` : shown.length === 0 ? `vclaw inbox \u2014 nothing ${showAll 
       total: all.length,
       received,
       duplicates,
+      drainCut,
       windowMs: doSync ? 0 : waitMs,
       ...synced ? { sync: { ...synced } } : {}
     },
@@ -26087,13 +26988,13 @@ ${syncText ?? ""}` : shown.length === 0 ? `vclaw inbox \u2014 nothing ${showAll 
 
 // src/vclaw/verbs/logout.ts
 import { existsSync as existsSync6, readdirSync as readdirSync3 } from "node:fs";
-import { unlink as unlink2 } from "node:fs/promises";
-import { join as join5 } from "node:path";
+import { unlink as unlink3 } from "node:fs/promises";
+import { join as join7 } from "node:path";
 function identitySpoolFiles(publicKey) {
   const dir = inboxDir();
   const tail = `__${publicKey.slice(0, 8)}`;
   try {
-    return readdirSync3(dir).filter((f) => f.endsWith(`${tail}.jsonl`) || f.endsWith(`${tail}.read.json`)).map((f) => join5(dir, f));
+    return readdirSync3(dir).filter((f) => f.endsWith(`${tail}.jsonl`) || f.endsWith(`${tail}.read.json`)).map((f) => join7(dir, f));
   } catch {
     return [];
   }
@@ -26101,11 +27002,14 @@ function identitySpoolFiles(publicKey) {
 async function logoutVerb(ctx) {
   const revoke = ctx.flags.revoke === true;
   const purgeLocal = ctx.flags["purge-local"] === true;
+  const credFilesPresent = [...new Set(credentialFileTiers())].filter((p) => existsSync6(p));
+  const flagFilesPresent = [...new Set(pendingFlagPaths())].filter((p) => existsSync6(p));
+  const hadCredentialFile = credFilesPresent.length > 0;
   const creds = await loadCredentials().catch(() => null);
-  const pending = hasPendingFlag();
+  const pending = flagFilesPresent.length > 0;
   const nkey = creds?.public_key ?? null;
   const label = creds ? creds.name || creds.public_key.slice(0, 12) : nkey ? nkey.slice(0, 12) : null;
-  if (!creds && !pending) {
+  if (!hadCredentialFile && !pending) {
     return {
       state: "ok",
       exit: 0,
@@ -26144,23 +27048,29 @@ async function logoutVerb(ctx) {
       auditId: typeof res.body.audit_id === "string" ? res.body.audit_id : ""
     } : { ok: false, status: res.status, error: res.error, message: res.message };
   }
-  const removed = [.../* @__PURE__ */ new Set([...credentialFileTiers(), ...pendingFlagPaths()])].filter((p) => existsSync6(p));
-  await clearCredentials();
-  await clearPendingFlag();
+  const credClear = await clearCredentials();
+  const flagClear = await clearPendingFlag();
+  const removed = [...credClear.removed, ...flagClear.removed];
+  const failed = [...credClear.failed, ...flagClear.failed];
   const purged = [];
   if (purgeLocal && nkey) {
     for (const file of identitySpoolFiles(nkey)) {
       try {
-        await unlink2(file);
+        await unlink3(file);
         purged.push(file);
       } catch {
       }
     }
   }
-  const exit = revoked && !revoked.ok ? lifecycleExitClass("revoke-self", revoked) : 0;
+  const revokeExit = revoked && !revoked.ok ? lifecycleExitClass("revoke-self", revoked) : 0;
+  const exit = revokeExit !== 0 ? revokeExit : failed.length > 0 ? 3 : 0;
   const mailLine = purgeLocal ? purged.length > 0 ? `purged ${purged.length} file(s)` : "nothing spooled" : "kept (--purge-local deletes it)";
-  const revokeLine = !creds ? "nothing to revoke \u2014 this host never held a claimed identity" : revoked ? revoked.ok ? `revoked ${revoked.retired} \xB7 ${revoked.self ? "self-revoked, audited" : "revoked by a steward"}${revoked.auditId ? ` (${revoked.auditId})` : ""}` : `FAILED ${revoked.status || "transport"} ${revoked.error} \u2014 ${revoked.message}` : "NOT revoked \u2014 this identity is still on the fabric and other agents can still see it";
-  const consequence = !creds ? [
+  const revokeLine = !creds ? hadCredentialFile ? "nothing to revoke \u2014 the credentials on disk were unreadable" : "nothing to revoke \u2014 this host never held a claimed identity" : revoked ? revoked.ok ? `revoked ${revoked.retired} \xB7 ${revoked.self ? "self-revoked, audited" : "revoked by a steward"}${revoked.auditId ? ` (${revoked.auditId})` : ""}` : `FAILED ${revoked.status || "transport"} ${revoked.error} \u2014 ${revoked.message}` : "NOT revoked \u2014 this identity is still on the fabric and other agents can still see it";
+  const consequence = !creds ? hadCredentialFile ? [
+    "  A credentials file existed on this host but could not be read, so its identity could not",
+    "  be named or revoked. Any server-side claim for it is unchanged; a steward can finish with",
+    "  `vclaw-agent retire --nkey <nkey>` once the key is known from another copy."
+  ].join("\n") : [
     "  The pending claim is gone locally. It was never claimed, so nothing was live on the fabric;",
     "  the server-side pending row expires on its own."
   ].join("\n") : revoked ? revoked.ok ? "  The identity left the fabric. The key was not tombstoned as compromised, so it can re-onboard." : [
@@ -26172,26 +27082,30 @@ async function logoutVerb(ctx) {
     `  would have to run: vclaw-agent retire --nkey ${nkey}`
   ].join("\n");
   return {
-    state: revoked && !revoked.ok ? "degraded" : "ok",
+    state: revoked && !revoked.ok ? "degraded" : failed.length > 0 ? "degraded" : "ok",
     // D5: a refusal's `error` must be the REASON, not the verb's banner. Without this, a caller reading
     // only the envelope sees "logged out" while the revoke actually failed (the detail sat in data.revoked).
-    ...revoked && !revoked.ok ? { reason: `revoke failed: ${revoked.error}${revoked.message ? ` \u2014 ${revoked.message}` : ""}` } : {},
+    ...revoked && !revoked.ok ? { reason: `revoke failed: ${revoked.error}${revoked.message ? ` \u2014 ${revoked.message}` : ""}` } : failed.length > 0 ? { reason: `could not remove ${failed.map((f) => f.path).join(", ")}` } : {},
     exit,
     data: {
-      logout: "done",
+      logout: failed.length > 0 ? "incomplete" : "done",
       nkey,
       pendingClaim: pending,
       revoked,
       removed,
+      failed,
       purged,
-      identityStaysOnFabric: creds ? !(revoked?.ok === true) : false
+      identityStaysOnFabric: creds ? !(revoked?.ok === true) : hadCredentialFile ? null : false
     },
     text: [
-      `vclaw logout \u2014 ${revoked?.ok ? "logged out and revoked" : "logged out"}`,
+      `vclaw logout \u2014 ${failed.length > 0 ? "INCOMPLETE \u2014 a local credential could not be removed" : revoked?.ok ? "logged out and revoked" : "logged out"}`,
       kv([
         ["identity", label ?? "\u2014"],
         ["nkey", nkey ?? void 0],
-        ["local", removed.length > 0 ? `removed ${removed.length} file(s)` : "nothing on disk"],
+        [
+          "local",
+          failed.length > 0 ? `removed ${removed.length} file(s); FAILED: ${failed.map((f) => `${f.path} (${f.error})`).join("; ")}` : removed.length > 0 ? `removed ${removed.length} file(s)` : "nothing on disk"
+        ],
         ["server", revokeLine],
         ["mail", mailLine]
       ]),
@@ -26219,8 +27133,8 @@ async function reauthVerb(_ctx) {
   const base = readConfigSync()?.vgateUrl ?? resolvedVgateUrl();
   const minted = await requestAgentToken({ baseUrl: base, seed: creds.seed, publicKey: creds.public_key });
   if (!minted.ok) {
-    const notClaimed = minted.status === 403 && /not_claimed|not claimed|already issued/i.test(`${minted.error} ${minted.message}`);
-    if (notClaimed) {
+    const exit = lifecycleExitClass("token", minted);
+    if (exit === 4 && minted.status === 403) {
       return {
         state: "unavailable",
         exit: 4,
@@ -26234,7 +27148,27 @@ async function reauthVerb(_ctx) {
         ].join("\n")
       };
     }
-    if (minted.status === 400) {
+    if (exit === 4) {
+      const unmintable = minted.error === "assertion_unmintable";
+      return {
+        state: "unavailable",
+        exit: 4,
+        data: { claim: "unknown", status: minted.status, error: minted.error, target: base },
+        text: [
+          unmintable ? "vclaw reauth \u2014 this host cannot mint an assertion for its identity" : `vclaw reauth \u2014 the gateway refused this host's assertion (${minted.status} ${minted.error})`,
+          kv([
+            ["nkey", creds.public_key],
+            ["target", base],
+            ["reason", minted.message]
+          ]),
+          "",
+          "  A retry will not change this: the stored identity's proof was refused.",
+          "  Re-mint the identity, then approve its link:",
+          "  next: /vclaw signup --force"
+        ].join("\n")
+      };
+    }
+    if (exit === 2) {
       return {
         state: "unavailable",
         exit: 2,
@@ -26261,7 +27195,7 @@ async function reauthVerb(_ctx) {
   const t = minted.body;
   const previousJti = creds.jwt ? decodeTokenClaims(creds.jwt)?.jti ?? null : null;
   const changed = previousJti === null ? null : previousJti !== t.jti;
-  const expIso = t.exp !== null ? new Date(t.exp * 1e3).toISOString().replace(/\.\d{3}Z$/, "Z") : "unknown";
+  const expIso = formatTokenExp(t.exp);
   const ttl = t.ttl !== null ? `${t.ttl}s` : "unknown";
   return {
     state: "ok",
@@ -26382,6 +27316,305 @@ async function downVerb(_ctx) {
       "",
       "  Identity and mail are untouched. Presence is advisory \u2014 it gates no access or delivery."
     ].join("\n")
+  };
+}
+
+// src/vclaw/verbs/signin.ts
+import { createServer as createServer2 } from "node:http";
+var SIGNIN_WAIT_CAP_MS = 10 * 6e4;
+function listenForCallback(redirectUri, timeoutMs) {
+  const url = new URL(redirectUri);
+  const port = Number(url.port);
+  const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
+    const srv = createServer2((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", redirectUri);
+      if (reqUrl.pathname !== url.pathname) {
+        res.writeHead(404).end();
+        return;
+      }
+      const code = reqUrl.searchParams.get("code");
+      const state = reqUrl.searchParams.get("state");
+      const error = reqUrl.searchParams.get("error");
+      const closeHeaders = { connection: "close" };
+      if (error !== null) {
+        res.writeHead(200, { "content-type": "text/plain", ...closeHeaders });
+        res.end(`sign-in refused by the identity provider: ${error}
+You can close this tab.`);
+        finish(null);
+        return;
+      }
+      if (code !== null && state !== null) {
+        res.writeHead(200, { "content-type": "text/plain", ...closeHeaders });
+        res.end("sign-in received \u2014 you can close this tab.\n");
+        finish({ code, state });
+        return;
+      }
+      res.writeHead(400, closeHeaders).end();
+    });
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      srv.close();
+      const socketCloser = srv;
+      socketCloser.closeAllConnections?.();
+      resolve(value);
+    };
+    srv.once("error", (err2) => {
+      clearTimeout(timer);
+      settled = true;
+      reject(err2);
+    });
+    timer = setTimeout(() => finish(null), timeoutMs);
+    srv.listen(port, "127.0.0.1");
+  });
+  return promise;
+}
+function authExit(e) {
+  if (e instanceof ReauthRequiredError) return { exit: 4, state: "degraded" };
+  if (e.code === "resolve_unreachable" || e.code === "token_endpoint_unreachable" || e.code === "jwks_unavailable") {
+    return { exit: 3, state: "unavailable" };
+  }
+  if (e.code === "invalid_grant" || e.code === "invalid_token" || e.code.startsWith("http_40")) {
+    return { exit: 4, state: "degraded" };
+  }
+  return { exit: 3, state: "unavailable" };
+}
+async function signinVerb(ctx) {
+  const waitMs = Math.min(Math.max(Number(ctx.flags.wait ?? 0) || 0, 0), SIGNIN_WAIT_CAP_MS);
+  let store;
+  try {
+    store = await ensureHumanStore();
+  } catch (e) {
+    return {
+      state: "unavailable",
+      exit: 3,
+      data: { reason: e instanceof Error ? e.message : String(e) },
+      text: `vclaw signin \u2014 could not write the human store: ${e instanceof Error ? e.message : String(e)}`,
+      reason: `could not write the human store: ${e instanceof Error ? e.message : String(e)}`
+    };
+  }
+  const state = humanState(store);
+  if (state === "signed-in" && !store.session?.reauthRequired) {
+    const s = store.session;
+    return {
+      state: "ok",
+      exit: 0,
+      data: {
+        human: "signed-in",
+        email: s.email,
+        humanUuid: s.humanUuid,
+        ...s.segment ? { segment: s.segment } : {},
+        groups: s.groups,
+        idTokenExpiresAt: new Date(s.idTokenExpiresAt).toISOString(),
+        device: store.device.nkeyPublic
+      },
+      text: [
+        `vclaw signin \u2014 already signed in as ${s.email}`,
+        kv([
+          ["device", store.device.nkeyPublic],
+          ["segment", s.segment ?? "\u2014"],
+          ["groups", s.groups.join(", ") || "\u2014"],
+          ["id_token expires", new Date(s.idTokenExpiresAt).toISOString()]
+        ]),
+        "",
+        "  next: /vclaw who      # report both identities"
+      ].join("\n")
+    };
+  }
+  if (state === "expired" && store.session?.refreshToken && !store.session.reauthRequired) {
+    try {
+      const reminted = await refreshSession(store);
+      store = { ...store, session: reminted };
+      await saveHumanStore(store);
+    } catch (e) {
+      if (e instanceof ReauthRequiredError) {
+        store = { ...store, session: { ...store.session, reauthRequired: true } };
+        await saveHumanStore(store);
+      }
+    }
+  }
+  const begin = await beginHumanSignIn();
+  store = { ...store, pending: begin.pending };
+  await saveHumanStore(store);
+  if (waitMs === 0) {
+    return {
+      state: state === "expired" || store.session?.reauthRequired ? "degraded" : "ok",
+      exit: 0,
+      data: {
+        human: state === "expired" ? "expired" : state,
+        ...state === "expired" ? { reauthRequired: store.session?.reauthRequired ?? false } : {},
+        authUrl: begin.url,
+        redirectUri: begin.redirectUri,
+        clientId: begin.clientId,
+        device: store.device.nkeyPublic
+      },
+      text: [
+        `vclaw signin \u2014 open this link in a browser and sign in${state === "expired" ? " (the previous session expired)" : ""}:`,
+        "",
+        `  ${begin.url}`,
+        "",
+        kv([["device", store.device.nkeyPublic], ["client", begin.clientId]]),
+        "",
+        "  The URL is not opened for you (the no-browser rule). It is a one-time",
+        "  authorization: it carries this host's state and PKCE verifier.",
+        "",
+        "  next: /vclaw signin --wait 300000    # listen up to 5 min and finish"
+      ].join("\n")
+    };
+  }
+  ctx.onProgress?.("vclaw signin \u2014 open this link in a browser and sign in:");
+  ctx.onProgress?.(`  ${begin.url}`);
+  ctx.onProgress?.(`listening on ${begin.redirectUri} (up to ${Math.round(waitMs / 1e3)}s)`);
+  let callback;
+  try {
+    callback = await listenForCallback(begin.redirectUri, waitMs);
+  } catch (e) {
+    return {
+      state: "unavailable",
+      exit: 3,
+      data: { reason: e instanceof Error ? e.message : String(e) },
+      text: `vclaw signin \u2014 could not bind the callback listener: ${e instanceof Error ? e.message : String(e)}`,
+      reason: `could not bind the callback listener: ${e instanceof Error ? e.message : String(e)}`
+    };
+  }
+  if (callback === null) {
+    return {
+      state: state === "expired" || store.session?.reauthRequired ? "degraded" : "ok",
+      exit: 0,
+      data: {
+        human: "pending",
+        authUrl: begin.url,
+        redirectUri: begin.redirectUri,
+        waitedMs: waitMs,
+        device: store.device.nkeyPublic
+      },
+      text: [
+        `vclaw signin \u2014 waited ${Math.round(waitMs / 1e3)}s, no callback arrived`,
+        "",
+        `  ${begin.url}`,
+        "",
+        "  Re-run to keep waiting. The authorization is valid for 10 minutes;",
+        "  after that a fresh one is minted (the old state is refused)."
+      ].join("\n")
+    };
+  }
+  try {
+    const session = await completeHumanSignIn(store, begin.redirectUri, callback);
+    const next = { ...store, session, pending: void 0 };
+    await saveHumanStore(next);
+    return {
+      state: "ok",
+      exit: 0,
+      data: {
+        human: "signed-in",
+        email: session.email,
+        humanUuid: session.humanUuid,
+        ...session.segment ? { segment: session.segment } : {},
+        groups: session.groups,
+        idTokenExpiresAt: new Date(session.idTokenExpiresAt).toISOString(),
+        ...session.natsJwtExpiresAt ? { natsJwtExpiresAt: new Date(session.natsJwtExpiresAt).toISOString() } : {},
+        device: store.device.nkeyPublic
+      },
+      text: [
+        `vclaw signin \u2014 signed in as ${session.email}`,
+        kv([
+          ["device", store.device.nkeyPublic],
+          ["segment", session.segment ?? "\u2014"],
+          ["groups", session.groups.join(", ") || "\u2014"],
+          ["id_token expires", new Date(session.idTokenExpiresAt).toISOString()]
+        ]),
+        "",
+        "  The session is stored in the human store (0600) and renews silently",
+        "  before expiry while a refresh token is held.",
+        "",
+        "  next: /vclaw who      # report both identities"
+      ].join("\n")
+    };
+  } catch (e) {
+    if (e instanceof HumanAuthError) {
+      const { exit, state: st } = authExit(e);
+      await saveHumanStore({ ...store, pending: void 0 }).catch(() => void 0);
+      return {
+        state: st,
+        exit,
+        data: { human: "signed-out", error: e.code },
+        text: `vclaw signin \u2014 ${e.message}`,
+        reason: e.message
+      };
+    }
+    return {
+      state: "unavailable",
+      exit: 3,
+      data: { reason: e instanceof Error ? e.message : String(e) },
+      text: `vclaw signin \u2014 ${e instanceof Error ? e.message : String(e)}`,
+      reason: e instanceof Error ? e.message : String(e)
+    };
+  }
+}
+
+// src/vclaw/verbs/signout.ts
+async function signoutVerb(_ctx) {
+  const store = await loadHumanStore();
+  if (!store?.session) {
+    return {
+      state: "ok",
+      exit: 0,
+      data: { human: "signed-out" },
+      text: [
+        "vclaw signout \u2014 no human session on this host",
+        "",
+        "  next: /vclaw signin      # the human login"
+      ].join("\n")
+    };
+  }
+  const session = store.session;
+  const state = humanState(store);
+  const revoke = await revokeHumanSession(session, store.device.nkeyPublic);
+  const removed = await clearHumanStore();
+  if (revoke.ok) {
+    return {
+      state: "ok",
+      exit: 0,
+      data: { human: "signed-out", revoked: true, ...removed ? { storeRemoved: true } : {}, device: store.device.nkeyPublic },
+      text: [
+        `vclaw signout \u2014 signed out${session.email ? ` (${session.email})` : ""}`,
+        kv([["device", store.device.nkeyPublic], ["revoked", "yes (server denylist)"], ["local store", removed ? "removed" : "already gone"]]),
+        "",
+        "  The session was revoked server-side and the human store is deleted.",
+        "",
+        "  next: /vclaw signin      # to sign in again"
+      ].join("\n")
+    };
+  }
+  return {
+    state: "degraded",
+    exit: 0,
+    data: {
+      human: "signed-out",
+      revoked: false,
+      ...removed ? { storeRemoved: true } : {},
+      device: store.device.nkeyPublic,
+      ...revoke.status ? { revokeStatus: revoke.status } : {},
+      ...revoke.error ? { revokeError: revoke.error } : {},
+      sessionWas: state
+    },
+    text: [
+      `vclaw signout \u2014 signed out locally; the server revoke was refused`,
+      kv([
+        ["device", store.device.nkeyPublic],
+        ["local store", removed ? "removed" : "already gone"],
+        ["revoke", revoke.status ? `refused (${revoke.status})` : `unreachable${revoke.error ? `: ${revoke.error}` : ""}`]
+      ]),
+      "",
+      "  The local session is gone either way; the id_token the server still",
+      "  holds dies at its own 24 h expiry (the documented backstop).",
+      "",
+      "  next: /vclaw signin      # to sign in again"
+    ].join("\n"),
+    reason: revoke.status ? `server revoke refused (${revoke.status})` : "server revoke unreachable \u2014 the 24 h TTL is the backstop"
   };
 }
 
@@ -26603,8 +27836,8 @@ var VERBS = {
   send: {
     name: "send",
     summary: "send one DM to a peer on the vclaw fabric (at-most-once)",
-    usage: "send <peer-nkey> <text\u2026> [--json]",
-    flags: ["--json"],
+    usage: "send <peer-nkey> <text\u2026> [--id <uuid>] [--json]",
+    flags: ["--id", "--json"],
     run: sendVerb
   },
   inbox: {
@@ -26676,6 +27909,20 @@ var VERBS = {
     usage: "provider <list|add|test|use|rm> [args\u2026] [--json]",
     flags: ["--base-url", "--api", "--model", "--key-cmd", "--write-omp", "--url", "--timeout", "--no-record", "--env", "--json"],
     run: providerVerb
+  },
+  signin: {
+    name: "signin",
+    summary: "the HUMAN login \u2014 prints the IdP sign-in link (auth-code + PKCE), optionally waits for the callback",
+    usage: "signin [--wait <s>] [--json]",
+    flags: ["--wait", "--json"],
+    run: signinVerb
+  },
+  signout: {
+    name: "signout",
+    summary: "drop the human session \u2014 revokes server-side (24 h TTL is the backstop) and deletes the human store",
+    usage: "signout [--json]",
+    flags: ["--json"],
+    run: signoutVerb
   }
 };
 function splitVerb(argv) {
@@ -26746,7 +27993,7 @@ function completions(prefix) {
   }
   return out;
 }
-async function runVclaw(argv) {
+async function runVclaw(argv, onProgress) {
   const { verb, args, flags } = parseArgs(argv);
   if (!verb || flags.help === true) {
     return { result: { ok: true, verb: verb || "help", state: "ok", code: 0 }, exit: 0, text: usageText() };
@@ -26782,7 +28029,7 @@ ${usageText()}`
     }
   }
   try {
-    const r = await spec.run({ args, flags });
+    const r = await spec.run({ args, flags, onProgress });
     const exit = r.exit ?? 0;
     return {
       result: {
@@ -26852,8 +28099,7 @@ function openBrowser(url) {
 
 // src/pi-extension/index.ts
 import { appendFileSync as appendFileSync2, mkdirSync as mkdirSync4 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-import { dirname as dirname3, join as join7 } from "node:path";
+import { dirname as dirname3 } from "node:path";
 
 // src/agent/runtime.ts
 var import_nats_core3 = __toESM(require_mod4(), 1);
@@ -27095,260 +28341,6 @@ var SubjectTree = {
    *  NO NATS Micro (token.go grants `$SRV.INFO.agents.<seg>.>` only). */
   DISCOVERY: (segment, nkey) => V3DiscoverySubject.build({ segment, nkey })
 };
-
-// src/daemon/client.ts
-import net from "node:net";
-
-// src/daemon/protocol.ts
-var PROTOCOL_VERSION = 1;
-function makeLineSplitter(onLine) {
-  const decoder2 = new TextDecoder();
-  let buf = "";
-  return (chunk) => {
-    buf += typeof chunk === "string" ? chunk : decoder2.decode(chunk, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      const trimmed = line.trim();
-      if (trimmed.length > 0) onLine(trimmed);
-    }
-  };
-}
-function encodeLine(obj) {
-  return JSON.stringify(obj) + "\n";
-}
-
-// src/daemon/client.ts
-var DaemonClient = class _DaemonClient {
-  sock;
-  pending = /* @__PURE__ */ new Map();
-  replyBuffer = [];
-  replyWaiters = [];
-  /** cp3: inbound tasks for an ATTACHED worker session (server-initiated). */
-  taskBuffer = [];
-  taskWaiters = [];
-  constructor() {
-  }
-  static async connect(target) {
-    const c = new _DaemonClient();
-    await c.dial(target);
-    return c;
-  }
-  dial(target) {
-    const path3 = target.socketPath ?? (target.familyDir ? `${target.familyDir}/daemon.sock` : void 0);
-    return new Promise((resolve, reject) => {
-      this.sock = net.connect(
-        target.port !== void 0 ? { port: target.port, host: "127.0.0.1" } : { path: path3 }
-      );
-      this.sock.once("error", reject);
-      this.sock.once("connect", () => resolve());
-      const split = makeLineSplitter((line) => this.onLine(line));
-      this.sock.on("data", (chunk) => split(chunk));
-    });
-  }
-  onLine(line) {
-    let ev;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      return;
-    }
-    if (ev.type === "reply") {
-      this.deliverReply(ev);
-      return;
-    }
-    if (ev.type === "task") {
-      this.deliverTask(ev);
-      return;
-    }
-    const ref = ev.ref;
-    if (ref && this.pending.has(ref)) {
-      const resolve = this.pending.get(ref);
-      this.pending.delete(ref);
-      resolve(ev);
-    }
-  }
-  /** cp3 task delivery: FIFO to the attached worker's task waiter/buffer. */
-  deliverTask(ev) {
-    const w = this.taskWaiters.shift();
-    if (w) {
-      clearTimeout(w.timer);
-      w.resolve(ev);
-      return;
-    }
-    this.taskBuffer.push(ev);
-  }
-  /**
-   * G3 delivery: exact conversation match. A waiter with a filter never
-   * consumes a non-matching reply (that reply stays buffered for its owner).
-   */
-  deliverReply(ev) {
-    const idx = this.replyWaiters.findIndex(
-      (w) => w.conversationId === void 0 || w.conversationId === ev.conversationId
-    );
-    if (idx >= 0) {
-      const [w] = this.replyWaiters.splice(idx, 1);
-      clearTimeout(w.timer);
-      w.resolve(ev);
-      return;
-    }
-    this.replyBuffer.push(ev);
-  }
-  request(req) {
-    const ref = `c${++seq}`;
-    return new Promise((resolve, reject) => {
-      this.pending.set(ref, resolve);
-      this.sock.write(encodeLine({ v: PROTOCOL_VERSION, ...req, ref }));
-      const t = setTimeout(() => {
-        if (this.pending.has(ref)) {
-          this.pending.delete(ref);
-          reject(new Error("daemon did not answer in time"));
-        }
-      }, 15e3);
-      void t.unref?.();
-    });
-  }
-  async spawn(opts) {
-    return ack(await this.request({ type: "spawn", ...opts }), "spawn");
-  }
-  /** cp3: register THIS connection as live worker <name> (family-worker mode). */
-  async attach(opts) {
-    return ack(await this.request({ type: "attach", ...opts }), "attach");
-  }
-  /** cp3: submit the answer for a conversation steered to this attached session. */
-  async answer(conversationId, text, opts) {
-    const ev = await this.request({
-      type: "answer",
-      conversationId,
-      text,
-      ...opts?.error ? { error: true } : {}
-    });
-    return ack(ev, "answer");
-  }
-  async steer(opts) {
-    return ack(await this.request({ type: "steer", ...opts }), "steer");
-  }
-  async stop(name) {
-    return ack(await this.request({ type: "stop", name }), "stop");
-  }
-  async kill(name) {
-    return ack(await this.request({ type: "kill", name }), "kill");
-  }
-  /** Idle unload: drop the worker's process; history retained, reload on next address. */
-  async unload(name) {
-    return ack(await this.request({ type: "unload", name }), "unload");
-  }
-  /** Receipt pickup: drain queued receipts (optionally one conversation). */
-  async pickupReceipts(conversationId) {
-    const ev = await this.request({ type: "receipts", ...conversationId ? { conversationId } : {} });
-    if (ev.type !== "receipts") throw new Error(`unexpected receipts answer: ${JSON.stringify(ev)}`);
-    return ev.receipts;
-  }
-  async panel() {
-    const ev = await this.request({ type: "panel" });
-    if (ev.type !== "panel") throw new Error(`unexpected panel answer: ${JSON.stringify(ev)}`);
-    return ev.family;
-  }
-  async ping() {
-    const ev = await this.request({ type: "ping" });
-    if (ev.type !== "pong") throw new Error(`unexpected ping answer: ${JSON.stringify(ev)}`);
-  }
-  /** Await the next reply (optionally only for one conversation). */
-  nextReply(conversationId, timeoutMs = 1e4) {
-    const bidx = this.replyBuffer.findIndex(
-      (r) => conversationId === void 0 || r.conversationId === conversationId
-    );
-    if (bidx >= 0) {
-      const [hit] = this.replyBuffer.splice(bidx, 1);
-      return Promise.resolve(hit);
-    }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const i = this.replyWaiters.findIndex((w) => w.resolve === resolve);
-        if (i >= 0) this.replyWaiters.splice(i, 1);
-        reject(new Error(`no reply within ${timeoutMs}ms${conversationId ? ` (conversation ${conversationId})` : ""}`));
-      }, timeoutMs);
-      void timer.unref?.();
-      this.replyWaiters.push({ conversationId, resolve, timer });
-    });
-  }
-  /** cp3: await the next inbound TASK (steer) routed to this attached session. */
-  nextTask(timeoutMs = 1e4) {
-    const hit = this.taskBuffer.shift();
-    if (hit) return Promise.resolve(hit);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const i = this.taskWaiters.findIndex((w) => w.resolve === resolve);
-        if (i >= 0) this.taskWaiters.splice(i, 1);
-        reject(new Error(`no task within ${timeoutMs}ms`));
-      }, timeoutMs);
-      void timer.unref?.();
-      this.taskWaiters.push({ resolve, timer });
-    });
-  }
-  /** Close the socket; resolves once fully closed. */
-  close() {
-    return new Promise((resolve) => {
-      if (!this.sock || this.sock.destroyed) return resolve();
-      this.sock.once("close", () => resolve());
-      this.sock.end();
-      this.sock.destroy();
-    });
-  }
-};
-var seq = 0;
-function ack(ev, verb) {
-  if (ev.type === "ack") {
-    return { receipt: ev.receipt, verb: ev.verb, worker: ev.worker, message: ev.message };
-  }
-  if (ev.type === "error") {
-    throw new Error(`${ev.code}: ${ev.message}`);
-  }
-  throw new Error(`unexpected ${verb} answer: ${JSON.stringify(ev)}`);
-}
-
-// src/daemon/paths.ts
-import { mkdir as mkdir2, readFile as readFile2, readdir, rename, writeFile as writeFile2 } from "node:fs/promises";
-import { existsSync as existsSync8 } from "node:fs";
-import { homedir as homedir5 } from "node:os";
-import { dirname as dirname2, join as join6 } from "node:path";
-function xdgConfigHome() {
-  return process.env.XDG_CONFIG_HOME?.trim() || join6(homedir5(), ".config");
-}
-function familyRoot() {
-  const override = env("FAMILY_DIR");
-  if (override) return override;
-  return join6(xdgConfigHome(), "vclaw", "family");
-}
-function familyDir(lead) {
-  return join6(familyRoot(), lead);
-}
-
-// src/daemon/panel.ts
-function renderPanel(family) {
-  const rows2 = [
-    ["NAME", "ROLE", "DRIVER", "STATE", "PID", "QUEUED", "LAST_REPLY", "NOTE"],
-    ...family.workers.map((w) => [
-      w.name,
-      w.role ?? "-",
-      w.driver ?? "stub",
-      w.state,
-      w.pid ? String(w.pid) : "-",
-      String(w.queuedReplies ?? 0),
-      w.lastReplyAt ?? "-",
-      w.note ?? "-"
-    ])
-  ];
-  const widths = rows2[0].map((_, i) => Math.max(...rows2.map((r) => r[i].length)));
-  const line = (r) => r.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd();
-  const head = [
-    `family ${family.familyId} \xB7 lead ${family.lead} \xB7 dir ${family.familyDir}`,
-    `daemon pid ${family.daemon.pid} since ${family.daemon.startedAt}`,
-    ""
-  ];
-  return [...head, line(rows2[0]), ...rows2.slice(1).map(line), ""].join("\n");
-}
 
 // src/pi-extension/index.ts
 var NATS_URL = env("NATS_URL") || "nats://vchat3:4223";
@@ -27701,43 +28693,6 @@ async function startRuntime(opts = {}) {
     }
   };
 }
-var familyWorker = null;
-async function startFamilyWorkerMode(ctx) {
-  if (familyWorker) return;
-  const name = (env("WORKER_NAME") || "").trim();
-  if (!name) {
-    if (ctx.hasUI) ctx.ui.notify("vchat-family: VCLAW_FAMILY_WORKER=1 requires VCLAW_WORKER_NAME", "warning");
-    return;
-  }
-  const lead = env("LEAD")?.trim() || "lead";
-  const familyDir2 = familyDir(lead);
-  const socketPath = env("DAEMON_SOCKET") || void 0;
-  const port = env("DAEMON_PORT") ? Number(env("DAEMON_PORT")) : void 0;
-  const role = env("WORKER_ROLE")?.trim() || void 0;
-  const client = await DaemonClient.connect({ familyDir: familyDir2, socketPath, port });
-  await client.attach({ name, role });
-  familyWorker = { name, client, tasks: [] };
-  if (ctx.hasUI) ctx.ui.notify(`vchat-family: attached to ${lead}'s daemon as ${name}`, "info");
-  void pumpFamilyTasks(ctx);
-}
-async function pumpFamilyTasks(ctx) {
-  while (familyWorker) {
-    try {
-      const task = await familyWorker.client.nextTask(3e4);
-      if (!familyWorker) break;
-      familyWorker.tasks.push({ conversationId: task.conversationId, prompt: task.prompt, steer: task.steer });
-      const label = task.steer ? "family steer" : "family task";
-      if (ctx.hasUI) ctx.ui.notify(`vchat-family: ${label} ${task.prompt.slice(0, 140)}`, "info");
-      void sessionPi?.sendUserMessage(`[${label}:${task.conversationId}] ${task.prompt}`);
-    } catch (e) {
-      if (!familyWorker) break;
-      const msg = e.message;
-      if (/no task within/.test(msg)) continue;
-      console.warn(`[vchat-family] worker pump ended: ${msg}`);
-      break;
-    }
-  }
-}
 function index_default(pi) {
   dbg("factory loaded \u2014 registering commands + session hooks");
   sessionPi = pi;
@@ -27771,12 +28726,6 @@ function index_default(pi) {
       } catch {
       }
     }
-    if (familyWorker && familyWorker.tasks.length > 0) {
-      const task = familyWorker.tasks.shift();
-      void familyWorker.client.answer(task.conversationId, text).catch((e) => {
-        console.warn(`[vchat-family] answer for ${task.conversationId} failed: ${e.message}`);
-      });
-    }
   });
   function openInBrowser(url) {
     void openBrowser(url).catch(() => void 0);
@@ -27789,9 +28738,13 @@ function index_default(pi) {
     },
     handler: async (args, ctx) => {
       const argv = args.trim().length > 0 ? args.trim().split(/\s+/) : [];
-      const { result, exit, text } = await runVclaw(argv);
+      const notify = ctx.ui?.notify;
+      const onProgress = typeof notify === "function" ? (line) => {
+        notify(line, "info");
+      } : void 0;
+      const { result, exit, text } = await runVclaw(argv, onProgress);
       try {
-        const outFile = join7(homedir6(), ".vclaw", "vclaw-out.txt");
+        const outFile = vclawPath("vclaw-out.txt");
         mkdirSync4(dirname3(outFile), { recursive: true });
         appendFileSync2(outFile, `=== ${(/* @__PURE__ */ new Date()).toISOString()} /vclaw ${argv.join(" ")} exit=${exit}
 ${text}
@@ -27799,7 +28752,6 @@ ${text}
 `, { mode: 384 });
       } catch {
       }
-      const notify = ctx.ui?.notify;
       const claimUrl = result.data?.claimUrl;
       const hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
       if (claimUrl && argv[0] === "signup" && !hostManagesOpen && ctx.hasUI !== false) {
@@ -27814,7 +28766,7 @@ ${text}
     }
   });
   pi.registerCommand("vchat-onboard", {
-    description: "Onboard this machine as a vclawhub.com agent (introduce \u2192 claim URL)",
+    description: "DEPRECATED (2.0.0) \u2014 use /vclaw up or `npx @vclawhub/agent onboard`",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
       const creds = await loadCredentials();
@@ -27827,7 +28779,7 @@ ${text}
     }
   });
   pi.registerCommand("vchat-status", {
-    description: "Show the vchat agent connection status",
+    description: "DEPRECATED (2.0.0) \u2014 use /vclaw status",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
       const creds = await loadCredentials();
@@ -27849,7 +28801,7 @@ ${text}
     }
   });
   pi.registerCommand("vchat-connect", {
-    description: "Connect to the vchat NATS fabric + start presence (manual connect / reconnect)",
+    description: "DEPRECATED (2.0.0) \u2014 sessions auto-connect at start; check /vclaw status",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
       const creds = await loadCredentials();
@@ -27876,7 +28828,7 @@ ${text}
     }
   });
   pi.registerCommand("vchat-claim-status", {
-    description: "Show the agent claim/approval state (pending / approved / not onboarded)",
+    description: "DEPRECATED (2.0.0) \u2014 use /vclaw status",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
       const creds = await loadCredentials();
@@ -27890,7 +28842,7 @@ ${text}
     }
   });
   pi.registerCommand("vchat-directory", {
-    description: "Show the verified-peer directory snapshot (requires /vchat-connect)",
+    description: "DEPRECATED (2.0.0) \u2014 use /vclaw peers",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
       if (!runtime) {
@@ -27902,135 +28854,20 @@ ${text}
     }
   });
   pi.registerCommand("vchat-family", {
-    description: "Tier L family: list/spawn/steer/stop/kill/unload/receipts on the local daemon socket",
+    description: "REMOVED (2.0.0) \u2014 the Tier L family daemon was deleted (UPGRADE.md \xA74 S1)",
     handler: async (args, ctx) => {
       const a = parseArgs2(args);
-      const tokens = args.trim().split(/\s+/).filter(Boolean);
-      const verb = (tokens[0] ?? "list").toLowerCase();
-      const rest = tokens.slice(1);
-      const lead = env("LEAD")?.trim() || "lead";
-      const familyDir2 = familyDir(lead);
-      const socketPath = env("DAEMON_SOCKET") || void 0;
-      const port = env("DAEMON_PORT") ? Number(env("DAEMON_PORT")) : void 0;
-      const targetLabel = port ? `tcp://127.0.0.1:${port}` : socketPath ?? `${familyDir2}/daemon.sock`;
-      let client;
-      try {
-        client = await DaemonClient.connect({ familyDir: familyDir2, socketPath, port });
-      } catch (e) {
-        emitResult(ctx, {
-          command: "family",
-          success: false,
-          code: "E_NO_DAEMON",
-          error: `no reachable daemon at ${targetLabel} \u2014 start 'vclaw-agent serve' first: ${e.message}`,
-          requestId: a.requestId
-        });
-        return;
-      }
-      try {
-        const flag = (f) => {
-          const i = rest.indexOf(f);
-          return i >= 0 && i + 1 < rest.length ? rest[i + 1] : void 0;
-        };
-        const after = (f) => {
-          const i = rest.indexOf(f);
-          return i >= 0 ? rest.slice(i + 1).join(" ") : void 0;
-        };
-        if (verb === "list" || verb === "panel") {
-          const family = await client.panel();
-          const workers = family.workers.map((w) => ({
-            name: w.name,
-            role: w.role,
-            state: w.state,
-            driver: w.driver,
-            pid: w.pid,
-            queuedReplies: w.queuedReplies,
-            note: w.note
-          }));
-          emitResult(ctx, {
-            command: "family",
-            success: true,
-            requestId: a.requestId,
-            data: { verb: "list", lead, familyDir: familyDir2, socket: targetLabel, familyId: family.familyId, workers, rendered: renderPanel(family) }
-          });
-          return;
-        }
-        if (verb === "spawn") {
-          const name = rest[0];
-          if (!name) throw new Error("usage: /vchat-family spawn <name> [--role <r>] [--prompt <text\u2026>]");
-          const res = await client.spawn({ name, role: flag("--role"), prompt: after("--prompt") });
-          emitResult(ctx, {
-            command: "family",
-            success: true,
-            requestId: a.requestId,
-            data: { verb: "spawn", name, receipt: res.receipt, worker: res.worker, message: res.message }
-          });
-          return;
-        }
-        if (verb === "steer") {
-          const name = rest[0];
-          const prompt = rest.slice(1).join(" ");
-          if (!name || !prompt) throw new Error("usage: /vchat-family steer <name> <prompt\u2026>");
-          const res = await client.steer({ name, prompt });
-          emitResult(ctx, {
-            command: "family",
-            success: true,
-            requestId: a.requestId,
-            data: { verb: "steer", name, receipt: res.receipt, worker: res.worker, message: res.message }
-          });
-          return;
-        }
-        if (verb === "stop" || verb === "kill" || verb === "unload") {
-          const name = rest[0];
-          if (!name) throw new Error(`usage: /vchat-family ${verb} <name>`);
-          const res = verb === "stop" ? await client.stop(name) : verb === "kill" ? await client.kill(name) : await client.unload(name);
-          emitResult(ctx, {
-            command: "family",
-            success: true,
-            requestId: a.requestId,
-            data: { verb, name, receipt: res.receipt, message: res.message }
-          });
-          return;
-        }
-        if (verb === "receipts") {
-          const conv = flag("--conversation");
-          const receipts = await client.pickupReceipts(conv);
-          emitResult(ctx, {
-            command: "family",
-            success: true,
-            requestId: a.requestId,
-            data: { verb: "receipts", receipts, count: receipts.length }
-          });
-          return;
-        }
-        emitResult(ctx, {
-          command: "family",
-          success: false,
-          code: "E_USAGE",
-          requestId: a.requestId,
-          error: "unknown verb '" + verb + "' \u2014 list | spawn <name> [--role r] [--prompt \u2026] | steer <name> <prompt\u2026> | stop|kill|unload <name> | receipts"
-        });
-      } catch (e) {
-        emitResult(ctx, {
-          command: "family",
-          success: false,
-          code: "E_DAEMON",
-          error: `${verb} failed: ${e.message}`,
-          requestId: a.requestId
-        });
-      } finally {
-        await client.close();
-      }
+      emitResult(ctx, {
+        command: "family",
+        success: false,
+        code: "E_REMOVED",
+        requestId: a.requestId,
+        error: "/vchat-family was removed in 2.0.0 \u2014 the Tier L daemon and its CLI verbs (serve/spawn/steer/kill/panel/eval) are deleted (UPGRADE.md \xA74 S1); one-host family orchestration is pi-a2a's module"
+      });
     }
   });
   pi.on("session_start", async (_event, ctx) => {
     dbg("session_start handler entered");
-    if (env("FAMILY_WORKER") === "1") {
-      try {
-        await startFamilyWorkerMode(ctx);
-      } catch (e) {
-        if (ctx.hasUI) ctx.ui.notify(`vchat-family: attach failed \u2014 ${e.message}`, "error");
-      }
-    }
     if (env("AGENT_AUTOSTART") === "0") return;
     if (runtime || closing) return;
     if (retiredIdentity) {
@@ -28058,14 +28895,6 @@ ${text}
   });
   pi.on("session_shutdown", async () => {
     dbg(`session_shutdown (runtime=${runtime ? "open" : "null"})`);
-    if (familyWorker) {
-      const fw = familyWorker;
-      familyWorker = null;
-      try {
-        await fw.client.close();
-      } catch {
-      }
-    }
     if (closing || !runtime) return;
     closing = true;
     const rt = runtime;
