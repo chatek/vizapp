@@ -6,18 +6,16 @@ VLink panel (320×172, no touch) and any agent can fetch.
 
 **Status:** service code + tests complete (24 passing); deployed on the
 `vclawhk2` incus container (ct18, the VizMaster runtime) listening on
-`127.0.0.1:8099` **and** `100.106.171.112:8099` (tailnet). The former host
-`vclaw-omp` still serves until the edge upstream is switched and is then
-removed. Edge: **VPS nginx `/vlink` proxy at the apex**
-(applied by vizmaster-lead, §9); the `vlink.vizmaster.app` tunnel route is
-prepared but **deferred by the operator (2026-11-19)** until they run the
-connector. Auth: none (operator decision). Rate limit: 120/min per client.
+`127.0.0.1:8099` **and** `100.106.171.112:8099` (tailnet). Single public door:
+**`https://vizmaster.app/vlink`** (VPS nginx, §9). No subdomain, no tunnel
+route for this API. Auth: none (operator decision). Rate limit: 120/min per
+client.
 
 | | |
 |---|---|
 | Runtime | Bun ≥ 1.4 (container has 1.4.3) |
 | Native dep | `@napi-rs/canvas` (prebuilt linux-x64) — rasterises text with a real font |
-| Font | DejaVu Sans Bold (`fonts-dejavu-core`); override with `VLINK_ASCII_FONT_FILE` |
+| Font | bundled IBM Plex Sans (`assets/fonts/IBMPlexSans-Regular.ttf`); override with `VLINK_ASCII_FONT_FILE` |
 | Origin bind | `127.0.0.1:8099` (add the tailnet address only for a foreign-host tunnel) |
 | State | none — no database, no disk writes, no NATS |
 
@@ -51,82 +49,222 @@ all — two independent reasons the hidden surface stays hidden.
 
 ---
 
-## 2. API
+## 2. Features and API
 
-### `GET /v1/ascii` · `POST /v1/ascii`
+### 2.1 Feature inventory
+
+| Feature | How |
+|---|---|
+| Text → ASCII art | `GET/POST /v1/ascii` with `text` |
+| Four built-in ramps | `charset=block\|standard\|minimal\|extended` |
+| Custom ramp | any 2..64 character string, ordered dark → light (`charset=@#+.`) |
+| Grid control | `width` 8..200 cols; `height` 1..80 rows or aspect-derived |
+| Aspect correction | `aspectRatio` 0.2..1.5 (cell height/width, default 0.5) |
+| Inversion | `inverted=true` flips light/dark mapping |
+| Font control | `fontSize` 8..400, `fontWeight` normal/bold/100..900, `fontStyle` normal/italic/oblique |
+| Blank-row trim | `trim=true` (default) drops empty bands; `false` keeps them |
+| Raw text mode | `Accept: text/plain` returns the art without JSON |
+| Deterministic caching | strong `ETag` + `304`; `cache-control: public, max-age=3600` |
+| Themed random art | `GET /v1/ascii/random?theme=vlink\|agent\|maker\|status` |
+| Seeded random | `seed=<any>` makes the pick stable for a given theme |
+| Discovery | `GET /v1/charsets` lists ramps and themes |
+| Device profile | `width=40&height=14` fits the VLink 320×172 panel |
+
+Not available by design: image/video input, colour output, HTML emission,
+`generateColorMap`. Those are refused at the field and path boundary (§1).
+
+### 2.2 Quick start
 
 ```bash
-# quick render, device-friendly width
-curl -s 'http://127.0.0.1:8099/v1/ascii?text=VLink&width=48&charset=block'
+BASE=http://127.0.0.1:8099        # in-container
+BASE=https://vizmaster.app/vlink  # public door (same routes, /vlink prefix optional)
 
-# JSON body, inverted glyphs
-curl -s -X POST http://127.0.0.1:8099/v1/ascii \
-  -H 'content-type: application/json' \
-  -d '{"text":"hello maker","width":40,"inverted":true,"fontSize":72}'
+# art as JSON
+curl -s "$BASE/v1/ascii?text=VLink&width=40"
+
+# art as plain text (no JSON parsing)
+curl -s -H 'accept: text/plain' "$BASE/v1/ascii?text=VLink&width=40"
+
+# POST with body fields
+curl -s -X POST "$BASE/v1/ascii" -H 'content-type: application/json' \
+  -d '{"text":"hello agent","width":88,"charset":"standard","height":12}'
+
+# random themed banner, reproducible
+curl -s "$BASE/v1/ascii/random?theme=vlink&width=40&seed=demo"
+
+# cap/dicover surface
+curl -s "$BASE/v1/charsets"
 ```
 
-Response:
+### 2.3 What the art looks like
+
+`text=VLink`, `charset=block`, `width=40` (6 rows):
+
+```text
+  ░▒░    ▒▒░▒▒     ▓▓░         ▓▓       
+  ░██   ░██░██     ░▒ ░░░░░░   ██  ░░░  
+   ▒█▒ ░██░ ██     ██ ░█████▓  ██░▓█▓░  
+   ░██░▓█░  ██     ██ ░█▓  ▓█░ ████░    
+    ░███▓   ██     ██ ░█▓  ▓█░ ██░██░   
+     ▓██░   ██████░██ ░█▓  ▒█░ ██ ░▓█▒  
+```
+
+`text=hello agent`, `charset=standard`, `width=88`, `height=12` (7 rows — the
+ramp's denser glyphs read like stencil letters at this column count):
+
+```text
+   .%+                =%: :%*                                                    :-.    
+   .@*-==-.   .-==-.  +@- -@#   .---:.      .:===-.   :-==***  :-==:.  :-:-=-. .-%@=-   
+   .@%---@%..#@+--#%: +@- -@# .*@+==*@-     -#=-=%%. *@+--%%..#%=-=%%: *@+--#@-.=@@=-   
+   .@*   #@.=@%****%* +@- -@# :@*   .@%     -**+*%@. +@*=+@#.-@%****%+ *@.  -@+  %@.    
+   .@*   #@..#@=--+*. +@*::@%=.*@=--+@=    .%@---%@=.+@#*+=-..#%=--+#. *@.  -@+  %@=-   
+   .-:   :-.  :===-.  .:-: :--  :-==-.      .-==-.--:%#=--=%@: :===-.  :-.  .-:  .---   
+                                                    .+#*****=.                          
+```
+
+`GET /v1/ascii/random?theme=vlink&width=40&seed=demo` → phrase `beep boop`,
+`charset=block` (5 rows):
+
+```text
+ ░▒                  ░░                 
+ ░█▒▒░░▒▒░░▒▒▒░▒▒▒░  █▓▓▒ ▒▒▒░░▒▒░░▒▒▒░ 
+ ░█ ▒▓█▓▓█▓█▒█░█░░█  █▒░█▒█░▓▓█░░█▒█ ▓▓ 
+ ░▓▒▓░▒▓▒▒░▒▒▒░█▒▓▒  ▓▓▓▓░▓▒▓░▒▓▓▒▒█▒▓░ 
+              ░▓                  ░▒    
+```
+
+**Legibility rule of thumb:** each source character needs ~6–8 grid columns to
+resolve. `VLink` (5 chars) is crisp at `width=40`; `hello agent` (11 chars) needs
+`width≈80`. Squeezing long text into fewer columns produces noise, not art.
+
+### 2.4 Ramps
+
+| Preset | Ramp (dark → light) | Look |
+|---|---|---|
+| `block` | `██▓▒░ ` | chunky CRT blocks (default) |
+| `standard` | `@%#*+=-:. ` | stencil/typewriter |
+| `minimal` | `@+. ` | 3-tone, smallest output |
+| `extended` | 70+ glyphs | photographic gradients, widest |
+
+Custom examples: `charset=%#*+.`, `charset=█▓▒░`, `charset=01 `.
+
+### 2.5 Parameters
+
+| Field | Type | Default | Range / notes |
+|---|---|---|---|
+| `text` | string | — | required; 1..200 chars (`VLINK_ASCII_MAX_TEXT`); newlines/tabs collapse to spaces |
+| `charset` | string | `block` | preset name or custom ramp, 2..64 chars, dark → light |
+| `width` | int | `48` | 8..200 columns |
+| `height` | int | derived | 1..80 rows; overrides aspect derivation |
+| `inverted` | bool | `false` | swap dark/light |
+| `fontSize` | int | `64` | 8..400 px (render resolution only) |
+| `fontWeight` | string | `bold` | `normal`, `bold`, `100`..`900` |
+| `fontStyle` | string | `normal` | `normal`, `italic`, `oblique` |
+| `aspectRatio` | number | `0.5` | 0.2..1.5, cell height/width |
+| `trim` | bool | `true` | drop blank leading/trailing rows |
+| `cache` | bool | `true` | reuse identical renders in-process |
+
+Booleans accept `true`/`false` or `1`/`0` on the query string.
+
+### 2.6 Response
 
 ```json
 {
   "v": 1,
-  "text": "▒██▒  ░▓██...",
-  "rows": ["▒██▒  ░▓██...", "..."],
-  "width": 48,
-  "height": 11,
+  "text": "  ░▒░    ▒▒░▒▒ ...",
+  "rows": ["  ░▒░    ▒▒░▒▒ ...", "..."],
+  "width": 40,
+  "height": 6,
   "charset": "██▓▒░ ",
-  "processingTimeMs": 0.9,
+  "processingTimeMs": 1.2,
   "cached": false
 }
 ```
 
-`rows` is the device contract: no client-side splitting, each row is exactly
-`width` characters, blank bands already trimmed (`trim:false` keeps them).
+| Field | Meaning |
+|---|---|
+| `text` | rows joined by `\n` |
+| `rows` | pre-split lines — device contract, each exactly `width` chars |
+| `width` / `height` | grid size in characters |
+| `charset` | resolved ramp actually used |
+| `processingTimeMs` | server render time |
+| `cached` | `true` when served from the in-process cache |
+| `phrase` / `theme` | random route only |
 
-Parameters:
+Headers on deterministic renders: strong `ETag`, `cache-control: public,
+max-age=3600`; `If-None-Match` → `304` with no body. `Accept: text/plain` returns
+the art only (same ETag). Random responses are `cache-control: no-store`.
 
-| Field | Type | Default | Notes |
-|---|---|---|---|
-| `text` | string | — | required, 1..200 chars (`VLINK_ASCII_MAX_TEXT`), newlines/tabs collapse to spaces |
-| `charset` | string | `block` | preset name (`block`, `standard`, `minimal`, `extended`) or 2..64 char ramp, dark→light |
-| `width` | int | `48` | 8..200 columns |
-| `height` | int | derived | 1..80 rows; overrides the aspect-ratio derivation (device profile: `width=40&height=18`) |
-| `inverted` | bool | `false` | swap dark/light mapping |
-| `fontSize` | int | `64` | 8..400 px |
-| `fontWeight` | string | `bold` | `normal`, `bold`, `100`..`900` |
-| `fontStyle` | string | `normal` | `normal`, `italic`, `oblique` |
-| `aspectRatio` | number | `0.5` | cell height/width, 0.2..1.5 |
-| `trim` | bool | `true` | drop blank leading/trailing rows |
-| `cache` | bool | `true` | deterministic renders cached in-process |
+### 2.7 Device profile (VLink panel)
 
-Deterministic requests carry a strong `ETag` (sha256 of the render params) and
-`cache-control: public, max-age=3600`; `If-None-Match` returns `304`. Send
-`Accept: text/plain` to get the raw art instead of JSON (same ETag).
-
-### `GET /v1/ascii/random`
+320×172 landscape, monospace ≈8 px per cell → 40 columns × 21 rows; UI zones A/C
+leave ~14 rows for art.
 
 ```bash
-curl -s 'http://127.0.0.1:8099/v1/ascii/random?theme=vlink&width=48'
-curl -s 'http://127.0.0.1:8099/v1/ascii/random?seed=demo'   # stable pick
+curl -s -H 'accept: text/plain' \
+  "$BASE/v1/ascii?text=ping&width=40&height=14&charset=block"
 ```
 
-`theme` ∈ `all` (default), `vlink`, `agent`, `maker`, `status`. `seed` makes the
-pick deterministic (`Bun.hash`); without it the pick is random per request.
-Response adds `phrase` and `theme`, and is `cache-control: no-store`.
+Firmware should read `rows` + `height` and allocate a fixed row buffer; do not
+split `text` client-side.
 
-### `GET /v1/charsets`
+### 2.8 Client examples
+
+```ts
+// Browser or Bun — plain fetch, no SDK
+const base = "https://vizmaster.app/vlink";
+const art = await fetch(
+  `${base}/v1/ascii?text=VLink&width=40&charset=block`,
+  { headers: { accept: "text/plain" } },
+).then((r) => {
+  if (!r.ok) throw new Error(`ascii ${r.status}`);
+  return r.text();
+});
+console.log(art);
+```
+
+```ts
+// JSON variant with device-friendly rows
+const res = await fetch(`${base}/v1/ascii`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ text: "build green", width: 64, height: 10 }),
+});
+const { rows, width, height } = await res.json();
+```
+
+### 2.9 Random banners
+
+```bash
+curl -s "$BASE/v1/ascii/random"                                  # any theme, random pick
+curl -s "$BASE/v1/ascii/random?theme=agent&width=56"             # themed
+curl -s "$BASE/v1/ascii/random?theme=status&seed=sprint14"      # stable pick
+```
+
+`theme` ∈ `all` (default), `vlink`, `agent`, `maker`, `status`. `seed` hashes
+into a stable phrase selection; omit it for per-request randomness. Corpus
+phrases are rendered through the same text path, so every parameter above
+(`charset`, `width`, `inverted`, …) applies.
+
+### 2.10 Errors
 
 ```json
-{ "v": 1, "presets": { "block": "██▓▒░ ", ... }, "names": ["block","standard","minimal","extended"], "themes": ["vlink","agent","maker","status"] }
+{ "v": 1, "error": { "code": "UNSUPPORTED_FIELD", "message": "image is not available on this service (text input only)" } }
 ```
 
-### Errors
-
-`{ "v": 1, "error": { "code": "...", "message": "..." } }` — codes:
-`MISSING_TEXT`, `TEXT_TOO_LONG`, `INVALID_ARGUMENT`, `UNSUPPORTED_FIELD`,
-`UNKNOWN_FIELD`, `INVALID_JSON`, `INVALID_BODY`, `BODY_TOO_LARGE`,
-`RATE_LIMITED`, `UNAUTHORIZED`, `METHOD_NOT_ALLOWED`, `NOT_FOUND`, `INTERNAL`.
-No stack traces, no library internals.
+| Status | Code | When |
+|---|---|---|
+| 400 | `MISSING_TEXT` | `text` absent |
+| 400 | `TEXT_TOO_LONG` | over `VLINK_ASCII_MAX_TEXT` |
+| 400 | `INVALID_ARGUMENT` | range/type violation (`width=500`, bad bool, bad charset) |
+| 400 | `UNSUPPORTED_FIELD` | hidden surface by field name (`image`, `colored`, `html`, …) |
+| 400 | `UNKNOWN_FIELD` | unrecognised field |
+| 400 | `INVALID_JSON` / `INVALID_BODY` | malformed or non-object body |
+| 404 | `NOT_FOUND` | unknown path (`/v1/image`, `/v1/video`) |
+| 405 | `METHOD_NOT_ALLOWED` | PUT/DELETE on `/v1/ascii` |
+| 413 | `BODY_TOO_LARGE` | body over `VLINK_ASCII_MAX_BODY` |
+| 429 | `RATE_LIMITED` | over 120 req/min for the client |
+| 500 | `INTERNAL` | unexpected; no stack trace, no internals |
 
 ---
 
