@@ -6,9 +6,10 @@ VLink panel (320×172, no touch) and any agent can fetch.
 
 **Status:** service code + tests complete (21 passing); deployed on the
 `vclaw-omp` incus container (ct18) listening on `127.0.0.1:8099` **and**
-`100.118.205.79:8099` (tailnet). Public door `https://vizmaster.app/vlink` is
-pending one Zero Trust public-hostname rule on the token-managed tunnel
-(§9, operator-owned). Auth: none (operator decision, 2026-11-18).
+`100.118.205.79:8099` (tailnet). Edge: **VPS nginx `/vlink` proxy at the apex**
+(applied by vizmaster-lead, §9); the `vlink.vizmaster.app` tunnel route is
+prepared but **deferred by the operator (2026-11-19)** until they run the
+connector. Auth: none (operator decision). Rate limit: 120/min per client.
 
 | | |
 |---|---|
@@ -276,54 +277,64 @@ Access gating the path.
 
 ---
 
-## 9. Edge routing — vlink.vizmaster.app on tunnel 3c6e9335
+## 9. Edge routing — apex `/vlink` proxy (active), subdomain tunnel (deferred)
 
-**Measured 2026-11-18 (vizmaster-lead):** the apex `vizmaster.app` is a direct
-`A` record to the VPS nginx (`119.28.61.65`) with no Cloudflare in the path;
-`/vlink` there is the SPA catch-all. Moving the apex into the tunnel would drag
-the whole site (landing, play, API plane) onto that topology for one feature —
-rejected. **Decision: dedicated subdomain `vlink.vizmaster.app`**, which changes
-no route: the service already serves `/v1/...` and `/vlink/v1/...`.
+### Measured facts (2026-11-18, vizmaster-lead)
+- `vizmaster.app` is a direct `A` record to the VPS nginx (`119.28.61.65`); no
+  Cloudflare in the path, no `cf-ray` header.
+- Tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7` had **no live connector and no
+  config** on the VPS (`cloudflared-vizmaster-app.service` disabled, configless).
+- `/vlink` at the apex is the SPA catch-all, not a route.
+- Moving the apex into the tunnel would put the whole site on that topology — rejected.
 
-The tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7` is **token-managed** (ingress
-lives in Zero Trust, not local YAML) and had **no live connector** and no config
-on the VPS. This lane therefore prepared the connector inside `vclaw-omp`, where
-the origin is already loopback — no tailnet ACL, no VPS access, no DNS rebuild by
-us.
+### Active route (operator decision 2026-11-19: tunnel deferred)
+VPS nginx proxies `/vlink/*` to the tailnet origin; no rewrite, because the
+service strips `/vlink` itself.
 
-**Already prepared on `vclaw-omp` (non-secret):** `/usr/local/bin/cloudflared`,
-unit `deploy/cloudflared-vizmaster.service` (installed, enabled, inert until the
-token file exists).
-
-**Operator steps (secrets and the Cloudflare zone stay with you):**
-
-```bash
-# 1. on vclaw-omp: place the tunnel token (operator types/pastes it; agents never see it)
-sudo install -m 0600 /dev/stdin /etc/cloudflared/vizmaster-token   # paste token, Ctrl-D
-sudo systemctl start cloudflared-vizmaster
-systemctl status cloudflared-vizmaster --no-pager | head -5        # active (running)
-
-# 2. Zero Trust -> Networks -> Tunnels -> 3c6e9335... -> Public Hostname
-#    hostname: vlink.vizmaster.app   path: (empty)
-#    service:  http://127.0.0.1:8099
-# 3. DNS: CNAME vlink.vizmaster.app -> 3c6e9335-2185-455b-9bb2-1f15705314e7.cfargotunnel.com (proxied)
+```nginx
+# vizmaster.conf — above the SPA catch-all (applied by vizmaster-lead)
+location ~ ^/vlink(/|$) {
+    proxy_pass         http://100.118.205.79:8099;
+    proxy_http_version 1.1;
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout    15s;
+    proxy_buffering       off;
+}
 ```
 
-**Verification ladder after apply:**
+The origin trusts `100.90.13.44` (`VLINK_ASCII_TRUSTED_PROXIES`) so the limiter
+keys per client from `X-Forwarded-For`; from any other peer the header is ignored.
+
+Public URLs: `https://vizmaster.app/vlink/healthz`,
+`https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32`,
+`https://vizmaster.app/vlink/v1/charsets`.
+
+### Deferred: `vlink.vizmaster.app` on the tunnel
+vizmaster-lead's preferred subdomain (apex untouched). Prepared, not applied:
+`deploy/cloudflared-vizmaster.service` runs a token-file connector inside
+`vclaw-omp` and stays inert until the operator places
+`/etc/cloudflared/vizmaster-token` (0600). To finish later:
 
 ```bash
-curl -sS https://vlink.vizmaster.app/healthz                    # {"ok":true,...}
-curl -sSI https://vlink.vizmaster.app/v1/charsets | grep -i content-type   # application/json
-curl -sS 'https://vlink.vizmaster.app/v1/ascii?text=VLink&width=32'        # rows[] of block glyphs
-curl -sS -o /dev/null -w '%{http_code}\n' https://vizmaster.app/          # apex/SPA untouched
+# operator: token + connector
+ssh debian@vclaw-omp 'sudo install -m 0600 /dev/stdin /etc/cloudflared/vizmaster-token'
+ssh debian@vclaw-omp 'sudo systemctl start cloudflared-vizmaster'
+# Zero Trust -> Tunnels -> 3c6e9335 -> Public Hostname
+#   vlink.vizmaster.app, path empty, service http://127.0.0.1:8099
+# DNS: CNAME vlink.vizmaster.app -> 3c6e9335-2185-455b-9bb2-1f15705314e7.cfargotunnel.com
 ```
 
-Failure signatures: `502` = connector up but origin unreachable (unit state vs
-`:8099`); `530`/error 1033 = no active connector for the tunnel ID; `404` from
-Cloudflare = public hostname not created; HTML 200 = request still hitting the
-SPA (DNS not moved for the subdomain).
+Note: the connector binary is not installed yet (GitHub egress from the
+container is slow); install `/usr/local/bin/cloudflared` before enabling the unit.
 
-Fallback: the VPS nginx route also works (`location ~ ^/vlink(/|$)` →
-`http://100.118.205.79:8099`, nginx-owned) if the tunnel connector is
-undesirable; both were offered and the subdomain is what vizmaster-lead
-requested.
+### Verification ladder
+```bash
+curl -sS https://vizmaster.app/vlink/healthz                     # {"ok":true,...}
+curl -sSI https://vizmaster.app/vlink/v1/charsets | grep -i content-type   # application/json
+curl -sS 'https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32'
+curl -sS -o /dev/null -w '%{http_code}\n' https://vizmaster.app/  # apex/SPA untouched
+```
