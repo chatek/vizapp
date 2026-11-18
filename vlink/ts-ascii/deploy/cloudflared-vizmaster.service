@@ -1,0 +1,20 @@
+[Unit]
+Description=Cloudflare Tunnel connector (vlink.vizmaster.app, tunnel 3c6e9335)
+Documentation=https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+After=network-online.target
+Wants=network-online.target
+# The token is operator-owned; the unit stays inert until it exists.
+ConditionPathExists=/etc/cloudflared/vizmaster-token
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/vizmaster-token
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+LimitNOFILE=65536
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
