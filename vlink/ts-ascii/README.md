@@ -4,9 +4,10 @@ Text-only HTTP door built on the `ts-ascii-engine` fork (`vendors/ts-ascii-engin
 MIT, pin `fd27f902`). One job: turn a string into monospace ASCII art that the
 VLink panel (320×172, no touch) and any agent can fetch.
 
-**Status:** service code + tests complete (19 passing); deployed on
-`t82-vclaw-omp`; public door `https://vizmaster.app/vlink` pending the Cloudflare
-Tunnel / auth steps in §8 (operator-owned).
+**Status:** service code + tests complete (21 passing); deployed on the
+`vclaw-omp` incus container (ct18, tailnet 100.118.205.79) at `127.0.0.1:8099`;
+public door `https://vizmaster.app/vlink` pending the Cloudflare Tunnel / auth
+steps in §9 (operator-owned).
 
 | | |
 |---|---|
@@ -222,8 +223,10 @@ the edge or here.
 
 ## 8. Deploy
 
-**Target:** incus container `t82-vclaw-omp` on `ct17` (Debian 13, bun 1.4.3).
-Access from the workstation: `ssh ts17` then `sudo -n incus exec t82-vclaw-omp`.
+**Target:** incus container `vclaw-omp` on `ct18` (Debian 13 x86_64, bun at
+`/usr/local/bin/bun`, tailnet `100.118.205.79`). Access:
+`tailscale ssh debian@vclaw-omp` (Tailscale SSH is enabled on the container;
+`sudo -n` is passwordless for `debian`).
 
 **Layout on the container:**
 
@@ -241,10 +244,14 @@ Access from the workstation: `ssh ts17` then `sudo -n incus exec t82-vclaw-omp`.
 
 ```bash
 cd vclaw-desktop/vlink/ts-ascii
+export VLINK_ASCII_SSH_CMD="tailscale ssh" VLINK_ASCII_SSH=debian@vclaw-omp VLINK_ASCII_CONTAINER=none
 bash deploy/deploy.sh              # build release, install unit, restart, health-check
 bash deploy/deploy.sh --status     # unit state + healthz + release listing
 bash deploy/deploy.sh --rollback   # repoint current to the previous release
 ```
+
+Defaults (`ssh ts17` + `incus exec t82-vclaw-omp`) exist for the older ct17
+container; the env vars above select the real target.
 
 `deploy.sh` refuses to continue when `curl /healthz` does not return `ok:true`
 after restart. Logs: `journalctl -u vlink-ascii -n 50`.

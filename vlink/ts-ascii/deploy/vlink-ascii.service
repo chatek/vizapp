@@ -20,6 +20,7 @@ Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
 KillSignal=SIGINT
+UMask=0077
 
 # Hardening: the service reads its release tree and writes nothing.
 NoNewPrivileges=yes
