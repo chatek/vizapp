@@ -297,35 +297,31 @@ switched from the decommissioned `vclaw-omp` to `vclawhk2` on 2026-11-19 and
 verified from the VPS and from here (5/5 healthz, `application/json` on
 `/v1/charsets`, block-glyph rows on `/v1/ascii`, apex still `text/html`).
 
-### Tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7` — measured authority
-- **Locally-managed.** `/etc/cloudflared/vizmaster-app.conf` on `vclawhk2` names
-  that tunnel, `credentials-file: vizmaster-app.json`, ingress
+### Tunnel `3c6e9335…` — recorded, but NOT in this API's path
+
+Operator decision 2026-11-19: the public URL is **`https://vizmaster.app/vlink`**
+and nothing else. There is no `vlink.vizmaster.app` route.
+
+Why the tunnel cannot serve `/vlink`: a tunnel only answers hostnames whose DNS
+is a CNAME to `<tunnel-id>.cfargotunnel.com`. `vizmaster.app` is a direct `A`
+record to the VPS nginx and stays that way — pointing the apex at the tunnel
+would move the whole site (landing, play, SPA, API) onto the tunnel. The
+`vlink.vizmaster.app` ingress line that was added to the tunnel config is
+therefore dead config and should be removed by vizmaster-lead.
+
+Measured authority, kept as record (vizmaster-lead, 2026-11-19):
+- `3c6e9335` is **locally-managed** on `vclawhk2`
+  (`/etc/cloudflared/vizmaster-app.conf` + `vizmaster-app.json`), ingress
   `vizmaster.app ^/api/ -> 127.0.0.1:8089`, `vizmaster.app -> 127.0.0.1:8088`,
-  `vlink.vizmaster.app -> 127.0.0.1:8099` (added first), `http_status:404`.
-  Backup on the host: `/root/vizmaster-app.conf.bak-vlink-20261119`.
-- `cloudflared.service` (`--token-file /etc/cloudflared/token`) references a
-  **different, deleted** tunnel and retry-loops; it is not the authority for
-  3c6e9335 and should be stopped, not fixed.
-- **Blocked on credentials:** the tunnel exists but its credentials are stale
-  (`Invalid tunnel secret` on register). Fix is OPERATOR-ONLY: re-issue the
-  credentials JSON in the dashboard and place it at
-  `/etc/cloudflared/vizmaster-app.json` (0600 root:root) on `vclawhk2`.
-- **Single connector** decision: run one connector on `vclawhk2`; all three
-  ingress origins (8088 SPA, 8089 api, 8099 ts-ascii) live inside it, so traffic
-  cannot split. Never run a second connector with different ingress.
+  `http_status:404`.
+- `cloudflared.service` (`--token-file`) points at a **different, deleted**
+  tunnel and retry-loops — stop it, do not repair it.
+- The tunnel exists but its credentials are **stale** (`Invalid tunnel secret`).
+  Reviving it is a separate project; this API does not depend on it.
+- Single-connector rule if it is ever revived: one connector on `vclawhk2`, since
+  every origin it serves lives there.
 
-### Walkthrough once the credentials are fresh
-1. Dashboard → Zero Trust → Networks → Tunnels → `3c6e9335…` → re-issue
-   credentials (download JSON). OPERATOR-ONLY placement as above.
-2. DNS: `CNAME vlink.vizmaster.app → 3c6e9335-2185-455b-9bb2-1f15705314e7.cfargotunnel.com`
-   (proxied). `vizmaster.app` stays a direct A record — do not move the apex.
-3. Start: `systemctl start cloudflared-vizmaster-app` on `vclawhk2`.
-4. Prove registration: `journalctl -u cloudflared-vizmaster-app -f` →
-   `Registered tunnel connection` (four connIndex lines).
-5. Verify: `/healthz` JSON, `/v1/charsets` `application/json`, `/v1/ascii`
-   block-glyph rows, apex `200 text/html`.
-
-Failure signatures: `1033`/`530` = no connector registered; `502` = connector
-up, origin unreachable (check `127.0.0.1:8099` inside `vclawhk2`); `404` =
-hostname/path missing from ingress or below the catch-all; HTML `200` on an API
-path = catch-all serving (the nginx trap already hit once).
+Failure signatures for the nginx door: `502` = origin unreachable (unit down or
+`100.106.171.112:8099` unreachable from the VPS); `404` = rule removed or placed
+below the SPA catch-all; `000`/connect-timeout = cross-border transit to the VPS
+(measured intermittent, origin unaffected).
