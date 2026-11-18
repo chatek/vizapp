@@ -4,9 +4,11 @@ Text-only HTTP door built on the `ts-ascii-engine` fork (`vendors/ts-ascii-engin
 MIT, pin `fd27f902`). One job: turn a string into monospace ASCII art that the
 VLink panel (320×172, no touch) and any agent can fetch.
 
-**Status:** service code + tests complete (21 passing); deployed on the
-`vclaw-omp` incus container (ct18) listening on `127.0.0.1:8099` **and**
-`100.118.205.79:8099` (tailnet). Edge: **VPS nginx `/vlink` proxy at the apex**
+**Status:** service code + tests complete (24 passing); deployed on the
+`vclawhk2` incus container (ct18, the VizMaster runtime) listening on
+`127.0.0.1:8099` **and** `100.106.171.112:8099` (tailnet). The former host
+`vclaw-omp` still serves until the edge upstream is switched and is then
+removed. Edge: **VPS nginx `/vlink` proxy at the apex**
 (applied by vizmaster-lead, §9); the `vlink.vizmaster.app` tunnel route is
 prepared but **deferred by the operator (2026-11-19)** until they run the
 connector. Auth: none (operator decision). Rate limit: 120/min per client.
@@ -226,10 +228,17 @@ the edge or here.
 
 ## 8. Deploy
 
-**Target:** incus container `vclaw-omp` on `ct18` (Debian 13 x86_64, bun at
-`/usr/local/bin/bun`, tailnet `100.118.205.79`). Access:
-`tailscale ssh debian@vclaw-omp` (Tailscale SSH is enabled on the container;
-`sudo -n` is passwordless for `debian`).
+**Target:** incus container `vclawhk2` on `ct18` (the VizMaster runtime: nginx
+8088/8089, vizshow-api; Debian 13 x86_64, bun at `/usr/local/bin/bun`, tailnet
+`100.106.171.112`). Deploy through the host:
+
+```bash
+VLINK_ASCII_SSH_CMD="tailscale ssh" VLINK_ASCII_SSH=debian@ct18 \
+VLINK_ASCII_CONTAINER=vclawhk2 bash deploy/deploy.sh
+```
+
+Previous host `vclaw-omp` (`100.118.205.79`) is being decommissioned after the
+edge switches to `vclawhk2`; its release dir and unit are removed at that point.
 
 **Layout on the container:**
 
