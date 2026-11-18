@@ -106,6 +106,14 @@ describe("routes", () => {
     expect(second.status).toBe(304);
   });
 
+  test("HEAD mirrors GET without a body", async () => {
+    const app = makeApp();
+    const res = await app.fetch(new Request("http://localhost/v1/charsets", { method: "HEAD" }), "10.0.0.1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.text()).toBe("");
+  });
+
   test("charset presets are listed", async () => {
     const res = await get(makeApp(), "/v1/charsets");
     const body = (await res.json()) as { names: string[]; presets: Record<string, string> };

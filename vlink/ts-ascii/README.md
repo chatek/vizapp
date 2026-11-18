@@ -288,6 +288,13 @@ Access gating the path.
 - Moving the apex into the tunnel would put the whole site on that topology — rejected.
 
 ### Active route (operator decision 2026-11-19: tunnel deferred)
+
+**Live since 2026-11-19:** `https://vizmaster.app/vlink/healthz` returns our JSON
+(nginx proxy applied by vizmaster-lead). Reachability of the apex is lossy from
+three vantages measured (`TCP connect` 6–9 s, ~1/3 requests timing out at 10–12 s)
+while the tailnet origin is 10/10 — the flakiness is on the VPS path, not this
+service; a Cloudflare-fronted subdomain would also remove it if the tunnel route
+is un-deferred.
 VPS nginx proxies `/vlink/*` to the tailnet origin; no rewrite, because the
 service strips `/vlink` itself.
 

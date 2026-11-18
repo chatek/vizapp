@@ -269,6 +269,8 @@ export function createApp(config: Config): App {
   }
 
   async function route(request: Request, ip: string): Promise<Response> {
+    const isHead = request.method === "HEAD";
+    const method = isHead ? "GET" : request.method;
     const url = new URL(request.url);
     let path = url.pathname;
     // Accept both the edge-prefixed form (/vlink/v1/...) and the origin form
@@ -278,7 +280,7 @@ export function createApp(config: Config): App {
     }
     if (path.length > 1 && path.endsWith("/")) path = path.replace(/\/+$/, "");
 
-    if (request.method === "OPTIONS") {
+    if (method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
@@ -307,7 +309,7 @@ export function createApp(config: Config): App {
       throw new HttpError(401, "UNAUTHORIZED", "missing or invalid bearer token");
     }
 
-    if (path === "/v1/charsets" && request.method === "GET") {
+    if (path === "/v1/charsets" && method === "GET") {
       return json({ v: 1, presets: CHARSETS, names: CHARSET_NAMES, themes: THEMES });
     }
 
@@ -325,12 +327,12 @@ export function createApp(config: Config): App {
         }
         return json(body, 200, headers);
       };
-      if (request.method === "GET") return renderResponse(renderParams(Object.fromEntries(url.searchParams), config));
-      if (request.method === "POST") return renderResponse(renderParams(await parsePost(request), config));
+      if (method === "GET") return renderResponse(renderParams(Object.fromEntries(url.searchParams), config));
+      if (method === "POST") return renderResponse(renderParams(await parsePost(request), config));
       throw new HttpError(405, "METHOD_NOT_ALLOWED", "use GET or POST");
     }
 
-    if (path === "/v1/ascii/random" && request.method === "GET") {
+    if (path === "/v1/ascii/random" && method === "GET") {
       const themeParam = url.searchParams.get("theme") ?? "all";
       if (themeParam !== "all" && !(THEMES as string[]).includes(themeParam)) {
         throw new HttpError(400, "INVALID_ARGUMENT", `theme must be one of all, ${THEMES.join(", ")}`);
@@ -386,6 +388,10 @@ export function createApp(config: Config): App {
           console.error(JSON.stringify({ level: "error", message, path: new URL(request.url).pathname }));
           response = fail(500, "INTERNAL", "internal error");
         }
+      }
+      if (request.method === "HEAD") {
+        // HEAD carries the GET headers and no body.
+        response = new Response(null, { status: response.status, headers: response.headers });
       }
       console.log(
         JSON.stringify({
