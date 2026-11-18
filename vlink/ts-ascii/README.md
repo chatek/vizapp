@@ -289,8 +289,15 @@ Access gating the path.
 
 ### Active route (operator decision 2026-11-19: tunnel deferred)
 
-**Live since 2026-11-19:** `https://vizmaster.app/vlink/healthz` returns our JSON
-(nginx proxy applied by vizmaster-lead). Reachability of the apex is lossy from
+**Live since 2026-11-19:** `https://vizmaster.app/vlink/*` serves this API
+(nginx rule applied by vizmaster-lead, verified from two vantages: workstation
+and ct18; access log shows upstream `100.118.205.79:8099`).
+
+Deployment gotcha recorded from that apply: on the VPS, `sites-enabled` holds a
+mix of symlinks **and real files** — `vizmaster-direct.conf` is a real file and
+is the PUBLIC edge; its `sites-available` twin is inert. Editing the available
+copy produced a clean `nginx -t` with no change in `nginx -T`. Always confirm
+the enabled path before editing nginx on that host. Reachability of the apex is lossy from
 three vantages measured (`TCP connect` 6–9 s, ~1/3 requests timing out at 10–12 s)
 while the tailnet origin is 10/10 — the flakiness is on the VPS path, not this
 service; a Cloudflare-fronted subdomain would also remove it if the tunnel route
