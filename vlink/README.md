@@ -1,4 +1,4 @@
-# VLink
+# VLink - Agentic Companion on ESP32
 
 **Your first smart device — powered by agents.**
 
