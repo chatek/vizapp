@@ -306,8 +306,9 @@ Why the tunnel cannot serve `/vlink`: a tunnel only answers hostnames whose DNS
 is a CNAME to `<tunnel-id>.cfargotunnel.com`. `vizmaster.app` is a direct `A`
 record to the VPS nginx and stays that way — pointing the apex at the tunnel
 would move the whole site (landing, play, SPA, API) onto the tunnel. The
-`vlink.vizmaster.app` ingress line that was added to the tunnel config is
-therefore dead config and should be removed by vizmaster-lead.
+`vlink.vizmaster.app` ingress line that had been added was removed on
+2026-11-19 (vizmaster-lead, confirmed by measurement); the tunnel config is back
+to the two `vizmaster.app` legs + `http_status:404`, connector cold.
 
 Measured authority, kept as record (vizmaster-lead, 2026-11-19):
 - `3c6e9335` is **locally-managed** on `vclawhk2`
