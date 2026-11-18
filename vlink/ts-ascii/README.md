@@ -295,7 +295,8 @@ and ct18; access log shows upstream `100.118.205.79:8099`).
 
 Deployment gotcha recorded from that apply: on the VPS, `sites-enabled` holds a
 mix of symlinks **and real files** — `vizmaster-direct.conf` is a real file and
-is the PUBLIC edge; its `sites-available` twin is inert. Editing the available
+is the PUBLIC 443 edge; its `sites-available` twin is inert, and
+`vizmaster.conf` is a different (8088 legacy CF-origin) leg. Editing the available
 copy produced a clean `nginx -t` with no change in `nginx -T`. Always confirm
 the enabled path before editing nginx on that host. Reachability of the apex is lossy from
 three vantages measured (`TCP connect` 6–9 s, ~1/3 requests timing out at 10–12 s)
@@ -306,7 +307,9 @@ VPS nginx proxies `/vlink/*` to the tailnet origin; no rewrite, because the
 service strips `/vlink` itself.
 
 ```nginx
-# vizmaster.conf — above the SPA catch-all (applied by vizmaster-lead)
+# vizmaster-direct.conf — the PUBLIC 443 edge (sites-enabled REAL FILE), above
+# the SPA catch-all. NOTE: vizmaster.conf is the 8088 legacy CF-origin leg and
+# is deliberately untouched; editing it changes nothing on 443.
 location ~ ^/vlink(/|$) {
     proxy_pass         http://100.118.205.79:8099;
     proxy_http_version 1.1;
