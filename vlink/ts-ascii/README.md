@@ -237,8 +237,9 @@ VLINK_ASCII_SSH_CMD="tailscale ssh" VLINK_ASCII_SSH=debian@ct18 \
 VLINK_ASCII_CONTAINER=vclawhk2 bash deploy/deploy.sh
 ```
 
-Previous host `vclaw-omp` (`100.118.205.79`) is being decommissioned after the
-edge switches to `vclawhk2`; its release dir and unit are removed at that point.
+Former host `vclaw-omp` (`100.118.205.79`) was decommissioned 2026-11-19 after
+the edge switched: unit stopped/disabled and removed, `/srv/vlink-ts-ascii`
+deleted, listener closed (verified).
 
 **Layout on the container:**
 
@@ -256,14 +257,14 @@ edge switches to `vclawhk2`; its release dir and unit are removed at that point.
 
 ```bash
 cd vclaw-desktop/vlink/ts-ascii
-export VLINK_ASCII_SSH_CMD="tailscale ssh" VLINK_ASCII_SSH=debian@vclaw-omp VLINK_ASCII_CONTAINER=none
+export VLINK_ASCII_SSH_CMD="tailscale ssh" VLINK_ASCII_SSH=debian@ct18 VLINK_ASCII_CONTAINER=vclawhk2
 bash deploy/deploy.sh              # build release, install unit, restart, health-check
 bash deploy/deploy.sh --status     # unit state + healthz + release listing
 bash deploy/deploy.sh --rollback   # repoint current to the previous release
 ```
 
-Defaults (`ssh ts17` + `incus exec t82-vclaw-omp`) exist for the older ct17
-container; the env vars above select the real target.
+Defaults (`ssh ts17` + `incus exec t82-vclaw-omp`) are legacy and unused; the
+env vars above select the real target.
 
 `deploy.sh` refuses to continue when `curl /healthz` does not return `ok:true`
 after restart. Logs: `journalctl -u vlink-ascii -n 50`.
@@ -272,95 +273,59 @@ after restart. Logs: `journalctl -u vlink-ascii -n 50`.
 
 ```bash
 # 1. inside the container
-ssh ts17 'sudo -n incus exec t82-vclaw-omp -- curl -sS localhost:8099/healthz' </dev/null
-# 2. container's tailnet address (this is what a tunnel on another host reaches)
-curl -sS http://100.118.205.79:8099/healthz
-# 3. through the public door (after §9)
+tailscale ssh debian@ct18 'sudo -n incus exec vclawhk2 -- curl -sS localhost:8099/healthz' </dev/null
+# 2. container tailnet address (the apex nginx upstream)
+curl -sS http://100.106.171.112:8099/healthz
+# 3. through the public door
 curl -sS https://vizmaster.app/vlink/healthz
 ```
 
-Failure signatures: `502` = origin unreachable (unit down, wrong port, tunnel
-host cannot reach `100.118.205.79:8099`); `404` = path not routed (ingress rule
-missing or prefix mismatch with `VLINK_ASCII_BASE_PATH`); `403` = Cloudflare
-Access gating the path.
+Failure signatures: `502` = origin unreachable (unit down, wrong port, the
+proxy cannot reach `100.106.171.112:8099`); `404` = path not routed (rule
+missing, or below the SPA catch-all); `403` = Cloudflare Access gating the path.
 
 ---
 
-## 9. Edge routing — apex `/vlink` proxy (active), subdomain tunnel (deferred)
+## 9. Edge routing
 
-### Measured facts (2026-11-18, vizmaster-lead)
-- `vizmaster.app` is a direct `A` record to the VPS nginx (`119.28.61.65`); no
-  Cloudflare in the path, no `cf-ray` header.
-- Tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7` had **no live connector and no
-  config** on the VPS (`cloudflared-vizmaster-app.service` disabled, configless).
-- `/vlink` at the apex is the SPA catch-all, not a route.
-- Moving the apex into the tunnel would put the whole site on that topology — rejected.
+### Active door — apex nginx `/vlink`
+`https://vizmaster.app/vlink/*` → VPS nginx → tailnet `100.106.171.112:8099`.
+Rule lives in **`vizmaster-direct.conf`** (the public 443 edge; a REAL file in
+`sites-enabled`, its `sites-available` twin is inert; `vizmaster.conf` is the
+8088 legacy CF-origin leg and stays untouched). `nginx -t` clean; upstream
+switched from the decommissioned `vclaw-omp` to `vclawhk2` on 2026-11-19 and
+verified from the VPS and from here (5/5 healthz, `application/json` on
+`/v1/charsets`, block-glyph rows on `/v1/ascii`, apex still `text/html`).
 
-### Active route (operator decision 2026-11-19: tunnel deferred)
+### Tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7` — measured authority
+- **Locally-managed.** `/etc/cloudflared/vizmaster-app.conf` on `vclawhk2` names
+  that tunnel, `credentials-file: vizmaster-app.json`, ingress
+  `vizmaster.app ^/api/ -> 127.0.0.1:8089`, `vizmaster.app -> 127.0.0.1:8088`,
+  `vlink.vizmaster.app -> 127.0.0.1:8099` (added first), `http_status:404`.
+  Backup on the host: `/root/vizmaster-app.conf.bak-vlink-20261119`.
+- `cloudflared.service` (`--token-file /etc/cloudflared/token`) references a
+  **different, deleted** tunnel and retry-loops; it is not the authority for
+  3c6e9335 and should be stopped, not fixed.
+- **Blocked on credentials:** the tunnel exists but its credentials are stale
+  (`Invalid tunnel secret` on register). Fix is OPERATOR-ONLY: re-issue the
+  credentials JSON in the dashboard and place it at
+  `/etc/cloudflared/vizmaster-app.json` (0600 root:root) on `vclawhk2`.
+- **Single connector** decision: run one connector on `vclawhk2`; all three
+  ingress origins (8088 SPA, 8089 api, 8099 ts-ascii) live inside it, so traffic
+  cannot split. Never run a second connector with different ingress.
 
-**Live since 2026-11-19:** `https://vizmaster.app/vlink/*` serves this API
-(nginx rule applied by vizmaster-lead, verified from two vantages: workstation
-and ct18; access log shows upstream `100.118.205.79:8099`).
+### Walkthrough once the credentials are fresh
+1. Dashboard → Zero Trust → Networks → Tunnels → `3c6e9335…` → re-issue
+   credentials (download JSON). OPERATOR-ONLY placement as above.
+2. DNS: `CNAME vlink.vizmaster.app → 3c6e9335-2185-455b-9bb2-1f15705314e7.cfargotunnel.com`
+   (proxied). `vizmaster.app` stays a direct A record — do not move the apex.
+3. Start: `systemctl start cloudflared-vizmaster-app` on `vclawhk2`.
+4. Prove registration: `journalctl -u cloudflared-vizmaster-app -f` →
+   `Registered tunnel connection` (four connIndex lines).
+5. Verify: `/healthz` JSON, `/v1/charsets` `application/json`, `/v1/ascii`
+   block-glyph rows, apex `200 text/html`.
 
-Deployment gotcha recorded from that apply: on the VPS, `sites-enabled` holds a
-mix of symlinks **and real files** — `vizmaster-direct.conf` is a real file and
-is the PUBLIC 443 edge; its `sites-available` twin is inert, and
-`vizmaster.conf` is a different (8088 legacy CF-origin) leg. Editing the available
-copy produced a clean `nginx -t` with no change in `nginx -T`. Always confirm
-the enabled path before editing nginx on that host. Reachability of the apex is lossy from
-three vantages measured (`TCP connect` 6–9 s, ~1/3 requests timing out at 10–12 s)
-while the tailnet origin is 10/10 — the flakiness is on the VPS path, not this
-service; a Cloudflare-fronted subdomain would also remove it if the tunnel route
-is un-deferred.
-VPS nginx proxies `/vlink/*` to the tailnet origin; no rewrite, because the
-service strips `/vlink` itself.
-
-```nginx
-# vizmaster-direct.conf — the PUBLIC 443 edge (sites-enabled REAL FILE), above
-# the SPA catch-all. NOTE: vizmaster.conf is the 8088 legacy CF-origin leg and
-# is deliberately untouched; editing it changes nothing on 443.
-location ~ ^/vlink(/|$) {
-    proxy_pass         http://100.118.205.79:8099;
-    proxy_http_version 1.1;
-    proxy_set_header   Host              $host;
-    proxy_set_header   X-Real-IP         $remote_addr;
-    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-    proxy_set_header   X-Forwarded-Proto $scheme;
-    proxy_connect_timeout 5s;
-    proxy_read_timeout    15s;
-    proxy_buffering       off;
-}
-```
-
-The origin trusts `100.90.13.44` (`VLINK_ASCII_TRUSTED_PROXIES`) so the limiter
-keys per client from `X-Forwarded-For`; from any other peer the header is ignored.
-
-Public URLs: `https://vizmaster.app/vlink/healthz`,
-`https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32`,
-`https://vizmaster.app/vlink/v1/charsets`.
-
-### Deferred: `vlink.vizmaster.app` on the tunnel
-vizmaster-lead's preferred subdomain (apex untouched). Prepared, not applied:
-`deploy/cloudflared-vizmaster.service` runs a token-file connector inside
-`vclaw-omp` and stays inert until the operator places
-`/etc/cloudflared/vizmaster-token` (0600). To finish later:
-
-```bash
-# operator: token + connector
-ssh debian@vclaw-omp 'sudo install -m 0600 /dev/stdin /etc/cloudflared/vizmaster-token'
-ssh debian@vclaw-omp 'sudo systemctl start cloudflared-vizmaster'
-# Zero Trust -> Tunnels -> 3c6e9335 -> Public Hostname
-#   vlink.vizmaster.app, path empty, service http://127.0.0.1:8099
-# DNS: CNAME vlink.vizmaster.app -> 3c6e9335-2185-455b-9bb2-1f15705314e7.cfargotunnel.com
-```
-
-Note: the connector binary is not installed yet (GitHub egress from the
-container is slow); install `/usr/local/bin/cloudflared` before enabling the unit.
-
-### Verification ladder
-```bash
-curl -sS https://vizmaster.app/vlink/healthz                     # {"ok":true,...}
-curl -sSI https://vizmaster.app/vlink/v1/charsets | grep -i content-type   # application/json
-curl -sS 'https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32'
-curl -sS -o /dev/null -w '%{http_code}\n' https://vizmaster.app/  # apex/SPA untouched
-```
+Failure signatures: `1033`/`530` = no connector registered; `502` = connector
+up, origin unreachable (check `127.0.0.1:8099` inside `vclawhk2`); `404` =
+hostname/path missing from ingress or below the catch-all; HTML `200` on an API
+path = catch-all serving (the nginx trap already hit once).
