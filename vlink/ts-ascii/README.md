@@ -204,6 +204,7 @@ cmp /tmp/a.txt /tmp/b.txt
 | `VLINK_ASCII_RATE_LIMIT` | `120` | requests/minute/IP |
 | `VLINK_ASCII_CACHE_ENTRIES` | `256` | render cache size (0 disables) |
 | `VLINK_ASCII_TOKEN_FILE` | *(unset)* | 0600 file with a bearer token; enables auth when set |
+| `VLINK_ASCII_TRUSTED_PROXIES` | *(empty)* | comma-separated peer IPs whose `X-Forwarded-For` sets the rate-limit key (e.g. the VPS nginx `100.90.13.44`) |
 
 Environment defaults are safe alone; the only secret is the optional token file,
 which the operator creates. The service never writes state.
@@ -275,40 +276,51 @@ Access gating the path.
 
 ---
 
-## 9. Cloudflare Tunnel — OPERATOR STEPS
+## 9. Edge routing — VPS nginx (tunnel is dead)
 
-Tunnel ID **`3c6e9335-2185-455b-9bb2-1f15705314e7`** (`vizmaster.app`).
-Which host runs this tunnel is **owned by vizmaster-lead**; the ingress rule
-must live in that host's `cloudflared` config and its service restarted. This
-repo carries the stanza (`deploy/cloudflared-ingress.yml`), not the credentials.
+**Measured by vizmaster-lead 2026-11-18:** `cloudflared-vizmaster-app.service` on
+the VPS `vclawhk` is disabled and inactive, `/etc/cloudflared/` has no
+`vizmaster-app.conf`, `vizmaster.app` is an **A record to 119.28.61.65**, and the
+live responses come from nginx with no `cf-ray` header. Cloudflare Tunnel
+`3c6e9335-2185-455b-9bb2-1f15705314e7` is therefore not in the path; `/vlink`
+today is the SPA catch-all.
 
-**Decision (operator, 2026-11-18): topology B — the tunnel runs on a foreign
-host; the rule is applied in Zero Trust because the tunnel is token-managed
-(local YAML ingress is ignored for token-managed tunnels).**
+**Chosen route:** a proxy location in the VPS nginx (`vizmaster.conf`), applied by
+vizmaster-lead. Origin is tailnet-reachable from that host (`vclawhk`
+`100.90.13.44`) at `http://100.118.205.79:8099`. `proxy_pass` without a URI path
+preserves the `/vlink` prefix, which the service accepts natively — no rewrite,
+no DNS change, no tunnel rebuild.
 
-Origin is bound to `127.0.0.1:8099,100.118.205.79:8099` via
-`/srv/vlink-ts-ascii/env`, so the tunnel host reaches it over the tailnet. The
-service strips `/vlink` when present, so no edge rewrite is needed.
+```nginx
+# vizmaster.conf — above the SPA catch-all
+location ~ ^/vlink(/|$) {
+    proxy_pass         http://100.118.205.79:8099;
+    proxy_http_version 1.1;
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout    15s;
+    proxy_buffering       off;
+}
+```
 
-Zero Trust steps (operator, on the tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7`):
+The regex form matches `/vlink`, `/vlink/`, and `/vlink/v1/...` in one block and
+ranks above prefix locations. Set `VLINK_ASCII_TRUSTED_PROXIES=100.90.13.44` in
+`/srv/vlink-ts-ascii/env` (done) so the rate limiter keys on the real client from
+`X-Forwarded-For`; from any other peer the header is ignored.
 
-1. Networks → Tunnels → that tunnel → **Public Hostname**:
-   - subdomain: *(empty)*, domain: `vizmaster.app`
-   - path: `vlink`
-   - service: `http://100.118.205.79:8099` (HTTP, no TLS verify needed on plain http)
-2. Confirm `vizmaster.app` actually resolves to the tunnel (today: `A 119.28.61.65`,
-   i.e. the SPA origin). A token-managed tunnel only serves hostnames that are
-   CNAME'd to `<tunnel-id>.cfargotunnel.com`; if the apex stays on the SPA, use a
-   dedicated hostname (`vlink.vizmaster.app`) instead and tell this lane.
-3. Verify: `curl -sS https://vizmaster.app/vlink/healthz` → `{"ok":true,…}`,
-   then `curl -sS 'https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32'`.
+Verification after reload:
 
-Fallback if the tunnel host cannot reach the tailnet: run the in-container
-connector instead (`cloudflared service install <token>` inside `vclaw-omp`,
-service `http://127.0.0.1:8099`) — that is the only other supported topology.
+```bash
+curl -sS https://vizmaster.app/vlink/healthz            # {"ok":true,...} application/json
+curl -sS 'https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32'
+curl -sSI https://vizmaster.app/vlink/v1/charsets | grep -i content-type   # application/json
+```
 
-**Operator-only actions (agents never handle tunnel credentials):** apply the
-public hostname in Zero Trust, confirm/create the DNS record, and — if the door
-should be account-gated later — choose Cloudflare Access. Minting, reading, or
-placing tokens/secrets stays with the operator. Tell this lane the hostname and
-path actually applied.
+If the Cloudflare tunnel is ever rebuilt, the same service works unchanged:
+`cloudflared` ingress `vizmaster.app` path `^/vlink(/.*)?$` →
+`http://100.118.205.79:8099` (or `http://127.0.0.1:8099` with an in-container
+connector). DNS would have to move to `<tunnel-id>.cfargotunnel.com`, which is
+the operator's call.

@@ -368,9 +368,16 @@ export function createApp(config: Config): App {
     config,
     async fetch(request: Request, ip = "127.0.0.1"): Promise<Response> {
       const started = performance.now();
+      // Rate-limit key: the real client behind a trusted proxy, else the peer.
+      const forwarded = request.headers.get("x-forwarded-for");
+      const clientIp =
+        request.headers.get("cf-connecting-ip") ??
+        (config.trustedProxies.includes(ip) && forwarded
+          ? forwarded.split(",")[0]?.trim() || ip
+          : ip);
       let response: Response;
       try {
-        response = await route(request, ip);
+        response = await route(request, clientIp);
       } catch (error) {
         if (error instanceof HttpError) {
           response = fail(error.status, error.code, error.message);
@@ -388,6 +395,7 @@ export function createApp(config: Config): App {
           status: response.status,
           ms: Number((performance.now() - started).toFixed(2)),
           ip,
+          clientIp,
         }),
       );
       return response;

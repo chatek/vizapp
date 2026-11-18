@@ -24,6 +24,7 @@ function makeApp(overrides: Partial<Config> = {}): App {
     rateLimitPerMinute: 1000,
     cacheEntries: 16,
     tokenFile: undefined,
+    trustedProxies: [],
     ...overrides,
   };
   return createApp(config);
@@ -155,6 +156,29 @@ describe("refusals", () => {
     const app = makeApp({ basePath: "/vlink" });
     expect((await get(app, "/vlink/v1/charsets")).status).toBe(200);
     expect((await get(app, "/v1/charsets")).status).toBe(200);
+  });
+
+  test("trusted proxy sets the rate-limit key from X-Forwarded-For", async () => {
+    const app = makeApp({ rateLimitPerMinute: 1, trustedProxies: ["100.90.13.44"] });
+    const call = (forwarded: string) =>
+      app.fetch(
+        new Request("http://localhost/v1/ascii?text=a", { headers: { "x-forwarded-for": forwarded } }),
+        "100.90.13.44",
+      );
+    expect((await call("203.0.113.7")).status).toBe(200);
+    expect((await call("203.0.113.8")).status).toBe(200); // different client, own bucket
+    expect((await call("203.0.113.7")).status).toBe(429);
+  });
+
+  test("untrusted peer cannot spoof X-Forwarded-For past the limiter", async () => {
+    const app = makeApp({ rateLimitPerMinute: 1 });
+    const call = () =>
+      app.fetch(
+        new Request("http://localhost/v1/ascii?text=a", { headers: { "x-forwarded-for": "198.51.100.9" } }),
+        "10.9.9.9",
+      );
+    await call();
+    expect((await call()).status).toBe(429);
   });
 
   test("malformed JSON is a 400, not a crash", async () => {

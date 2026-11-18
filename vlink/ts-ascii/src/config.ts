@@ -19,6 +19,8 @@ export interface Config {
   rateLimitPerMinute: number;
   cacheEntries: number;
   tokenFile: string | undefined;
+  /** Reverse proxies whose X-Forwarded-For may set the rate-limit key. */
+  trustedProxies: string[];
 }
 
 const BUNDLED_FONT = "assets/fonts/IBMPlexSans-Regular.ttf";
@@ -68,5 +70,9 @@ export function loadConfig(): Config {
     rateLimitPerMinute: int("VLINK_ASCII_RATE_LIMIT", 120, 1, 100000),
     cacheEntries: int("VLINK_ASCII_CACHE_ENTRIES", 256, 0, 4096),
     tokenFile: process.env.VLINK_ASCII_TOKEN_FILE || undefined,
+    trustedProxies: (process.env.VLINK_ASCII_TRUSTED_PROXIES ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0),
   };
 }
