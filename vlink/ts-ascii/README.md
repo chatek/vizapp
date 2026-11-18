@@ -5,9 +5,10 @@ MIT, pin `fd27f902`). One job: turn a string into monospace ASCII art that the
 VLink panel (320×172, no touch) and any agent can fetch.
 
 **Status:** service code + tests complete (21 passing); deployed on the
-`vclaw-omp` incus container (ct18, tailnet 100.118.205.79) at `127.0.0.1:8099`;
-public door `https://vizmaster.app/vlink` pending the Cloudflare Tunnel / auth
-steps in §9 (operator-owned).
+`vclaw-omp` incus container (ct18) listening on `127.0.0.1:8099` **and**
+`100.118.205.79:8099` (tailnet). Public door `https://vizmaster.app/vlink` is
+pending one Zero Trust public-hostname rule on the token-managed tunnel
+(§9, operator-owned). Auth: none (operator decision, 2026-11-18).
 
 | | |
 |---|---|
@@ -281,40 +282,33 @@ Which host runs this tunnel is **owned by vizmaster-lead**; the ingress rule
 must live in that host's `cloudflared` config and its service restarted. This
 repo carries the stanza (`deploy/cloudflared-ingress.yml`), not the credentials.
 
-Two origin topologies — pick exactly one:
+**Decision (operator, 2026-11-18): topology B — the tunnel runs on a foreign
+host; the rule is applied in Zero Trust because the tunnel is token-managed
+(local YAML ingress is ignored for token-managed tunnels).**
 
-```yaml
-# A. cloudflared on another host (e.g. ct17 or a vizmaster node) reaching the
-#    container over the tailnet. No prefix stripping: the service strips it.
-ingress:
-  - hostname: vizmaster.app
-    path: ^/vlink(/.*)?$
-    service: http://100.118.205.79:8099
-  - service: http_status:404
+Origin is bound to `127.0.0.1:8099,100.118.205.79:8099` via
+`/srv/vlink-ts-ascii/env`, so the tunnel host reaches it over the tailnet. The
+service strips `/vlink` when present, so no edge rewrite is needed.
 
-# B. cloudflared inside t82-vclaw-omp.
-ingress:
-  - hostname: vizmaster.app
-    path: ^/vlink(/.*)?$
-    service: http://127.0.0.1:8099
-  - service: http_status:404
-```
+Zero Trust steps (operator, on the tunnel `3c6e9335-2185-455b-9bb2-1f15705314e7`):
 
-With either rule, run the service with `VLINK_ASCII_BASE_PATH=/vlink` so
-`https://vizmaster.app/vlink/v1/ascii` and an un-prefixed
-`http://127.0.0.1:8099/v1/ascii` both work (the service strips the prefix when
-present).
+1. Networks → Tunnels → that tunnel → **Public Hostname**:
+   - subdomain: *(empty)*, domain: `vizmaster.app`
+   - path: `vlink`
+   - service: `http://100.118.205.79:8099` (HTTP, no TLS verify needed on plain http)
+2. Confirm `vizmaster.app` actually resolves to the tunnel (today: `A 119.28.61.65`,
+   i.e. the SPA origin). A token-managed tunnel only serves hostnames that are
+   CNAME'd to `<tunnel-id>.cfargotunnel.com`; if the apex stays on the SPA, use a
+   dedicated hostname (`vlink.vizmaster.app`) instead and tell this lane.
+3. Verify: `curl -sS https://vizmaster.app/vlink/healthz` → `{"ok":true,…}`,
+   then `curl -sS 'https://vizmaster.app/vlink/v1/ascii?text=VLink&width=32'`.
 
-**Operator actions (agents never handle tunnel credentials):**
+Fallback if the tunnel host cannot reach the tailnet: run the in-container
+connector instead (`cloudflared service install <token>` inside `vclaw-omp`,
+service `http://127.0.0.1:8099`) — that is the only other supported topology.
 
-1. Choose the tunnel host (A or B above) and add the ingress rule to that
-   host's cloudflared config; `cloudflared tunnel ingress validate` then restart
-   `cloudflared`.
-2. DNS: `cloudflared tunnel route dns 3c6e9335-2185-455b-9bb2-1f15705314e7 vizmaster.app`
-   (or confirm the existing `vizmaster.app` record still points at that tunnel —
-   measured today it resolves to `A 119.28.61.65`).
-3. If the door must be account-gated, decide edge (Cloudflare Access) vs. service
-   (`VLINK_ASCII_TOKEN_FILE`) and where the token is minted; agents must not
-   mint, read, or place it.
-4. Tell this lane which topology was applied and the path prefix actually
-   forwarded, so `VLINK_ASCII_BASE_PATH` can be set correctly on restart.
+**Operator-only actions (agents never handle tunnel credentials):** apply the
+public hostname in Zero Trust, confirm/create the DNS record, and — if the door
+should be account-gated later — choose Cloudflare Access. Minting, reading, or
+placing tokens/secrets stays with the operator. Tell this lane the hostname and
+path actually applied.
