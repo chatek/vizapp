@@ -1,0 +1,40 @@
+[Unit]
+Description=VLink text-to-ASCII HTTP service (ts-ascii)
+Documentation=file:///srv/vlink-ts-ascii/current/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/vlink-ts-ascii/current
+EnvironmentFile=-/srv/vlink-ts-ascii/env
+# HOST may be a comma-separated list; the deploy env file sets loopback + tailnet.
+Environment=PORT=8099
+Environment=HOME=/tmp
+Environment=XDG_CACHE_HOME=/tmp
+Environment=TMPDIR=/tmp
+Environment=VLINK_ASCII_BASE_PATH=/vlink
+Environment=VLINK_ASCII_FONT_FILE=/srv/vlink-ts-ascii/current/assets/fonts/IBMPlexSans-Regular.ttf
+ExecStart=/usr/local/bin/bun run /srv/vlink-ts-ascii/current/src/server.ts
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGINT
+
+# Hardening: the service reads its release tree and writes nothing.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

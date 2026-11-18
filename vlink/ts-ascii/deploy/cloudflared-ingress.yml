@@ -1,0 +1,42 @@
+# Cloudflare Tunnel ingress for the VLink ASCII service.
+#
+# Tunnel: 3c6e9335-2185-455b-9bb2-1f15705314e7 (vizmaster.app)
+# Owner:  vizmaster-lead / operator. This file is the stanza to apply; the
+#         tunnel credentials and the host that runs cloudflared are theirs.
+#
+# Service origin: t82-vclaw-omp (tailnet 100.118.205.79), 127.0.0.1:8099 inside
+# the container. Run the service with VLINK_ASCII_BASE_PATH=/vlink so both
+# https://vizmaster.app/vlink/v1/ascii and the origin-local /v1/ascii work.
+#
+# Pick ONE topology. Do not add both.
+
+# --- Variant A: cloudflared runs on another host, reaches the container over the tailnet
+ingress:
+  - hostname: vizmaster.app
+    path: ^/vlink(/.*)?$
+    service: http://100.118.205.79:8099
+  - service: http_status:404
+
+# --- Variant B: cloudflared runs inside t82-vclaw-omp
+# ingress:
+#   - hostname: vizmaster.app
+#     path: ^/vlink(/.*)?$
+#     service: http://127.0.0.1:8099
+#   - service: http_status:404
+
+# If the tunnel config already has ingress rules for vizmaster.app, splice the
+# /vlink rule ABOVE the catch-all rule; cloudflared matches top-down and a
+# hostname-only catch-all would otherwise swallow the path.
+#
+# Operator checklist:
+#   1. cloudflared tunnel ingress validate --config <that host's config>
+#   2. restart the cloudflared unit on that host
+#   3. DNS: cloudflared tunnel route dns 3c6e9335-2185-455b-9bb2-1f15705314e7 vizmaster.app
+#      (measured 2026-11-18: vizmaster.app resolves to A 119.28.61.65, i.e. not
+#       obviously CNAME'd to this tunnel — confirm which record the tunnel serves)
+#   4. verify: curl -sS https://vizmaster.app/vlink/healthz
+#      200 {"ok":true}  -> routed
+#      404              -> rule missing / prefix mismatch
+#      502              -> origin unreachable (unit down, or tunnel host cannot
+#                          reach 100.118.205.79:8099)
+#      403              -> Cloudflare Access in front of the path

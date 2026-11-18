@@ -1,0 +1,313 @@
+# ts-ascii — VLink text→ASCII HTTP service
+
+Text-only HTTP door built on the `ts-ascii-engine` fork (`vendors/ts-ascii-engine`,
+MIT, pin `fd27f902`). One job: turn a string into monospace ASCII art that the
+VLink panel (320×172, no touch) and any agent can fetch.
+
+**Status:** service code + tests complete (19 passing); deployed on
+`t82-vclaw-omp`; public door `https://vizmaster.app/vlink` pending the Cloudflare
+Tunnel / auth steps in §8 (operator-owned).
+
+| | |
+|---|---|
+| Runtime | Bun ≥ 1.4 (container has 1.4.3) |
+| Native dep | `@napi-rs/canvas` (prebuilt linux-x64) — rasterises text with a real font |
+| Font | DejaVu Sans Bold (`fonts-dejavu-core`); override with `VLINK_ASCII_FONT_FILE` |
+| Origin bind | `127.0.0.1:8099` (add the tailnet address only for a foreign-host tunnel) |
+| State | none — no database, no disk writes, no NATS |
+
+---
+
+## 1. What is exposed, and what is not
+
+Exposed routes are **text input only**. Image, video, canvas, colour-map and HTML
+output are not routes, not query parameters, and not body fields.
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/healthz` · `/v1/health` | GET | liveness + version + cache size (bypasses rate limit) |
+| `/v1/charsets` | GET | preset ramps and themes |
+| `/v1/ascii` | GET, POST | render `text` → ASCII rows |
+| `/v1/ascii/random` | GET | deterministic-or-random banner from the corpus |
+
+Every request accepts only these fields: `text`, `charset`, `width`, `inverted`,
+`fontSize`, `fontWeight`, `fontStyle`, `aspectRatio`, `trim`, `theme`, `seed`.
+Anything else is refused:
+
+| Client tries | Response |
+|---|---|
+| `image`, `images`, `img`, `src`, `url`, `video`, `canvas`, `file`, `fontfile`, `fontpath` | `400 UNSUPPORTED_FIELD` |
+| `colored`, `colors`, `color`, `backgroundColor`, `html`, `generateColorMap` | `400 UNSUPPORTED_FIELD` |
+| any other unknown field | `400 UNKNOWN_FIELD` |
+| any other path (`/v1/image`, `/v1/video`, …) | `404 NOT_FOUND` |
+
+The refusal is by field name at the boundary, and the fork has no image code at
+all — two independent reasons the hidden surface stays hidden.
+
+---
+
+## 2. API
+
+### `GET /v1/ascii` · `POST /v1/ascii`
+
+```bash
+# quick render, device-friendly width
+curl -s 'http://127.0.0.1:8099/v1/ascii?text=VLink&width=48&charset=block'
+
+# JSON body, inverted glyphs
+curl -s -X POST http://127.0.0.1:8099/v1/ascii \
+  -H 'content-type: application/json' \
+  -d '{"text":"hello maker","width":40,"inverted":true,"fontSize":72}'
+```
+
+Response:
+
+```json
+{
+  "v": 1,
+  "text": "▒██▒  ░▓██...",
+  "rows": ["▒██▒  ░▓██...", "..."],
+  "width": 48,
+  "height": 11,
+  "charset": "██▓▒░ ",
+  "processingTimeMs": 0.9,
+  "cached": false
+}
+```
+
+`rows` is the device contract: no client-side splitting, each row is exactly
+`width` characters, blank bands already trimmed (`trim:false` keeps them).
+
+Parameters:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `text` | string | — | required, 1..200 chars (`VLINK_ASCII_MAX_TEXT`), newlines/tabs collapse to spaces |
+| `charset` | string | `block` | preset name (`block`, `standard`, `minimal`, `extended`) or 2..64 char ramp, dark→light |
+| `width` | int | `48` | 8..200 columns |
+| `height` | int | derived | 1..80 rows; overrides the aspect-ratio derivation (device profile: `width=40&height=18`) |
+| `inverted` | bool | `false` | swap dark/light mapping |
+| `fontSize` | int | `64` | 8..400 px |
+| `fontWeight` | string | `bold` | `normal`, `bold`, `100`..`900` |
+| `fontStyle` | string | `normal` | `normal`, `italic`, `oblique` |
+| `aspectRatio` | number | `0.5` | cell height/width, 0.2..1.5 |
+| `trim` | bool | `true` | drop blank leading/trailing rows |
+| `cache` | bool | `true` | deterministic renders cached in-process |
+
+Deterministic requests carry a strong `ETag` (sha256 of the render params) and
+`cache-control: public, max-age=3600`; `If-None-Match` returns `304`. Send
+`Accept: text/plain` to get the raw art instead of JSON (same ETag).
+
+### `GET /v1/ascii/random`
+
+```bash
+curl -s 'http://127.0.0.1:8099/v1/ascii/random?theme=vlink&width=48'
+curl -s 'http://127.0.0.1:8099/v1/ascii/random?seed=demo'   # stable pick
+```
+
+`theme` ∈ `all` (default), `vlink`, `agent`, `maker`, `status`. `seed` makes the
+pick deterministic (`Bun.hash`); without it the pick is random per request.
+Response adds `phrase` and `theme`, and is `cache-control: no-store`.
+
+### `GET /v1/charsets`
+
+```json
+{ "v": 1, "presets": { "block": "██▓▒░ ", ... }, "names": ["block","standard","minimal","extended"], "themes": ["vlink","agent","maker","status"] }
+```
+
+### Errors
+
+`{ "v": 1, "error": { "code": "...", "message": "..." } }` — codes:
+`MISSING_TEXT`, `TEXT_TOO_LONG`, `INVALID_ARGUMENT`, `UNSUPPORTED_FIELD`,
+`UNKNOWN_FIELD`, `INVALID_JSON`, `INVALID_BODY`, `BODY_TOO_LARGE`,
+`RATE_LIMITED`, `UNAUTHORIZED`, `METHOD_NOT_ALLOWED`, `NOT_FOUND`, `INTERNAL`.
+No stack traces, no library internals.
+
+---
+
+## 3. Limits
+
+| Limit | Value | Where |
+|---|---|---|
+| text length | 200 chars (env-tunable 1..2000) | HTTP |
+| body size | 4096 bytes | HTTP (`maxRequestBodySize`) |
+| grid width | 8..200 columns | engine |
+| grid cells | 24 000 | engine |
+| charset length | 2..64 chars | engine |
+| font size | 8..400 px | engine |
+| rate limit | 120 req/min per IP (fixed window) | HTTP |
+| cache | 256 entries, LRU | HTTP |
+
+Rate-limit key: `CF-Connecting-IP` when present (set by Cloudflare), else the
+socket peer address. Behind the tunnel this keys per end user; direct
+loopback/tailnet calls key per peer. Tighten with the token in §7 if abused.
+
+---
+
+## 4. Layout
+
+```text
+ts-ascii/
+├── src/
+│   ├── engine/charset.ts     # ramps (from upstream CHARSET_MAP)
+│   ├── engine/luminance.ts   # Rec.601 luma + ramp mapping (upstream math)
+│   ├── engine/raster.ts      # text → RGBA via @napi-rs/canvas (upstream renderTextToCanvas, headless)
+│   ├── engine/text.ts        # text → rows: grid sampling, trim, limits
+│   ├── config.ts             # env → Config, fail-fast font resolution
+│   ├── corpus.ts             # random phrases per theme
+│   ├── store.ts              # LRU cache + fixed-window limiter
+│   ├── server.ts             # Bun.serve routes, validation, logging
+│   └── index.ts              # barrel
+├── scripts/render.ts         # CLI: bun run scripts/render.ts "VLink" 48
+├── tests/                    # bun:test — engine + HTTP contract (19 tests)
+└── deploy/                   # systemd unit, cloudflared stanza, deploy.sh
+```
+
+---
+
+## 5. Develop and verify
+
+```bash
+cd vclaw-desktop/vlink/ts-ascii
+bun install
+bun test                       # 19 pass
+bun run typecheck
+bun run dev                    # http://127.0.0.1:8099
+curl -s localhost:8099/healthz
+bun run scripts/render.ts "VLink" 48   # bytes to stdout, metadata to stderr
+```
+
+Determinism check (same font, same host → identical bytes):
+
+```bash
+bun run scripts/render.ts "SAMPLE BANNER" 40 > /tmp/a.txt
+bun run scripts/render.ts "SAMPLE BANNER" 40 > /tmp/b.txt
+cmp /tmp/a.txt /tmp/b.txt
+```
+
+---
+
+## 6. Configuration
+
+| Env var | Default | Purpose |
+|---|---|---|
+| `PORT` | `8099` | listen port |
+| `HOST` | `127.0.0.1` | comma-separated bind list; add the container's tailnet address only when a tunnel on another host must reach it — never `0.0.0.0` |
+| `VLINK_ASCII_BASE_PATH` | `/vlink` (unit) | when the edge forwards the prefix un-stripped; the service accepts both `/vlink/v1/...` and `/v1/...` either way |
+| `VLINK_ASCII_FONT_FILE` | `/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf` | TTF/OTF path; boot fails loudly if missing |
+| `VLINK_ASCII_FONT_FAMILY` | `DejaVu Sans` | family name used for rendering |
+| `VLINK_ASCII_DEFAULT_WIDTH` | `48` | default grid width |
+| `VLINK_ASCII_MAX_TEXT` | `200` | max characters accepted |
+| `VLINK_ASCII_MAX_BODY` | `4096` | max request body bytes |
+| `VLINK_ASCII_RATE_LIMIT` | `120` | requests/minute/IP |
+| `VLINK_ASCII_CACHE_ENTRIES` | `256` | render cache size (0 disables) |
+| `VLINK_ASCII_TOKEN_FILE` | *(unset)* | 0600 file with a bearer token; enables auth when set |
+
+Environment defaults are safe alone; the only secret is the optional token file,
+which the operator creates. The service never writes state.
+
+---
+
+## 7. Auth (optional, env-gated)
+
+With `VLINK_ASCII_TOKEN_FILE` set, every route except `/healthz` requires
+`Authorization: Bearer <token>` or `X-VLink-Token: <token>`. The file must be
+mode `0600` (group/world-readable is a boot error) and hold ≥16 characters.
+Comparison is constant-time. Without the file the service is unauthenticated —
+the same public posture as the rest of `vizmaster.app`, until the vclaw IDP gate
+(the account model the vizmaster SPA uses via `auth.vclawhub.com`) is applied at
+the edge or here.
+
+---
+
+## 8. Deploy
+
+**Target:** incus container `t82-vclaw-omp` on `ct17` (Debian 13, bun 1.4.3).
+Access from the workstation: `ssh ts17` then `sudo -n incus exec t82-vclaw-omp`.
+
+**Layout on the container:**
+
+```text
+/srv/vlink-ts-ascii/
+├── releases/<sha>/        # source + node_modules per release
+├── current -> releases/<sha>
+└── env                    # 0600, optional VLINK_ASCII_* (operator-owned)
+```
+
+**Unit:** `deploy/vlink-ascii.service` (root unit, `ProtectSystem=strict`,
+`ReadWritePaths=/srv/vlink-ts-ascii`, `MemoryMax=512M`, restart on failure).
+
+**Deploy or roll back from this workstation:**
+
+```bash
+cd vclaw-desktop/vlink/ts-ascii
+bash deploy/deploy.sh              # build release, install unit, restart, health-check
+bash deploy/deploy.sh --status     # unit state + healthz + release listing
+bash deploy/deploy.sh --rollback   # repoint current to the previous release
+```
+
+`deploy.sh` refuses to continue when `curl /healthz` does not return `ok:true`
+after restart. Logs: `journalctl -u vlink-ascii -n 50`.
+
+**Verification ladder:**
+
+```bash
+# 1. inside the container
+ssh ts17 'sudo -n incus exec t82-vclaw-omp -- curl -sS localhost:8099/healthz' </dev/null
+# 2. container's tailnet address (this is what a tunnel on another host reaches)
+curl -sS http://100.118.205.79:8099/healthz
+# 3. through the public door (after §9)
+curl -sS https://vizmaster.app/vlink/healthz
+```
+
+Failure signatures: `502` = origin unreachable (unit down, wrong port, tunnel
+host cannot reach `100.118.205.79:8099`); `404` = path not routed (ingress rule
+missing or prefix mismatch with `VLINK_ASCII_BASE_PATH`); `403` = Cloudflare
+Access gating the path.
+
+---
+
+## 9. Cloudflare Tunnel — OPERATOR STEPS
+
+Tunnel ID **`3c6e9335-2185-455b-9bb2-1f15705314e7`** (`vizmaster.app`).
+Which host runs this tunnel is **owned by vizmaster-lead**; the ingress rule
+must live in that host's `cloudflared` config and its service restarted. This
+repo carries the stanza (`deploy/cloudflared-ingress.yml`), not the credentials.
+
+Two origin topologies — pick exactly one:
+
+```yaml
+# A. cloudflared on another host (e.g. ct17 or a vizmaster node) reaching the
+#    container over the tailnet. No prefix stripping: the service strips it.
+ingress:
+  - hostname: vizmaster.app
+    path: ^/vlink(/.*)?$
+    service: http://100.118.205.79:8099
+  - service: http_status:404
+
+# B. cloudflared inside t82-vclaw-omp.
+ingress:
+  - hostname: vizmaster.app
+    path: ^/vlink(/.*)?$
+    service: http://127.0.0.1:8099
+  - service: http_status:404
+```
+
+With either rule, run the service with `VLINK_ASCII_BASE_PATH=/vlink` so
+`https://vizmaster.app/vlink/v1/ascii` and an un-prefixed
+`http://127.0.0.1:8099/v1/ascii` both work (the service strips the prefix when
+present).
+
+**Operator actions (agents never handle tunnel credentials):**
+
+1. Choose the tunnel host (A or B above) and add the ingress rule to that
+   host's cloudflared config; `cloudflared tunnel ingress validate` then restart
+   `cloudflared`.
+2. DNS: `cloudflared tunnel route dns 3c6e9335-2185-455b-9bb2-1f15705314e7 vizmaster.app`
+   (or confirm the existing `vizmaster.app` record still points at that tunnel —
+   measured today it resolves to `A 119.28.61.65`).
+3. If the door must be account-gated, decide edge (Cloudflare Access) vs. service
+   (`VLINK_ASCII_TOKEN_FILE`) and where the token is minted; agents must not
+   mint, read, or place it.
+4. Tell this lane which topology was applied and the path prefix actually
+   forwarded, so `VLINK_ASCII_BASE_PATH` can be set correctly on restart.
