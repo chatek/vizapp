@@ -14,8 +14,8 @@
       "integrity": "sha512-mbypMOaUYrrQCBc59YZ34RQHWmsnzJNhd1ISF5E39L9qEKpVU5ZpctTqrA9Dhdo7IGDk0WfSnppNls/uyAcMjw=="
     },
     "node_modules/@vclawhub/agent": {
-      "resolved": "file:vendor/vclawhub-agent-1.5.0.tgz",
-      "integrity": "sha512-W+wviKgOTicxtEnYNLsxLLjoz+Afwk7phNTn2S3oy/Gd+NTC8lFvTKZr5ZX0B52waWo9XypECN5OV92xBrdo+Q=="
+      "resolved": "file:vendor/vclawhub-agent-2.5.0.tgz",
+      "integrity": "sha512-iCgDYflvPHz+U6G2Q9KfVSJ1D5WGkMZQZouShqfDRV+zI4U7HZmBXBhccdBmBtzpxYmUJrV6pe3JtHxAbHfZtA=="
     },
     "node_modules/@vizmaster/vizshow-contract": {
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.1.1.tgz",
@@ -40,6 +40,11 @@
       "path": "vendor/prime-agent-ai-0.7.0.tgz",
       "integrity": "sha512-UUYRmIA4SG3wg2v0Dnpj16DxgwZu3GtzZuZhtyEUMeXbdG3Bv7bmHowPCQC/6+GDepd82mwRmV4RVe4IrMlNUg==",
       "note": "Upstream base release documented by vendor/prime-agent-ai-0.7.0-gooeypi.1.md; kept for provenance, never installed."
+    },
+    "vclawhub-agent-1.5.0": {
+      "path": "vendor/vclawhub-agent-1.5.0.tgz",
+      "integrity": "sha512-W+wviKgOTicxtEnYNLsxLLjoz+Afwk7phNTn2S3oy/Gd+NTC8lFvTKZr5ZX0B52waWo9XypECN5OV92xBrdo+Q==",
+      "note": "Superseded archive documented by vendor/vclawhub-agent-2.5.0.md; package.json installs 2.5.0, kept on disk for provenance."
     }
   },
   "handoff": {

@@ -12,8 +12,6 @@ export function CommandPalette({ open, onClose, onNavigate, onNewSession, onTogg
     { verb: 'follow', detail: 'Follow an account — sends /vclaw follow in the active thread (ARC R4)' },
     { verb: 'approve', detail: 'Approve a pending follow — sends /vclaw approve (ARC R4)' },
     { verb: 'revoke', detail: 'Revoke a consent edge — sends /vclaw revoke (ARC R4)' },
-    { verb: 'steer', detail: 'Steer a coach — sends /vclaw steer (ARC R4)' },
-    { verb: 'pause', detail: 'Pause social updates — sends /vclaw pause (ARC R4)' },
     { verb: 'share', detail: 'Share the current viz — sends /vclaw share (ARC R4)' },
   ]
   const [query,setQuery]=useState('')

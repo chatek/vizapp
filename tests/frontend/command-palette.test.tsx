@@ -95,8 +95,6 @@ const expectedOrder = [
   'VClaw: follow',
   'VClaw: approve',
   'VClaw: revoke',
-  'VClaw: steer',
-  'VClaw: pause',
   'VClaw: share',
 ]
 

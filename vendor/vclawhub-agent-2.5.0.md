@@ -60,3 +60,5 @@ so that decision has its evidence.
   [`vendor-agent-pins.mjs`](../scripts/release/vendor-agent-pins.mjs) and re-checked by
   `tests/release-vendor-agent.test.ts`). A re-vendor that forgets to update this note, or
   a bundle swapped without a re-vendor, fails the gate.
+
+2026-11-30: `package.json` aligned to this row — `"@vclawhub/agent": "file:vendor/vclawhub-agent-2.5.0.tgz"` (was 1.5.0).
