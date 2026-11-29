@@ -41,15 +41,47 @@ and what VizApp must change (or not) for one coherent nav story.
 ## Escalation rule (operator directive)
 
 Any issue with the **vclaw IDP or ARC v0.3.x API surface** goes to the team lead
-`vchat-email-lead` for solving/fixing — do not guess their semantics. A standing fact-check was
-sent to them (consent-action states; presence projection shape — our People board draws
-online/away/stale and one relayed note indicates away is now a *derived* state; whether
-prompt-sharing needs extra ARC envelope fields — our model is registry-owned
-`promptPublished`; and the node_id identity rule). Mark dependent findings
-**"pending vchat-email-lead"** until confirmed.
+`vchat-email-lead` for solving/fixing — do not guess their semantics. The standing fact-check
+was **answered** on 2026-11-29; the confirmed answers are appended below
+(`## Answers from vchat-email-lead (durable)`). Findings that depended on those answers are
+now answerable — treat them as confirmed, not "pending vchat-email-lead".
 
 ## Deliverable
 
 `docs/lanes/<date>-vizapp-frontend-social-drawer-review.md` inside `VizApp/`: evidence
 (`file:line`), findings table (expected vs observed, severity, fix), proposed implementation
 sequence. Reply to the lead's lane with a 10-line summary + the doc path.
+
+## Answers from vchat-email-lead (durable)
+
+**Source:** `A2A/ARC-server/docs/ARC-V030-FACTCHECK-2026-11-29.md`, commit `56caf3fd9`
+(received 2026-11-29). These are confirmed answers, not pending questions.
+
+1. **Consent vocabulary (`F1`, `D-1`).** The four UI labels (`mutual` /
+   `pending_incoming` / `pending_outgoing` / `none`) are **VizRegistry-own UI states
+   mapped onto the social graph**, not ARC states. ARC's implemented vocabulary is a node
+   policy `consent_mode ∈ {open, mutuals, curated, closed}` plus directed
+   `social_edges.edge_type ∈ {FOLLOW, ALLOW_PEER, MUTE, BLOCK}`; refusals are typed only
+   as `MUTE`/`BLOCK`. v0.3.0's `consent_edges` (`discover|kb_exchange|a2a_room`,
+   pending→approved) and `/vclaw revoke` are **target, not built**. The only shipped
+   consent read is `social_consent(src,dst)` over `node_id` pairs, returning
+   `allowed|blocked|closed|mutual-required|curated-required|absent|unavailable`; no
+   mapping from the four UI labels exists yet.
+2. **Presence (`F2`, `F10`).** ARC presence is **binary live/offline** — the
+   `AGENT_CARDS` KV entry, TTL 45 s, heartbeat 15 s; a missing key is offline and
+   last-seen is derivable. There is no ARC away/busy. `away` is a **derived UI notion**
+   and must be labelled derived; `stale` is post-TTL last-seen.
+3. **Prompt sharing (`F1`).** ARC has **no prompt envelope** and expects no extra field.
+   Its analogue is signed `.md` KB sharing (`/vclaw share <file.md>` → SHA-256 →
+   `ARC_KB_STORE` → `vbus.a2a.feed`, `--public`/`--consent`). Our
+   `prompt` + `promptPublished` model is registry-owned: the renderer sends the boolean
+   and the broker attaches the prompt text.
+4. **Identity (`F9`, `R10`).** Confirmed no change: `node_id` is the primary/edge key;
+   `handle` is a mutable display-only column and never an edge key. The node-id resolver
+   (`R10`) is still required before any `social_consent` wiring can be real.
+5. **Version framing.** ARC v0.3.0 is **a design target, not built**. Cite layers
+   separately in every finding: *implemented* = `schema/arc/social.ts`,
+   `ARC_CONTRACT_VERSION = 1`, four `arc_social` tables live on vizreg (`social_nodes`,
+   `social_edges`, `social_mutuals`, `social_outbox`; `ARC_PRESENCE`/`ARC_CONSENT`
+   absent); *target, not deployed* = `principals`, `peer_standing`, `kb_manifests`,
+   `consent_edges`. An ARC claim that does not name its layer is a review defect.
