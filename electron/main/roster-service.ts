@@ -222,6 +222,13 @@ export interface VclawRosterServiceOptions {
   inboxSnapshot?: () => VclawInboxSnapshot | undefined
   /** ARC R6 seam; today always absent (only the hb half of presence ships). */
   agentCards?: () => ReadonlyMap<string, { ts: number }> | undefined
+  /**
+   * Live-heartbeat seam (ARC R6): the presence publisher hands over its
+   * freshest `owner.name -> { ts }` heartbeat readings between polls. Treated
+   * purely as an extra hb input — merged freshest-ts-wins with the names-fold
+   * heartbeats, so ruling-1 precedence (agentCards > hb > unknown) is intact.
+   */
+  hbLive?: () => ReadonlyMap<string, { ts: number }>
   /** Injected in tests; defaults to the vendored CLI's in-process runner. */
   runner?: VclawRosterRunner
   now?: () => number
@@ -369,6 +376,7 @@ export class VclawRosterService {
   private readonly isSessionOpen: () => boolean
   private readonly inboxSnapshot: (() => VclawInboxSnapshot | undefined) | undefined
   private readonly agentCards: (() => ReadonlyMap<string, { ts: number }> | undefined) | undefined
+  private readonly hbLive: (() => ReadonlyMap<string, { ts: number }>) | undefined
   private readonly runner: VclawRosterRunner | undefined
   private readonly now: () => number
   private readonly pollIntervalMs: number
@@ -379,6 +387,17 @@ export class VclawRosterService {
   private timer: NodeJS.Timeout | undefined
   private inFlight: Promise<VclawRosterSnapshot> | null = null
   private hasPublished = false
+  /**
+   * Source rows from the last successful compute, so a presence tick can
+   * recompute presence without re-running any verb. `names` keeps the raw
+   * poll result (the fold, incl. the hbLive merge, reruns over it); `peers`
+   * keeps the already-parsed directory rows; `spool` keeps the degraded note.
+   */
+  private lastSource:
+    | { kind: 'names'; result: VclawRosterRunResult; room: string }
+    | { kind: 'peers'; peers: VclawRosterPeer[] }
+    | { kind: 'spool'; degraded: string }
+    | null = null
 
   constructor(options: VclawRosterServiceOptions) {
     this.enabled = options.enabled
@@ -386,6 +405,7 @@ export class VclawRosterService {
     this.isSessionOpen = options.isSessionOpen
     this.inboxSnapshot = options.inboxSnapshot
     this.agentCards = options.agentCards
+    this.hbLive = options.hbLive
     this.runner = options.runner
     this.now = options.now ?? (() => Date.now())
     this.pollIntervalMs = options.pollIntervalMs ?? ROSTER_POLL_INTERVAL_MS
@@ -417,6 +437,54 @@ export class VclawRosterService {
     return this.snapshotValue
   }
 
+  /**
+   * Presence-publisher seam (ARC R6): the publisher calls this right after it
+   * flushes new readings into `hbLive` (rate-limited to a few seconds on its
+   * side), so presence verdicts move between the 60 s room polls without
+   * touching that poll cadence. Fire-safe and change-detected: a tick with no
+   * difference publishes nothing, and the 60 s poll path is unchanged.
+   */
+  refreshFromPresence(): void {
+    if (!this.enabled || !this.started) return
+    void this.recomputeFromCachedSource().catch(() => {})
+  }
+
+  /**
+   * Presence tick without verbs: rebuilds the snapshot from the cached source
+   * rows and republishes only if the derived content actually changed. With no
+   * cache yet (tick before the first poll completed) it falls back to a full
+   * compute, exactly as the poll path would.
+   */
+  private async recomputeFromCachedSource(): Promise<void> {
+    const cached = this.lastSource
+    if (cached === null) {
+      await this.computeAndPublish(false)
+      return
+    }
+    const nowMs = this.now()
+    const next =
+      cached.kind === 'names'
+        ? this.snapshotFromNames(cached.result, cached.room, nowMs)
+        : cached.kind === 'peers'
+          ? { source: 'peer-cache' as const, observedAt: new Date(nowMs).toISOString(), peers: cached.peers }
+          : this.spoolSnapshot(nowMs, cached.degraded)
+    // Identical rows + identical hbLive ⇒ identical content ⇒ no publish.
+    // (observedAt moves every rebuild, so content — not JSON — is compared.)
+    if (this.hasPublished && this.snapshotContentMatches(next)) return
+    this.publish(next, false)
+  }
+
+  /** Change detection on derived content only; `observedAt` is ignored. */
+  private snapshotContentMatches(next: VclawRosterSnapshot): boolean {
+    const current = this.snapshotValue
+    return (
+      next.source === current.source &&
+      next.roomId === current.roomId &&
+      next.degraded === current.degraded &&
+      JSON.stringify(next.peers) === JSON.stringify(current.peers)
+    )
+  }
+
   /** The executor's read-only peer lookup (see `findRosterPeer`). */
   findPeer(peerId: string): VclawRosterPeer | undefined {
     return findRosterPeer(this.snapshotValue.peers, peerId)
@@ -441,6 +509,11 @@ export class VclawRosterService {
 
   private async computeAndPublish(force: boolean): Promise<VclawRosterSnapshot> {
     const next = await this.compute()
+    this.publish(next, force)
+    return next
+  }
+
+  private publish(next: VclawRosterSnapshot, force: boolean): void {
     const changed = force || !this.hasPublished || JSON.stringify(next) !== JSON.stringify(this.snapshotValue)
     this.snapshotValue = next
     // Flag-off is silent by construction: no onChange, no listener, ever.
@@ -449,7 +522,6 @@ export class VclawRosterService {
       this.onChange?.(next)
       for (const listener of [...this.listeners]) listener(next)
     }
-    return next
   }
 
   private async compute(): Promise<VclawRosterSnapshot> {
@@ -492,6 +564,7 @@ export class VclawRosterService {
     }
     const peers = peersFallbackPeers(result.text ?? '')
     if (peers.length === 0) return this.spoolSnapshot(nowMs, spoolDegraded)
+    this.lastSource = { kind: 'peers', peers }
     return {
       source: 'peer-cache',
       observedAt: new Date(nowMs).toISOString(),
@@ -500,6 +573,7 @@ export class VclawRosterService {
   }
 
   private spoolSnapshot(nowMs: number, degraded: string): VclawRosterSnapshot {
+    this.lastSource = { kind: 'spool', degraded }
     let messages: readonly VclawInboxMessage[] = []
     try {
       messages = this.inboxSnapshot?.()?.messages ?? []
@@ -541,6 +615,9 @@ export class VclawRosterService {
   }
 
   private snapshotFromNames(result: VclawRosterRunResult, room: string, nowMs: number): VclawRosterSnapshot {
+    // Cache the raw poll result: a presence tick reruns the deterministic fold
+    // over it (incl. the hbLive merge) without re-running the verb.
+    this.lastSource = { kind: 'names', result, room }
     const data = result.data ?? {}
     const note = typeof data.note === 'string' && data.note.trim() ? data.note.trim() : undefined
     if (result.state === 'degraded') {
@@ -560,7 +637,22 @@ export class VclawRosterService {
     } catch {
       cards = undefined
     }
-    const verdicts = derivePresence(cards, heartbeatMap(members, nowMs), nowMs)
+    const hb = heartbeatMap(members, nowMs)
+    const merged = new Map(hb)
+    try {
+      const live = this.hbLive?.()
+      if (live) {
+        // Freshest ts wins per key; folded rows that the live map does not
+        // know about keep their presence.
+        for (const [key, beat] of live) {
+          const existing = merged.get(key)
+          if (existing === undefined || beat.ts > existing.ts) merged.set(key, beat)
+        }
+      }
+    } catch {
+      // A live-map failure must not degrade the folded hb authority.
+    }
+    const verdicts = derivePresence(cards, merged, nowMs)
     const peers: VclawRosterPeer[] = []
     for (const row of members) {
       const peer = roomPeer(row, verdicts)

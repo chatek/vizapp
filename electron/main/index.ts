@@ -45,6 +45,7 @@ import { extensionInjection, resolveExtensionPath, type ExtensionCapability } fr
 import { SessionService } from './sessions'
 import { VclawInboxService } from './inbox-service'
 import { rosterEnabled, ROSTER_ROOM_ENV, VclawRosterService } from './roster-service'
+import { RosterPresencePublisher, publishEnabled } from './roster-presence-publisher'
 import { VizshowService } from './vizshow-service'
 import { ShowsService } from './shows-service'
 import { SuggestionsService, connectSuggestionsNats, resolvePromptConfig, shouldStartPrompts } from './suggestions-service'
@@ -85,6 +86,7 @@ let agentCollaborationBridge: AgentCollaborationBridge | null = null
 let vizshowService: VizshowService | null = null
 let showsService: ShowsService | null = null
 let suggestionsService: SuggestionsService | null = null
+let rosterPresencePublisher: RosterPresencePublisher | null = null
 let backgroundMode: MacBackgroundController | null = null
 let shutdownStarted = false
 let shutdownApproved = false
@@ -1325,11 +1327,23 @@ async function bootstrap(): Promise<void> {
   // inert; with the flag off `start()` returns before polling or publishing.
   // The room is EXPLICIT (ruling 2: no default room) because the installed vclaw
   // CLI exposes no machine-readable joined-room report — see roster-service.ts.
+  // Presence publisher (§7.3 probe hook): opt-in on top of the roster flag
+  // (VIZMASTER_ROSTER_PUBLISH=1 — publish implies read for the live map).
+  // Constructed BEFORE the roster service so the service's hbLive seam reads
+  // the live heartbeat map; each beat triggers a presence-only refresh.
+  // Construction is inert; with either flag off nothing connects or publishes.
+  rosterPresencePublisher = new RosterPresencePublisher({
+    publishEnabled: publishEnabled(),
+    rosterEnabled: rosterEnabled(),
+    sdkRoot: vclawSdkRootDirectory(),
+    onBeat: () => rosterService.refreshFromPresence?.(),
+  })
   const rosterService = new VclawRosterService({
     enabled: rosterEnabled(),
     room: process.env[ROSTER_ROOM_ENV],
     isSessionOpen: isHarnessSessionOpen,
     inboxSnapshot: () => inboxService.snapshot(),
+    hbLive: () => rosterPresencePublisher?.hbLive() ?? new Map(),
   })
   ipc = registerIpc({
     providerSetup,
@@ -1347,6 +1361,9 @@ async function bootstrap(): Promise<void> {
   inboxService.start()
   // Flag-off resolves immediately; flag-on performs the first gated poll.
   void rosterService.start()
+  // Fire-and-forget: a missing human store or dead mesh must not delay startup
+  // (the publisher logs and stays inert rather than throwing).
+  void rosterPresencePublisher.start()
   vizshow.start()
   shows.start()
   // Fire-and-forget by design: a dead broker must not delay startup (the service's own
@@ -1531,6 +1548,7 @@ app.on('before-quit', (event) => {
     vizshowService?.stop() ?? Promise.resolve(),
     Promise.resolve(showsService?.stop()),
     suggestionsService?.stop() ?? Promise.resolve(),
+    rosterPresencePublisher?.stop() ?? Promise.resolve(),
     ...agentScheduleBridges.map((bridge) => bridge.stop()),
     agentBrowserBridge?.stop() ?? Promise.resolve(),
     agentCollaborationBridge?.stop() ?? Promise.resolve(),

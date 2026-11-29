@@ -39,3 +39,16 @@ export function vclawCredentialsPath(home: string): string {
     ? join(home, sdkRootDir, 'config', 'credentials.json')
     : join(home, '.config', 'vclaw', 'credentials.json')
 }
+
+/**
+ * Path of the human OIDC session store (`human.json`) for the active profile —
+ * the bundle resolves it as `vclawConfigDir()/human.json`
+ * (vclaw-agent.js:30246-30253), where `vclawConfigDir` is `VCLAW_CREDS_DIR`
+ * ?? `<sdkRoot>/config` ?? `~/.config/vclaw`. The profile root is already
+ * pinned here, so callers pass `homedir()` and get the same path the verbs see.
+ */
+export function vclawHumanStorePath(home: string): string {
+  return sdkRootDir
+    ? join(home, sdkRootDir, 'config', 'human.json')
+    : join(home, '.config', 'vclaw', 'human.json')
+}

@@ -215,6 +215,77 @@ describe('room snapshot mapping', () => {
   })
 })
 
+describe('hbLive seam (live presence between polls)', () => {
+  it('merges with the names-fold heartbeats: freshest wins per key, other keys keep folded presence', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'alice', name: 'alice-1', lastSeenMinute: 0, presenceLevel: 'active' }, // folded ts = NOW
+      { owner: 'bob', name: 'bob-1', lastSeenMinute: 2, presenceLevel: 'stale' }, // folded ts = NOW - 120s
+    ]))
+    const live = new Map<string, { ts: number }>([
+      ['alice/alice-1', { ts: NOW - 300_000 }], // staler than the fold — fold must win
+      ['bob/bob-1', { ts: NOW - 5_000 }], // fresher than the fold — live must win
+    ])
+    const subject = service({ runner, hbLive: () => live })
+    await subject.start()
+    subject.stop()
+
+    const [alice, bob] = subject.snapshot().peers
+    expect(alice.presence).toBe('active')
+    expect(alice.lastSeenMs).toBe(NOW) // folded fresher than live
+    expect(bob.presence).toBe('active') // live fresher than folded
+    expect(bob.lastSeenMs).toBe(NOW - 5_000)
+  })
+
+  it('a live entry fresher than a stale hb row flips presence to active with lastSeenMs updated', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'bob', name: 'bob-1', lastSeenMinute: 5, presenceLevel: 'stale' }, // past the 90 s TTL → unknown
+    ]))
+    const subject = service({ runner, hbLive: () => new Map([['bob/bob-1', { ts: NOW - 10_000 }]]) })
+    await subject.start()
+    subject.stop()
+
+    const [bob] = subject.snapshot().peers
+    expect(bob.presence).toBe('active')
+    expect(bob.lastSeenMs).toBe(NOW - 10_000)
+  })
+
+  it('refreshFromPresence recomputes the snapshot without a names poll', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'bob', name: 'bob-1', lastSeenMinute: 5, presenceLevel: 'stale' },
+    ]))
+    const live = new Map<string, { ts: number }>()
+    let changeCount = 0
+    let resolveChanged: () => void = () => {}
+    const changed = new Promise<void>((resolve) => { resolveChanged = resolve })
+    const subject = service({
+      runner,
+      hbLive: () => live,
+      onChange: () => {
+        changeCount += 1
+        if (changeCount === 2) resolveChanged()
+      },
+    })
+    await subject.start()
+    // After start (1 poll), the publisher flushes a fresh reading and ticks.
+    live.set('bob/bob-1', { ts: NOW - 1_000 })
+    subject.refreshFromPresence()
+    await changed
+
+    expect(runner).toHaveBeenCalledTimes(1) // no extra poll
+  })
+
+  it('no hbLive option ⇒ unchanged behaviour', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'alice', name: 'alice-1', lastSeenMinute: 0, presenceLevel: 'active' },
+    ]))
+    const subject = service({ runner })
+    await subject.start()
+    subject.stop()
+
+    expect(subject.snapshot().peers[0].presence).toBe('active')
+  })
+})
+
 describe('spool fallback (no joined room)', () => {
   const messages = [
     message(1, { from: 'UAAAAAAAAAAAA', fromName: 'alice' }),
