@@ -297,6 +297,22 @@ function roomPeer(
   }
 }
 
+/**
+ * Resolves a renderer intent key against one snapshot. A resolved peer is
+ * addressed by `nodeId`; unresolved rows are addressed by their raw `key`
+ * (`owner/name` or a sender-asserted claim) so the executor can report
+ * `unresolved_identity` instead of `unknown_peer`. Unknown keys stay unknown —
+ * the lookup never fuzzy-matches a display handle.
+ */
+export function findRosterPeer(
+  peers: readonly VclawRosterPeer[],
+  peerId: string,
+): VclawRosterPeer | undefined {
+  const id = peerId.trim()
+  if (id === '') return undefined
+  return peers.find((peer) => peer.nodeId === id || peer.key === id)
+}
+
 export class VclawRosterService {
   private readonly enabled: boolean
   private readonly room: string | undefined
@@ -349,6 +365,11 @@ export class VclawRosterService {
 
   snapshot(): VclawRosterSnapshot {
     return this.snapshotValue
+  }
+
+  /** The executor's read-only peer lookup (see `findRosterPeer`). */
+  findPeer(peerId: string): VclawRosterPeer | undefined {
+    return findRosterPeer(this.snapshotValue.peers, peerId)
   }
 
   /** Fan-out for the IPC layer; returns an unsubscribe. */

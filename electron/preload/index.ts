@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
+import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   if (typeof callback !== 'function') throw new TypeError('callback must be a function')
@@ -179,6 +180,12 @@ const api: PrimeWorkApi = {
     read: () => invoke<VclawRosterSnapshot>('vclaw-roster:read'),
     refresh: () => invoke<VclawRosterSnapshot>('vclaw-roster:refresh'),
     onChanged: (callback) => subscribe<VclawRosterSnapshot>('vclaw-roster:changed', callback),
+  },
+  // One one-way dispatch channel; the executor answers on `fabric-intent:result`.
+  // `send`, not `invoke`: an intent is fire-and-forget by design (no delivery ack).
+  fabricIntents: {
+    dispatch: (intent: FabricIntent) => { ipcRenderer.send('fabric-intent:dispatch', intent) },
+    onResult: (callback) => subscribe<FabricIntentResult>('fabric-intent:result', callback),
   },
   vclawIdentity: {
     connect: () => invoke<ConnectAgentOutcome>('vclaw-identity:connect'),

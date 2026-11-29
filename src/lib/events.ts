@@ -1,3 +1,4 @@
+import type { FabricIntentResult, FabricIntentsApi } from '../types/fabric-intents'
 import type { VclawRosterApi, VclawRosterPeer, VclawRosterSnapshot } from '../types/roster'
 
 /**
@@ -116,10 +117,12 @@ export interface FabricShareShowIntent {
 type FabricRosterListener = (entries: FabricRosterEntry[]) => void
 type FabricConsentIntentListener = (intent: FabricConsentIntent) => void
 type FabricShareShowIntentListener = (intent: FabricShareShowIntent) => void
+type FabricIntentResultListener = (result: FabricIntentResult) => void
 
 const fabricRosterListeners = new Set<FabricRosterListener>()
 const fabricConsentIntentListeners = new Set<FabricConsentIntentListener>()
 const fabricShareShowIntentListeners = new Set<FabricShareShowIntentListener>()
+const fabricIntentResultListeners = new Set<FabricIntentResultListener>()
 
 /** Subscribe to `fabric:roster`; returns the unsubscribe function. */
 export function subscribeFabricRoster(listener: FabricRosterListener): () => void {
@@ -171,6 +174,45 @@ export function subscribeShareShowIntents(listener: FabricShareShowIntentListene
  */
 export function publishShareShowIntent(intent: FabricShareShowIntent): void {
   for (const listener of [...fabricShareShowIntentListeners]) listener(intent)
+}
+
+/**
+ * Subscribe to executor results (`fabric-intent:result`). Additive seam for a
+ * future post-send aria-live line; the UI never treats `ok` as a delivery ack.
+ */
+export function subscribeFabricIntentResults(listener: FabricIntentResultListener): () => void {
+  fabricIntentResultListeners.add(listener)
+  return () => {
+    fabricIntentResultListeners.delete(listener)
+  }
+}
+
+/** Delivery seam for the executor result event (and tests). */
+export function publishFabricIntentResult(result: FabricIntentResult): void {
+  for (const listener of [...fabricIntentResultListeners]) listener(result)
+}
+
+/**
+ * Forwards the renderer's two intent families to main's ONE executor channel.
+ * `dispatch` is one-way (the executor answers on `fabric-intent:result`), so
+ * this bridge never awaits and never mutates the roster optimistically.
+ * Returns the teardown for all three subscriptions.
+ */
+export function startFabricIntentBridge(
+  api: Pick<FabricIntentsApi, 'dispatch' | 'onResult'>,
+): () => void {
+  const unsubscribeConsent = subscribeConsentIntents((intent) => {
+    api.dispatch({ kind: 'consent', peerId: intent.peerId, action: intent.action })
+  })
+  const unsubscribeShare = subscribeShareShowIntents((intent) => {
+    api.dispatch({ kind: 'share-show', peerId: intent.peerId, showId: intent.showId })
+  })
+  const unsubscribeResult = api.onResult((result) => publishFabricIntentResult(result))
+  return () => {
+    unsubscribeConsent()
+    unsubscribeShare()
+    unsubscribeResult()
+  }
 }
 
 /**

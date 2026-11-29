@@ -16,6 +16,7 @@ import type { HeartbeatService } from './schedules/heartbeats'
 import type { SessionService } from './sessions'
 import type { VclawInboxService } from './inbox-service'
 import { emptyRosterSnapshot, type VclawRosterService } from './roster-service'
+import { FabricIntentExecutor } from './fabric-intents'
 import type { TerminalService } from './terminal'
 import type { VoiceService } from './voice'
 import type { UpdateService } from './updates'
@@ -69,6 +70,13 @@ interface Services {
    * means every roster channel answers an honest "not available" snapshot.
    */
   roster?: VclawRosterService
+  /**
+   * People-surface intent executor (connect → `follow`; the rest fail closed).
+   * Optional: when absent but `roster` is present, `registerIpc` constructs the
+   * default executor over that roster, so the live wiring needs no extra
+   * composition step. Suites may inject a stub instead.
+   */
+  fabricIntents?: FabricIntentExecutor
   /** Per-prompt VizShow builds: the loopback static server and the build watch. */
   vizshow: VizshowService
   /** Creator-composed shows (`~/.vizmaster/shows/`), announced on each SHOW.json change. */
@@ -138,6 +146,17 @@ export interface IpcRegistration {
 }
 
 let activeIpcRegistration: IpcRegistration | null = null
+
+/**
+ * Duck-typed guard for the OPTIONAL injected executor. Suites that stub the
+ * whole `Services` surface return a bare `vi.fn()` for every property, so a
+ * truthy value is not enough; a real executor must expose both methods.
+ */
+function isFabricIntentExecutor(value: unknown): value is FabricIntentExecutor {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as { dispatch?: unknown; onResult?: unknown }
+  return typeof candidate.dispatch === 'function' && typeof candidate.onResult === 'function'
+}
 
 /**
  * Session files accepted by the session→VizShow resolver: JSONL transcripts under a harness
@@ -558,6 +577,24 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
         && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('vclaw-roster:changed', snapshot)
     }
   }) ?? (() => undefined)
+  // People-surface intents: ONE one-way channel in, typed results out. The
+  // executor fails closed against the current roster snapshot; accept/request
+  // and share never reach a verb today (see fabric-intents.ts dependency map).
+  const injectedFabricIntents = services.fabricIntents
+  const fabricIntentExecutor = isFabricIntentExecutor(injectedFabricIntents)
+    ? injectedFabricIntents
+    : services.roster === undefined ? undefined : new FabricIntentExecutor({ roster: services.roster })
+  on('fabric-intent:dispatch', (_event, intent) => { fabricIntentExecutor?.dispatch(intent) })
+  const fabricIntentResultSubscription = fabricIntentExecutor?.onResult((result) => {
+    for (const [id, contents] of authorized) {
+      if (contents.isDestroyed()) { authorized.delete(id); continue }
+      if (isTrustedRendererUrl(contents.getURL(), expectedRendererUrl)
+        && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('fabric-intent:result', result)
+    }
+  })
+  const unsubscribeFabricIntents = typeof fabricIntentResultSubscription === 'function'
+    ? fabricIntentResultSubscription
+    : () => undefined
   // The renderer names an OPERATION, never a subject. Both verbs answer typed values: a refusal
   // (`not_mutual`, `room_closed`, …) is something the UI renders, and `disabled` is the only
   // trace the `VCLAW_PROMPTS` flag leaves.
@@ -748,6 +785,7 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       unsubscribePiSessionChanges()
       unsubscribeInbox()
       unsubscribeRoster()
+      unsubscribeFabricIntents()
       unsubscribeSuggestions()
       unsubscribeVizshow()
       unsubscribeShows()
