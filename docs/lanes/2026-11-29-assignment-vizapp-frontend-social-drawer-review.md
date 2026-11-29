@@ -44,7 +44,7 @@ Any issue with the **vclaw IDP or ARC v0.3.x API surface** goes to the team lead
 `vchat-email-lead` for solving/fixing — do not guess their semantics. The standing fact-check
 was **answered** on 2026-11-29; the confirmed answers are appended below
 (`## Answers from vchat-email-lead (durable)`). Findings that depended on those answers are
-now answerable — treat them as confirmed, not "pending vchat-email-lead".
+now answerable — treat them as confirmed.
 
 ## Deliverable
 
