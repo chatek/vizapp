@@ -5,13 +5,21 @@ integrates with the VizRegistry v3 social-graph design behind the ARC v0.3.x sur
 (2) how VizApp hosts the newly shipped left drawer nav of vizmaster.app / /play inside
 its Browser pane. No implementation; findings + sequence only.
 
-> **ADDENDUM (2026-11-29, per vizmaster-lead/operator):** any item whose correct
-> semantics belong to the vclaw IDP / ARC Protocol v0.3.x surface is marked
-> **pending vchat-email-lead** — this doc asserts only measured local behaviour, never
-> their semantics. A standing fact-check is out to that lead covering: consent-action
-> states, presence projection shape (binary vs away/busy), whether prompt-sharing over
-> the fabric needs extra envelope fields, and the node_id identity rule. Their reply
-> folds into D-1, F1, F2 (shape), F3/F9 (resolver), F10 (shape), F11 (target syntax).
+> **ADDENDUM 1 (2026-11-29, per vizmaster-lead/operator):** items whose semantics belong
+> to the vclaw IDP / ARC v0.3.x surface were fact-checked with vchat-email-lead —
+> durable record: vchat.email `A2A/ARC-server/docs/ARC-V030-FACTCHECK-2026-11-29.md`
+> @ `56caf3fd9`. Confirmed: (1) the four UI consent state names are **VizRegistry-own**,
+> not ARC; ARC implemented = `consent_mode` open/mutuals/curated/closed + edges
+> FOLLOW/ALLOW_PEER/MUTE/BLOCK (refusals MUTE/BLOCK, no reason vocabulary);
+> v0.3.0 `consent_edges`/revoke is **TARGET, not built**. (2) Presence is **binary
+> live/offline, TTL 45 s**; "away" is derived UI. (3) ARC has **no prompt envelope**;
+> the analogue is the signed `.md` KB share (SHA-256, --public/--consent);
+> `promptPublished` is registry-owned. (4) `node_id` PK / handle display-only — confirmed.
+>
+> **ADDENDUM 2 — D-1 RULED (vizmaster-lead, 2026-11-29).** The canonical
+> verdict → UI-state → CTA mapping in §1 is now the contract; applied in §1 and §2.
+> P1-a/b/c/d authorized and implemented on this branch (§5); F2 stays BLOCKED on the
+> ARC R6 / fabric presence publisher (do not implement client-side).
 
 **Method.** Two independent read-only evidence passes (Lens 1 social/registry; Lens 2
 drawer/pane), each pinned to `file:line`, cross-checked against the docs of record.
@@ -50,24 +58,29 @@ drawn) folds into finding F1 below.
 
 ---
 
-## 1 · Design-doc gap the lead must rule on before code
+## 1 · D-1 RULED — the canonical consent mapping (vizmaster-lead, 2026-11-29)
 
-**D-1 · The consent vocabulary is not yet one language — pending vchat-email-lead.**
-- UI side (`docs/UI_STYLE_GUIDE.md:83-87`, `UI_mockup/SPEC.md` §vizapp-people-inspector):
-  `mutual → Share Show`, `pending_incoming → Accept`, `none → Connect`,
-  `pending_outgoing → disabled Requested`.
-- Registry side (`…/2026-11-26-vizregistry-v3-social-graph.md` §2): the only callable
-  verdicts are `allowed|blocked|closed|mutual-required|curated-required|absent|unavailable`
-  (via `social_consent(p_src,p_dst)`, node_id-keyed, fail-closed), and there is **no
-  consent REST API** (`2026-11-27-arc-integration-prereadiness.md` G1: `POST
-  /v1/arc/consent/active` is 401-mounted; C-03: registry has no consent producer).
-- Consequence: the UI's four-state CTA map has no defined source. Until a ruling maps
-  `social_consent` verdicts (plus a pending/incoming signal that does not exist in the
-  sandbox DDL) to the CTA states — including the fail-closed `unavailable → all CTAs
-  disabled, calm copy` case — any People-tab implementation would present states the
-  registry cannot draw (G5 violation). **Decision needed; blocks F1.** The four UI
-  state names themselves are part of the standing fact-check to vchat-email-lead
-  (consent-action states); treat them as provisional until that reply.
+The four UI state names are VizRegistry-own vocabulary (not ARC). ARC implemented today:
+`consent_mode` open/mutuals/curated/closed + edges FOLLOW/ALLOW_PEER/MUTE/BLOCK; v0.3.0
+`consent_edges`/revoke is TARGET/not built (fact-check `56caf3fd9`). Until a consent read
+API exists, the People tab ships **feature-detected**: read missing ⇒ render the
+fail-closed state, never fake states (G5). Direction (incoming/outgoing) derives from
+`social_edges` `src_id/dst_id` — no new DDL.
+
+| `social_consent` verdict | UI state | CTA |
+|---|---|---|
+| `allowed` | mutual | **Share Show** |
+| `mutual-required` + my FOLLOW edge exists | pending_outgoing | **Requested** (disabled) |
+| `mutual-required` + their FOLLOW edge exists | pending_incoming | **Accept** |
+| `mutual-required`, no edge | none | **Connect** |
+| `blocked` | blocked (new UI state) | no CTA; calm "Blocked by this peer" — never invent a reason |
+| `curated-required` | pending_curated (new) | **Request** (disabled, "needs curator approval") |
+| `closed` | closed (new) | no CTA; "This node is not accepting requests" |
+| `absent` | — | row hidden entirely (no edge, no node) |
+| `unavailable` | fail-closed | ALL CTAs disabled + one calm banner "Roster unavailable — connect /vclaw"; never optimistic, never a dead button |
+
+**Ruling consequences for the rest of this doc:** D-1 is closed; F1's CTA map is now
+specified; F2 remains BLOCKED on the upstream publisher (§2, §5).
 
 ---
 
@@ -78,17 +91,17 @@ wrong behavior or boundary violation; `minor` = polish/dead code. L1/L2 = findin
 
 | id | lens | severity | surface | expected | observed (file:line) | fix |
 |---|---|---|---|---|---|---|
-| F1 | L1 | block | Inspector People tab | The ONLY People surface: tab strip gains `People · N`; rows = dot · `@handle` + kind · context · one consent CTA; two-step share preview (`UI_STYLE_GUIDE.md:75-93`) | Tab set is `summary/changes/browser/files/inbox` only (`src/types/api.ts:17`, `src/components/Inspector.tsx:68`); no roster, consent CTA, share intent, or roster IPC anywhere (`electron/preload/index.ts:205` exposes only `prime`) | Add `people` tab + typed roster projection + CTA map; blocked on D-1; CTA copy and the share-envelope fields are **pending vchat-email-lead** |
-| F2 | L1 | block | `fabric:presence` seam | Presence ships over one typed seam | `publishFabricPresence` (`src/lib/events.ts:54`) has zero call sites; no `fabric:` IPC in preload/main — the shipped `PresenceChip` can never render | Implement the main-process publisher (snapshot/delta → typed event); the projection shape (binary online/last-seen vs away/busy) is **pending vchat-email-lead** |
+| F1 | L1 | block | Inspector People tab | The ONLY People surface: tab strip gains `People · N`; rows = dot · `@handle` + kind · context · one consent CTA; two-step share preview (`UI_STYLE_GUIDE.md:75-93`) | Tab set is `summary/changes/browser/files/inbox` only (`src/types/api.ts:17`, `src/components/Inspector.tsx:68`); no roster, consent CTA, share intent, or roster IPC anywhere (`electron/preload/index.ts:205` exposes only `prime`) | Add `people` tab + typed roster projection + CTA map per the §1 ruling (fact-check folded in: UI states are registry-own; share preview carries no ARC envelope — `promptPublished` is registry-owned) |
+| F2 | L1 | **BLOCKED** | `fabric:presence` seam | Presence ships over one typed seam | `publishFabricPresence` (`src/lib/events.ts:54`) has zero call sites; no `fabric:` IPC in preload/main — the shipped `PresenceChip` can never render | **Blocked until the ARC R6 / fabric presence publisher lands upstream** — per the lead, do not implement client-side. When unblocked: binary live/offline, TTL 45 s; "away" is derived UI (fact-check) |
 | F3 | L1 | major | Pane presence join | node_id is the only key; handle is display (`v3-social-graph` §2) | `selectOwnPresence` joins the viewer by `vm-auth-profile` **display name → roster handle** (`src/lib/pane-presence.ts:91-96`; name sourced from `name ?? preferred_username ?? email`, `cloud/landing/src/auth.tsx:143-157`) — a handle join that can never match | Delete the pane-local join; server marks the viewer's own row by node_id |
 | F4 | L1 | major | Pane roster poll | Registry exposes what the client polls | BrowserPanel polls `GET /api/v1/roster` in-page every 60 s (`src/components/inspector/BrowserPanel.tsx:350-370`, `src/lib/pane-presence.ts:39-50`); **the route does not exist** in `cloud/services/vizregistry/src/routes/` — chip permanently hidden | Drop the poll or land the route server-side; never poll identity from the guest |
 | F5 | L1 | major | Desktop broker | Prompt publication consent-gated end-to-end | VizApp broker never parses `promptPublished` (`parseSubmission` `electron/main/vizshare/api.ts:243-290`; no `applyPromptConsent` in `broker.ts`) — the flag is silently discarded; registry requires it (`routes/public.ts:189`) | Port the overlay's parser + broker attach (`release/overlay/vizshare/api.ts:293,319`, `broker.ts:74-86`) into `electron/main/vizshare/` |
 | F6 | L1 | major | ShareSheet payload | Toggle exists in the shipped payload | `product/app` has the toggle (`src/components/ShareSheet.tsx:112,405,457,657`, commit `79faebf`); `VizApp/product/payload` does not (`src/components/ShareSheet.tsx:452`, client type `lib/vizshare-client.ts:28-33`) — feature unreachable from the desktop | Port toggle + `promptPublished` field into `product/payload` in the same change as F5 |
 | F7 | L1 | major | Follow affordance gate | Gate on the follow/consent surface, feature-detected like favourites | Working-tree gate probes `/api/v1/roster` (`cloud/landing/src/views/GalleryView.tsx:292-299`, `src/api.ts:198-204`) — the absent route (F4) hides Follow permanently, and presence says nothing about consent edges | Gate on the actual follow surface or restore `FOLLOW_SURFACE` until it exists |
 | F8 | L1 | major | Broker record exposure | Agents never see `author.subHmac`, `consent`, `promptExcerpt` (`cloud/schema/src/vizshow.ts:236`) | `/v1/mine` returns records verbatim, reachable with the file-delivered **agent** capability (`electron/main/vizshare/broker.ts:132-133,209-212`) | Project to consumer fields before returning, on every capability path |
-| F9 | L1 | minor | Roster presence join | node_id everywhere | `cloud/landing/src/views/AgentsView.tsx:169` compares `entry.nodeId === binding.nkey` — disjoint identifier spaces, never matches | Join on a real estate node_id — **pending vchat-email-lead** (needs the R10 subHmac→node_id resolver; the identity-rule itself is part of the fact-check) |
-| F10 | L1 | minor | Presence staleness | ~90 s TTL enforced | Chip computes `online`/`last seen` only at render, no timer (`PresenceChip.tsx:22-47`) — frozen "online" if the publisher stalls | 60 s re-render tick or client-side TTL; the displayed states may change with the projection-shape fact-check (**pending vchat-email-lead**) |
-| F11 | L1 | minor | `/vclaw` palette verbs | Verbs name a target | Palette dispatches bare `/vclaw follow` etc. (`src/components/CommandPalette.tsx:38`) — no peer argument, no prompt for one | Append/prompt the target argument — the argument form (`@handle` vs node_id) is **pending vchat-email-lead** |
+| F9 | L1 | minor | Roster presence join | node_id everywhere | `cloud/landing/src/views/AgentsView.tsx:169` compares `entry.nodeId === binding.nkey` — disjoint identifier spaces, never matches | Join on a real estate node_id — fact-check confirms `node_id` PK / handle display-only; the subHmac→node_id resolver (R10) remains upstream |
+| F10 | L1 | minor | Presence staleness | ~90 s TTL enforced | Chip computes `online`/`last seen` only at render, no timer (`PresenceChip.tsx:22-47`) — frozen "online" if the publisher stalls | 60 s re-render tick or client-side TTL; confirmed shape is binary live/offline (TTL 45 s), "away" derived UI |
+| F11 | L1 | minor | `/vclaw` palette verbs | Verbs name a target | Palette dispatches bare `/vclaw follow` etc. (`src/components/CommandPalette.tsx:38`) — no peer argument, no prompt for one | Append/prompt the target argument; edges key on node_id (fact-check), handle is display — resolve the display handle to a node_id before dispatch |
 | L2-1 | L2 | major | Theme ownership in pane | One theme owner: pane writes `vm-theme-mode`, site toggle hidden | Injected selector `.topbar-theme{display:none}` (`BrowserPanel.tsx:248`) targets the **deleted** `SiteTopBar` class; the live controls are `.play-icon-btn`/`.play-theme` (`product/app/src/components/DrawerNav.tsx:264,409`) and `.btn-theme`/`.nav-theme` (landing `DrawerNav.tsx:244,393`) — site toggle visible and fights the pane | Update the injected selector list |
 | L2-2 | L2 | major | Drawer at 360px | 224px drawer at 360; full-width ≤320 (`SPEC` §site-embed-nav-narrow) | `.play-drawer` fixed 280px, only `max-width:calc(100vw - 48px)`, no media query (`product/app/src/styles.css:1639-1640`) — 76–82% coverage in the reachable 340–370px band | `width: clamp(224px, calc(100vw - 136px), 280px)` + ≤320 full-width rule |
 | L2-3 | L2 | major | Drawer Streams route | Streams lands on the tips feed | Landing drawer href `/play/#/streams` (`cloud/landing/src/components/DrawerNav.tsx:311`); the reserved id is `prompt-tips` (`product/app/src/App.tsx:31,131`), unknown ids fall back to `catalog[0]` (`:133`) — silent wrong destination | `href="/play/#/prompt-tips"` |
@@ -133,3 +146,22 @@ review itself changed no code.
   collapsing the sidebar" premise in the brief is inverted relative to the measured
   layout code (`usePanelLayout.ts:100-108` — collapsing widens the pane; the narrow
   band exists at 981–1100px windows with the sidebar open).
+
+---
+
+## 5 · Implementation status (authorized P1 slice, 2026-11-29)
+
+Branch `d3-review` (VizApp submodule); one commit per finding group; **not pushed, not
+deployed**.
+
+| Group | Items | Commit | Gate result |
+|---|---|---|---|
+| P1-a/b/c | theme-hide selector; sign-in child owner + chip focus refresh + guest-initiated Renew/Sign-in; roster poll deleted (`pane-presence.ts` + test + style rule) | `f87d38b6` | typecheck 0 errors ×5 tsconfigs; full vitest green |
+| P1-d | broker `promptPublished` parity (boolean-only parse, renderer-prompt rejected, BUILD.json attach on consent, build-trace verbatim author prompt, PROMPT_MAX 4000) + 11 ported tests | `d8011570` | 200 files / 2388 tests passed / 6 skipped; electron-vite build clean |
+| P1-e | this doc: fact-check folded (Addendum 1), D-1 ruled (Addendum 2 + §1), F1/F2 status updated | (this commit) | — |
+
+**Disposition of the rest:** F2 BLOCKED on ARC R6 / fabric publisher (upstream; do not
+implement client-side). F5 `/v1/mine` projection — registry-side, lead is fixing. F9
+Streams href — fixed live (`/play/#/prompt-tips`). Drawer widths + embed-hint
+preservation — site-side, in flight. F1 People tab — unblocked by the §1 ruling, awaiting
+the lead's dispatch order.
