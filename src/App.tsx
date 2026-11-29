@@ -41,7 +41,7 @@ import { useStableCallback } from '@/hooks/useStableCallback'
 import { useToast } from '@/hooks/useToast'
 import { useWorkspaceActions } from '@/hooks/useWorkspaceActions'
 import { useWorkspaceRuntime } from '@/hooks/useWorkspaceRuntime'
-import { HARNESS_IDS, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
+import { HARNESS_IDS, type AppUpdateState, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
 
 const Transcript = lazy(() => import('@/components/Transcript').then((module) => ({ default: module.Transcript })))
 const Inspector = lazy(() => import('@/components/Inspector').then((module) => ({ default: module.Inspector })))
@@ -104,6 +104,20 @@ interface ActiveProjectScriptRun {
 }
 type ProjectScriptRunOutcome = { cancelled: true } | { exitCode: number }
 
+// Pure phase→destination table for the sidebar's update control (wired in
+// handleUpdateAction): true means the phase's click opens the landing page in
+// the Browser pane via openTerminalLink — never appUpdates.act.
+export function updateControlTargetsSite(phase: AppUpdateState['phase']): boolean {
+  switch (phase) {
+    case 'checking':
+    case 'downloading':
+    case 'downloaded':
+    case 'not-available':
+      return false
+    default:
+      return true
+  }
+}
 
 export default function App() {
   const bridge = hasBridge() ? window.prime : null
@@ -484,6 +498,10 @@ export default function App() {
   // updater. `not-available` still re-checks, and `downloaded` still restarts;
   // a busy phase stays a no-op because the control is disabled.
   const handleUpdateAction = useCallback(() => {
+    if (updateControlTargetsSite(appUpdates.state.phase)) {
+      openTerminalLink('https://vizmaster.app/', false)
+      return
+    }
     switch (appUpdates.state.phase) {
       case 'checking':
       case 'downloading':
@@ -491,9 +509,6 @@ export default function App() {
       case 'downloaded':
       case 'not-available':
         void appUpdates.act()
-        return
-      default:
-        openTerminalLink('https://vizmaster.app/', false)
     }
   }, [appUpdates.act, appUpdates.state.phase, openTerminalLink])
   // `vizshow://` transcript links and the VizShow chip both hand a resolved loopback URL here.
