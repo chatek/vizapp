@@ -478,6 +478,23 @@ export default function App() {
     setBrowserNavigationRequest((current) => ({ id: (current?.id ?? 0) + 1, url }))
     openBrowser()
   }, [openBrowser, openExternal])
+  // Operator ruling (2026-11-29): phases that mean "a newer VizMaster exists
+  // elsewhere" open the landing page's download card instead of driving the
+  // updater. `not-available` still re-checks, and `downloaded` still restarts;
+  // a busy phase stays a no-op because the control is disabled.
+  const handleUpdateAction = useCallback(() => {
+    switch (appUpdates.state.phase) {
+      case 'checking':
+      case 'downloading':
+        return
+      case 'downloaded':
+      case 'not-available':
+        void appUpdates.act()
+        return
+      default:
+        openTerminalLink('https://vizmaster.app/', false)
+    }
+  }, [appUpdates.act, appUpdates.state.phase, openTerminalLink])
   // `vizshow://` transcript links and the VizShow chip both hand a resolved loopback URL here.
   const vizshow = useVizshow(activeSession?.filePath)
   useEffect(() => setVizshowNavigator((url) => openTerminalLink(url, false)), [openTerminalLink])
@@ -821,7 +838,7 @@ export default function App() {
       }} onOpenDocs={(providerId) => openExternal(PROVIDER_SUBSCRIBE_URLS[providerId ?? ''] ?? HARNESS_PROVIDER_DOCS[activeHarness])} /> : null
 
   return <I18nProvider preference={settingsState.settings.locale}><div className="app-shell" aria-busy={!initialized} data-platform={platform} data-ready={initialized ? 'true' : 'false'}>
-    {sidebarVisible && initialized ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={appUpdates.act} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
+    {sidebarVisible && initialized ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={handleUpdateAction} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
     {sidebarVisible && initialized ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
     <div className="workbench" inert={layout.compactLayout && sidebarVisible ? true : undefined}>
       <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openBrowser} platform={platform} />
