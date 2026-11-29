@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { vclawHumanStorePath } from './vclaw-sdk-root'
 
 /**
@@ -270,12 +271,26 @@ export class RosterPresencePublisher {
    * inert publisher — never a throw out of start() (fail-safe ladder).
    */
   private async readIdentity(): Promise<HumanIdentity | null> {
-    const path = vclawHumanStorePath(homedir())
-    let raw: string
-    try {
-      raw = await readFile(path, 'utf8')
-    } catch {
-      this.log(`no human store at ${path} — presence publish stays inert`)
+    // Same fallback ladder as the CLI: member profile root first
+    // (~/.<profile>/config/human.json), then the generic app's legacy root
+    // (~/.config/vclaw/human.json) — the operator's live session lives on
+    // whichever root the SDK settled on (measured 2026-11-30: the approved
+    // session is on the LEGACY root while the member root is absent).
+    const home = homedir()
+    const candidates = [vclawHumanStorePath(homedir()), join(home, '.config', 'vclaw', 'human.json')]
+    let path = candidates[0]
+    let raw: string | null = null
+    for (const candidate of candidates) {
+      try {
+        raw = await readFile(candidate, 'utf8')
+        path = candidate
+        break
+      } catch {
+        // try the next root
+      }
+    }
+    if (raw === null) {
+      this.log(`no human store at ${candidates.join(' or ')} — presence publish stays inert`)
       return null
     }
     let parsed: unknown
