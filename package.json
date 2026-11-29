@@ -228,7 +228,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://assets.vclawhub.com/vclaw-desktop/",
+        "url": "https://assets.vizmaster.app/vclaw-desktop/",
         "channel": "latest"
       }
     ],

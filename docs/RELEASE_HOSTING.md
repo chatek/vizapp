@@ -42,3 +42,41 @@ run `electron-builder --publish always` and see nothing on the feed host, this i
 curl -s -o /dev/null -w '%{http_code}\n' https://assets.vclawhub.com/vclaw-desktop/latest.yml   # 200
 curl -s https://assets.vclawhub.com/vclaw-desktop/latest.yml | head -5                            # has this version
 ```
+
+## Correction 2026-11-30 — the updater feed was never served (measured)
+
+Probes against the host baked into every shipped app (`app-update.yml` → `build.publish.url`):
+
+| URL | result |
+| --- | --- |
+| `https://assets.vclawhub.com/vclaw-desktop/latest.yml` | **404** (landing SPA HTML) |
+| `…/latest-mac.yml` | **404** |
+| `…/latest-linux.yml` | **404** |
+
+So **no install had ever been offered an update** — 1.1.19/1.1.20/1.1.21 all polled a dead
+feed. Two independent defects fed this:
+
+1. `scripts/publish-r2.sh` (the sanctioned feed uploader) sources `<superproject>/.env`, which does
+   **not exist** on the VizMaster checkout; and this checkout's R2 token is bucket-scoped to
+   `vizmaster`, so `vclawhub-assets` answers `AccessDenied`. The feed step could never have run here.
+2. `electron-builder` writes `latest-mac.yml` **per arch**; the second mac build overwrites the
+   first, so even a published feed would have stranded one architecture (arm64 install offered an
+   x64 zip).
+
+Fix in this change:
+
+- `build.publish.url` is now `https://assets.vizmaster.app/vclaw-desktop/` (our bucket, same key
+  layout). A build produced after this change bakes the new URL.
+- `scripts/release/publish-feed.mjs` publishes both feeds from the **verified artefacts**: it
+  copies the zips/exe from `releases/` into `vclaw-desktop/`, streams the public URL to compute
+  `sha512` (base64) + size, and writes `latest-mac.yml` (both arch zips) and `latest.yml` (exe)
+  via `scripts/release/feed.mjs` — which is unit-tested against the per-arch-overwrite regression.
+  The publisher proves both feed URLs with a `?noCache=` request, exactly as electron-updater does.
+
+Migration for **already-installed** apps (they keep reading the legacy host until they take one
+build produced after the repoint): the operator, holding the vclawhub credentials, publishes the
+same feed + artefacts to `vclawhub-assets/vclaw-desktop/` — i.e. run
+`vclaw-desktop/scripts/publish-r2.sh` (or the equivalent copy+put) against a dist dir containing
+`VizMaster-<ver>-vizmaster-{arm64,x64}.zip`, the win exe, and the two composed feed files. Only
+the credential holder can do this step; nothing in the agent-side flow may mint or copy that
+secret.
