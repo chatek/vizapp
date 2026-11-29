@@ -54,6 +54,82 @@ export function boundInnerText(value: string | null | undefined, maxLength: numb
   return collapsed.length > maxLength ? collapsed.slice(0, maxLength) : collapsed
 }
 
+/**
+ * Resolves the element under a viewport point, descending into same-origin frames.
+ *
+ * `x`/`y` are client coordinates in `doc`'s viewport. When the hit is an iframe/frame,
+ * its same-origin `contentDocument` is hit-tested again with the point translated by the
+ * frame's border box plus its border/scroll offset (`getBoundingClientRect` + `clientLeft`/
+ * `clientTop`). Every frame access is guarded: cross-origin or sandboxed frames (no
+ * readable `contentDocument`, or a throwing accessor) resolve to the frame element itself,
+ * and a document without `elementFromPoint` (e.g. jsdom) resolves to null so callers fall
+ * back to the event target. Descent is capped at four levels; a point that is not over a
+ * readable frame element resolves to that element.
+ */
+export function resolveElementAtPoint(x: number, y: number, doc: Document | null | undefined): Element | null {
+  // Keep this function self-contained: it is stringified into the injected script.
+  let target: Document | null | undefined = doc
+  let pointX = x
+  let pointY = y
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (!target || typeof target.elementFromPoint !== 'function') return null
+    let hit: Element | null = null
+    try {
+      hit = target.elementFromPoint(pointX, pointY)
+    } catch {
+      return null
+    }
+    if (!hit) return null
+    if (hit.tagName !== 'IFRAME' && hit.tagName !== 'FRAME') return hit
+    // <frame> exposes the same content accessors as <iframe>; either is a frame boundary.
+    const frame = hit as HTMLIFrameElement
+    let inner: Document | null = null
+    let border: { left: number; top: number }
+    try {
+      inner = frame.contentDocument || frame.contentWindow?.document || null
+      const rect = frame.getBoundingClientRect()
+      border = { left: rect.left + (frame.clientLeft || 0), top: rect.top + (frame.clientTop || 0) }
+    } catch {
+      inner = null
+      border = { left: 0, top: 0 }
+    }
+    // Cross-origin/sandboxed frame: opaque, annotate the frame box itself.
+    if (!inner) return hit
+    pointX -= border.left
+    pointY -= border.top
+    target = inner
+  }
+  // Depth cap reached while still inside frames: the outermost unresolved frame is the safest target.
+  return null
+}
+
+/**
+ * Offset from an element's own viewport to the top-level viewport, accumulating each
+ * ancestor frame's border box and border/scroll inset. Returns `{x: 0, y: 0}` for
+ * top-document elements and stops safely at the first unreadable frame.
+ */
+export function documentFrameOffset(element: Element): { x: number; y: number } {
+  // Keep this function self-contained: it is stringified into the injected script.
+  let offsetX = 0
+  let offsetY = 0
+  let node: Element | null = element
+  for (let depth = 0; node && depth < 8; depth += 1) {
+    const docNode: Document | null = node.ownerDocument
+    let frame: Element | null = null
+    try {
+      frame = docNode?.defaultView?.frameElement || null
+      if (!frame) break
+      const rect = frame.getBoundingClientRect()
+      offsetX += rect.left + (frame.clientLeft || 0)
+      offsetY += rect.top + (frame.clientTop || 0)
+    } catch {
+      break
+    }
+    node = frame
+  }
+  return { x: offsetX, y: offsetY }
+}
+
 const NAMESPACE = '__primeAnnotator'
 
 // Idempotent bootstrap: defines window.__primeAnnotator once and touches no
@@ -63,12 +139,23 @@ const ENSURE_SCRIPT = `(function () {
   if (window.${NAMESPACE}) return;
   var buildSelectorPath = ${buildSelectorPath.toString()};
   var boundInnerText = ${boundInnerText.toString()};
-  var state = { picking: false, pending: [], hover: null, onMove: null, onClick: null, markerRoot: null, markers: [], reposition: null, raf: 0 };
+  var resolveElementAtPoint = ${resolveElementAtPoint.toString()};
+  var documentFrameOffset = ${documentFrameOffset.toString()};
+  var state = { picking: false, pending: [], hover: null, onMove: null, onClick: null, docs: [], markerRoot: null, markers: [], reposition: null, raf: 0 };
   function ownedNode(target) {
     return target === state.hover || (state.markerRoot && state.markerRoot.contains(target));
   }
+  function isFrame(target) {
+    return !!target && (target.tagName === 'IFRAME' || target.tagName === 'FRAME');
+  }
+  function contentDocumentOf(frame) {
+    try { return frame.contentDocument || (frame.contentWindow && frame.contentWindow.document) || null; } catch (error) { return null; }
+  }
   function capture(el) {
     var rect = el.getBoundingClientRect();
+    // Report the rect in top-level viewport coordinates so annotations picked inside a
+    // same-origin frame line up with everything else the inspector draws.
+    var offset = documentFrameOffset(el);
     var anchor = typeof el.closest === 'function' ? el.closest('a[href]') : null;
     return {
       selector: buildSelectorPath(el),
@@ -78,17 +165,66 @@ const ENSURE_SCRIPT = `(function () {
       text: boundInnerText(el.innerText || el.textContent || '', ${MAX_SNIPPET_LENGTH}),
       href: typeof el.href === 'string' ? el.href : anchor && typeof anchor.href === 'string' ? anchor.href : '',
       src: typeof el.currentSrc === 'string' && el.currentSrc ? el.currentSrc : typeof el.src === 'string' ? el.src : '',
-      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+      rect: { x: rect.left + offset.x, y: rect.top + offset.y, width: rect.width, height: rect.height }
     };
+  }
+  // Same-origin frames get their own listeners: mouse events inside a frame never reach
+  // the top document, so picking in the local show shell's scene frame depends on this.
+  function bindDocument(doc) {
+    if (!doc || typeof doc.addEventListener !== 'function') return;
+    for (var i = 0; i < state.docs.length; i += 1) { if (state.docs[i] === doc) return; }
+    try {
+      doc.addEventListener('mousemove', state.onMove, true);
+      doc.addEventListener('click', state.onClick, true);
+      state.docs.push(doc);
+    } catch (error) { /* unreadable document: leave it unbound */ }
+  }
+  function bindFrameTree(frame, depth) {
+    var inner = contentDocumentOf(frame);
+    if (!inner) return; // cross-origin or sandboxed: opaque, never scripted
+    bindDocument(inner);
+    if (depth >= 4) return;
+    var nested = [];
+    try { nested = inner.querySelectorAll('iframe, frame'); } catch (error) { nested = []; }
+    for (var i = 0; i < nested.length; i += 1) bindFrameTree(nested[i], depth + 1);
+  }
+  function unbindDocuments() {
+    for (var i = 0; i < state.docs.length; i += 1) {
+      var doc = state.docs[i];
+      try {
+        doc.removeEventListener('mousemove', state.onMove, true);
+        doc.removeEventListener('click', state.onClick, true);
+      } catch (error) { /* ignore */ }
+    }
+    state.docs = [];
+  }
+  // The hit under an event, descending into a same-origin frame when the browser handed
+  // us the frame element itself. Documents without elementFromPoint (test DOMs) keep the
+  // raw event target.
+  function hitAt(event) {
+    var target = event.target;
+    if (!isFrame(target)) return target;
+    var resolved = resolveElementAtPoint(event.clientX, event.clientY, target.ownerDocument || document);
+    return resolved || target;
+  }
+  function placeHover(hit) {
+    var rect = hit.getBoundingClientRect();
+    var offset = documentFrameOffset(hit);
+    state.hover.style.display = 'block';
+    state.hover.style.left = rect.left + offset.x - 2 + 'px';
+    state.hover.style.top = rect.top + offset.y - 2 + 'px';
+    state.hover.style.width = rect.width + 'px';
+    state.hover.style.height = rect.height + 'px';
   }
   function positionMarkers() {
     for (var i = 0; i < state.markers.length; i += 1) {
       var entry = state.markers[i];
       var rect = entry.el.getBoundingClientRect();
+      var offset = documentFrameOffset(entry.el);
       var missing = rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0;
       entry.box.style.display = missing ? 'none' : 'block';
-      entry.box.style.left = rect.left - 2 + 'px';
-      entry.box.style.top = rect.top - 2 + 'px';
+      entry.box.style.left = rect.left + offset.x - 2 + 'px';
+      entry.box.style.top = rect.top + offset.y - 2 + 'px';
       entry.box.style.width = rect.width + 'px';
       entry.box.style.height = rect.height + 'px';
     }
@@ -103,30 +239,32 @@ const ENSURE_SCRIPT = `(function () {
       state.hover = hover;
       state.onMove = function (event) {
         var target = event.target;
-        if (!target || target.nodeType !== 1 || ownedNode(target)) { hover.style.display = 'none'; return; }
-        var rect = target.getBoundingClientRect();
-        hover.style.display = 'block';
-        hover.style.left = rect.left - 2 + 'px';
-        hover.style.top = rect.top - 2 + 'px';
-        hover.style.width = rect.width + 'px';
-        hover.style.height = rect.height + 'px';
+        if (!target || target.nodeType !== 1) { hover.style.display = 'none'; return; }
+        // Hovering a same-origin frame binds its document so the next move inside it is ours.
+        if (isFrame(target)) bindFrameTree(target, 1);
+        var hit = hitAt(event);
+        if (!hit || hit.nodeType !== 1 || ownedNode(hit)) { hover.style.display = 'none'; return; }
+        placeHover(hit);
       };
       state.onClick = function (event) {
         var target = event.target;
-        if (!target || target.nodeType !== 1 || ownedNode(target)) return;
+        if (!target || target.nodeType !== 1) return;
+        var hit = isFrame(target) ? hitAt(event) : target;
+        if (!hit || hit.nodeType !== 1 || ownedNode(hit)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (state.pending.length < ${MAX_BROWSER_ANNOTATIONS}) state.pending.push(capture(target));
+        if (state.pending.length < ${MAX_BROWSER_ANNOTATIONS}) state.pending.push(capture(hit));
         hover.style.display = 'none';
       };
-      document.addEventListener('mousemove', state.onMove, true);
-      document.addEventListener('click', state.onClick, true);
+      bindDocument(document);
+      var frames = [];
+      try { frames = document.querySelectorAll('iframe, frame'); } catch (error) { frames = []; }
+      for (var i = 0; i < frames.length; i += 1) bindFrameTree(frames[i], 1);
     },
     stop: function () {
       if (!state.picking) return;
       state.picking = false;
-      if (state.onMove) document.removeEventListener('mousemove', state.onMove, true);
-      if (state.onClick) document.removeEventListener('click', state.onClick, true);
+      unbindDocuments();
       state.onMove = null;
       state.onClick = null;
       if (state.hover && state.hover.parentNode) state.hover.parentNode.removeChild(state.hover);

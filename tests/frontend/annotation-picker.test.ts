@@ -8,6 +8,8 @@ import {
   annotationTeardownScript,
   boundInnerText,
   buildSelectorPath,
+  documentFrameOffset,
+  resolveElementAtPoint,
 } from '../../src/lib/annotation-picker'
 import { sanitizeCapturedElement } from '../../src/lib/browser-annotations'
 
@@ -147,9 +149,171 @@ describe('injected picker script', () => {
 
   it('embeds marker selectors safely even with hostile content', () => {
     document.body.innerHTML = '<p id="a">a</p>'
-    const hostile = '</script><img src=x onerror=alert(1)>  '
+    const hostile = '</script><img src=x onerror=alert(1)>  '
     // Must not throw while evaluating: the payload is JSON-embedded, not concatenated markup.
     runScript(annotationMarkersScript([{ selector: hostile, index: 1 }]))
     expect(document.querySelector('div[style*="2147483645"]')).toBeNull()
+  })
+
+  it('captures clicks inside a same-origin frame as the inner element, not the iframe', () => {
+    document.body.innerHTML = '<div id="chrome"><iframe id="scene"></iframe></div>'
+    const frame = document.querySelector('#scene') as HTMLIFrameElement
+    const inner = frame.contentDocument
+    expect(inner).not.toBeNull()
+    inner!.body.innerHTML = '<button id="play" class="ctl">Play scene</button>'
+    runScript(annotationPickerScript('start'))
+
+    const button = inner!.querySelector('#play') as HTMLElement
+    button.dispatchEvent(new inner!.defaultView!.MouseEvent('click', { bubbles: true, cancelable: true }))
+    const payload = runScript(annotationTakeScript()) as string
+    const parsed = JSON.parse(payload) as unknown[]
+    expect(parsed).toHaveLength(1)
+    const clean = sanitizeCapturedElement(parsed[0])
+    expect(clean!.selector).toBe('#play')
+    expect(clean!.tagName).toBe('button')
+    expect(clean!.classes).toEqual(['ctl'])
+    expect(clean!.text).toBe('Play scene')
+  })
+
+  it('stops listening inside frames after stop', () => {
+    document.body.innerHTML = '<iframe id="scene"></iframe>'
+    const inner = (document.querySelector('#scene') as HTMLIFrameElement).contentDocument!
+    inner.body.innerHTML = '<p id="note">hi</p>'
+    runScript(annotationPickerScript('start'))
+    runScript(annotationPickerScript('stop'))
+
+    const click = new inner.defaultView!.MouseEvent('click', { bubbles: true, cancelable: true })
+    ;(inner.querySelector('#note') as HTMLElement).dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(false)
+    expect(runScript(annotationTakeScript())).toBeNull()
+  })
+})
+
+// jsdom has no layout and no Document.elementFromPoint, so the hit-test math is exercised
+// through its pure core with hand-built rect stubs instead of a laid-out fixture.
+type RectStub = { left: number; top: number; width: number; height: number }
+
+function fakeRect(left: number, top: number, width = 100, height = 40) {
+  return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) } as DOMRect
+}
+
+function fakeDoc(elementFromPoint: (x: number, y: number) => Element | null): Document {
+  return { elementFromPoint } as unknown as Document
+}
+
+function fakeFrame(rect: RectStub, inner: Document | null, borderLeft = 0, borderTop = 0, hostView: { frameElement: Element | null } | null = null): Element {
+  return {
+    tagName: 'IFRAME',
+    contentDocument: inner,
+    contentWindow: null,
+    clientLeft: borderLeft,
+    clientTop: borderTop,
+    ownerDocument: hostView ? { defaultView: hostView } : null,
+    getBoundingClientRect: () => fakeRect(rect.left, rect.top, rect.width, rect.height),
+  } as unknown as Element
+}
+
+describe('resolveElementAtPoint', () => {
+  it('returns the top-document element under the point', () => {
+    const button = { tagName: 'BUTTON', nodeType: 1 } as unknown as Element
+    const doc = fakeDoc(() => button)
+    expect(resolveElementAtPoint(12, 34, doc)).toBe(button)
+  })
+
+  it('returns null when nothing is at the point or the document cannot hit-test', () => {
+    expect(resolveElementAtPoint(0, 0, fakeDoc(() => null))).toBeNull()
+    expect(resolveElementAtPoint(0, 0, {} as Document)).toBeNull()
+    expect(resolveElementAtPoint(0, 0, null)).toBeNull()
+  })
+
+  it('descends into a same-origin frame, translating the point by the frame rect and border', () => {
+    const button = { tagName: 'BUTTON', nodeType: 1 } as unknown as Element
+    const seen: Array<[number, number]> = []
+    const innerDoc = fakeDoc((x, y) => {
+      seen.push([x, y])
+      return button
+    })
+    const frame = fakeFrame({ left: 100, top: 50, width: 400, height: 300 }, innerDoc, 2, 3)
+    const doc = fakeDoc(() => frame)
+
+    expect(resolveElementAtPoint(130, 90, doc)).toBe(button)
+    // 130/90 in the top viewport -> 28/37 inside a frame whose content origin is at 102/53.
+    expect(seen).toEqual([[28, 37]])
+  })
+
+  it('falls back to the iframe when its contentDocument is unreadable (cross-origin/sandboxed)', () => {
+    const frame = fakeFrame({ left: 0, top: 0, width: 100, height: 100 }, null)
+    expect(resolveElementAtPoint(10, 10, fakeDoc(() => frame))).toBe(frame)
+  })
+
+  it('falls back to the iframe when the frame accessors throw', () => {
+    const frame = {
+      tagName: 'IFRAME',
+      get contentDocument(): Document | null {
+        throw new Error('SecurityError')
+      },
+      getBoundingClientRect: () => fakeRect(0, 0),
+      clientLeft: 0,
+      clientTop: 0,
+    } as unknown as Element
+    expect(resolveElementAtPoint(5, 5, fakeDoc(() => frame))).toBe(frame)
+  })
+
+  it('walks two nested same-origin frames', () => {
+    const deep = { tagName: 'CANVAS', nodeType: 1 } as unknown as Element
+    const deepSeen: Array<[number, number]> = []
+    const deepDoc = fakeDoc((x, y) => {
+      deepSeen.push([x, y])
+      return deep
+    })
+    const middleFrame = fakeFrame({ left: 10, top: 20, width: 300, height: 200 }, deepDoc)
+    const middleDoc = fakeDoc(() => middleFrame)
+    const outerFrame = fakeFrame({ left: 100, top: 40, width: 500, height: 400 }, middleDoc)
+    const topDoc = fakeDoc(() => outerFrame)
+
+    expect(resolveElementAtPoint(150, 100, topDoc)).toBe(deep)
+    // 150/100 -> 50/60 in the middle frame -> 40/40 in the deepest frame.
+    expect(deepSeen).toEqual([[40, 40]])
+  })
+
+  it('gives up with null when frames nest past the depth cap', () => {
+    const frames: Element[] = []
+    let doc: Document | null = null
+    for (let level = 0; level < 6; level += 1) {
+      const current = fakeFrame({ left: 0, top: 0, width: 100, height: 100 }, doc)
+      frames.push(current)
+      doc = fakeDoc(() => current)
+    }
+    expect(resolveElementAtPoint(1, 1, doc)).toBeNull()
+  })
+})
+
+describe('documentFrameOffset', () => {
+  it('is zero for top-document elements', () => {
+    document.body.innerHTML = '<p id="a">a</p>'
+    expect(documentFrameOffset(document.querySelector('#a') as Element)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('accumulates nested frame rects and borders', () => {
+    const outerFrame = fakeFrame({ left: 100, top: 40, width: 500, height: 400 }, null, 2, 2)
+    const innerFrame = fakeFrame({ left: 10, top: 20, width: 300, height: 200 }, null, 1, 1, { frameElement: outerFrame })
+
+    const deepElement = { ownerDocument: { defaultView: { frameElement: innerFrame } } } as unknown as Element
+    // inner frame origin 10+1/20+1 plus outer origin 100+2/40+2.
+    expect(documentFrameOffset(deepElement)).toEqual({ x: 113, y: 63 })
+  })
+
+  it('stops safely at an unreadable frame instead of throwing', () => {
+    const frame = {
+      get contentWindow(): never {
+        throw new Error('SecurityError')
+      },
+      getBoundingClientRect: () => fakeRect(0, 0),
+      clientLeft: 0,
+      clientTop: 0,
+    }
+    const element = { ownerDocument: { defaultView: { frameElement: frame } } } as unknown as Element
+    expect(() => documentFrameOffset(element)).not.toThrow()
+    expect(documentFrameOffset(element)).toEqual({ x: 0, y: 0 })
   })
 })
