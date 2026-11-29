@@ -18,6 +18,7 @@ import {
   derivePresence,
   HB_TTL_MS,
   NO_JOINED_ROOM_DEGRADED,
+  peersFallbackPeers,
   rosterEnabled,
   spoolFallbackPeers,
   VclawRosterService,
@@ -240,17 +241,127 @@ describe('spool fallback (no joined room)', () => {
     expect(peers[1]).toMatchObject({ key: 'UBBBBBBBBBBBB', handle: 'bob', displayName: 'bob' })
   })
 
-  it('no joined room ⇒ spool snapshot with the honest degraded reason', async () => {
-    const runner = vi.fn()
+  it('no joined room with an empty peers table ⇒ spool snapshot with the honest degraded reason', async () => {
+    const runner = vi.fn(async (): Promise<VclawRosterRunResult> => ({
+      state: 'ok',
+      exit: 0,
+      data: { tier: 'all', peers: [] },
+      text: 'vclaw peers --tier all  (cached)\n  (none)',
+    }))
     const subject = service({ room: undefined, runner, inboxSnapshot: () => inboxSnapshot(messages) })
     await subject.start()
     subject.stop()
 
-    expect(runner).not.toHaveBeenCalled()
+    expect(runner).toHaveBeenCalledWith(['peers', '--tier', 'all'])
     expect(subject.snapshot().source).toBe('spool-claim')
     expect(subject.snapshot().degraded).toBe(NO_JOINED_ROOM_DEGRADED)
     expect(subject.snapshot().roomId).toBeUndefined()
     expect(subject.snapshot().peers).toHaveLength(2)
+  })
+})
+
+describe('peers fallback (roomless precedence 2)', () => {
+  const peersTable = [
+    'vclaw peers --tier all  (cached)',
+    '  id            name      tier    buddy  last seen                 source',
+    '  ──            ────      ────    ─────  ─────────                 ──────',
+    `  UNAAAAAAAAAA  alice     cloud   —      ${iso(NOW - 5_000)}        nats-kv`,
+    '  UNBBBBBBBBBB  —         site    yes    —                         roster-kv',
+  ].join('\n')
+
+  const peersResult = (): VclawRosterRunResult => ({
+    state: 'ok',
+    exit: 0,
+    data: { tier: 'all', peers: [] },
+    text: peersTable,
+  })
+
+  it('parses the fixed-width peers table: header/separator skipped, — handled', () => {
+    const peers = peersFallbackPeers(peersTable)
+    expect(peers).toHaveLength(2)
+    expect(peers[0]).toEqual({
+      key: 'UNAAAAAAAAAA',
+      handle: 'alice',
+      displayName: 'alice',
+      kind: 'agent',
+      presence: 'unknown',
+      lastSeenMs: NOW - 5_000,
+      claimedOnly: false,
+      source: 'peer-cache',
+    })
+    expect(peers[1]).toEqual({
+      key: 'UNBBBBBBBBBB',
+      handle: null,
+      displayName: 'UNBBBBBBBBBB',
+      kind: 'agent',
+      presence: 'unknown',
+      lastSeenMs: null,
+      claimedOnly: false,
+      source: 'peer-cache',
+    })
+    for (const peer of peers) expect('nodeId' in peer).toBe(false)
+  })
+
+  it('roomless refresh: peers table ⇒ peer-cache snapshot, not spool-claim', async () => {
+    const runner = vi.fn(async () => peersResult())
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => inboxSnapshot([message(1)]) })
+    await subject.start()
+    subject.stop()
+
+    expect(runner).toHaveBeenCalledWith(['peers', '--tier', 'all'])
+    expect(subject.snapshot().source).toBe('peer-cache')
+    expect(subject.snapshot().degraded).toBeUndefined()
+    expect(subject.snapshot().roomId).toBeUndefined()
+    expect(subject.snapshot().peers.map((peer) => peer.key)).toEqual(['UNAAAAAAAAAA', 'UNBBBBBBBBBB'])
+  })
+
+  it('a failed peers run falls through to spool-claim rows with a precise reason', async () => {
+    const runner = vi.fn(async (): Promise<VclawRosterRunResult> => ({
+      state: 'unavailable',
+      exit: 4,
+      data: {},
+      text: 'no identity and no cached roster — run `vclaw-agent vclaw login` first',
+    }))
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => inboxSnapshot([message(1)]) })
+    await subject.start()
+    subject.stop()
+
+    expect(subject.snapshot().source).toBe('spool-claim')
+    expect(subject.snapshot().degraded).toBe('peers poll failed: no identity and no cached roster — run `vclaw-agent vclaw login` first')
+    expect(subject.snapshot().peers).toHaveLength(1)
+    expect(subject.snapshot().peers[0]?.source).toBe('spool-claim')
+  })
+
+  it('a thrown peers poll falls through to spool-claim rows', async () => {
+    const runner = vi.fn(async () => { throw new Error('connection refused') })
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => inboxSnapshot([message(1)]) })
+    await subject.start()
+    subject.stop()
+
+    expect(subject.snapshot().source).toBe('spool-claim')
+    expect(subject.snapshot().degraded).toBe('peers poll failed: connection refused')
+  })
+
+  it('runs read-only without the harness session; empty peers keeps the session note on the spool fallback', async () => {
+    const runner = vi.fn(async (): Promise<VclawRosterRunResult> => ({
+      state: 'ok',
+      exit: 0,
+      data: { tier: 'all', peers: [] },
+      text: 'vclaw peers --tier all  (cached)\n  (none)',
+    }))
+    const subject = service({
+      room: undefined,
+      runner,
+      isSessionOpen: () => false,
+      inboxSnapshot: () => inboxSnapshot([]),
+    })
+    await subject.start()
+    subject.stop()
+
+    expect(runner).toHaveBeenCalledWith(['peers', '--tier', 'all'])
+    expect(subject.snapshot().source).toBe('spool-claim')
+    expect(subject.snapshot().degraded).toBe('no harness session is open — room roster not polled')
+    expect(subject.snapshot().peers).toHaveLength(0)
   })
 })
 

@@ -152,6 +152,56 @@ export function spoolFallbackPeers(messages: readonly VclawInboxMessage[]): Vcla
     }))
 }
 
+function parseIsoMs(value: string): number | null {
+  if (!value) return null
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * The roomless fallback (ruling 2026-11-30): rows from `vclaw peers --tier all`,
+ * the cached local peer directory. The bundle's `peers` verb has no `--json`
+ * flag (unlike `names`), so this parses the fixed-width table defensively:
+ * two-or-more-space column runs, `—` for absent cells, header/separator lines
+ * skipped, rows with an empty id dropped.
+ *
+ * Rows are cached directory entries, NOT sender claims: `claimedOnly: false`,
+ * `source: 'peer-cache'`, and still no `nodeId` (ruling 3 keeps consent CTAs
+ * disabled until the R10 resolver lands). Presence stays `unknown` — the peer
+ * cache carries no live heartbeat authority, so ruling 1 precedence is intact.
+ */
+export function peersFallbackPeers(output: string): VclawRosterPeer[] {
+  const rows: VclawRosterPeer[] = []
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.trim()
+    if (!line) continue
+    // Header and the ─ separator row both contain box-drawing/dash runs; skip
+    // any line whose cells are not a usable row (defensive: don't index cells
+    // before the split guarantees at least an id).
+    if (line.startsWith('─') || line.startsWith('—')) continue
+    const cells = line.split(/\s{2,}/).map((cell) => cell.trim())
+    // A real row carries all six columns (id, name, tier, buddy, last seen,
+    // source); title lines ("vclaw peers …  (cached)") and "(none)" have too
+    // few cells and are dropped defensively.
+    if (cells.length < 6) continue
+    if (cells[0] === 'id') continue // header row
+    const [id, name, , , lastSeen] = cells
+    if (!id || id === '—') continue
+    const displayName = name && name !== '—' ? name : id
+    rows.push({
+      key: id,
+      handle: name && name !== '—' ? name : null,
+      displayName,
+      kind: 'agent',
+      presence: 'unknown',
+      lastSeenMs: parseIsoMs(lastSeen ?? ''),
+      claimedOnly: false,
+      source: 'peer-cache',
+    })
+  }
+  return rows
+}
+
 export interface VclawRosterRunResult {
   state: string
   exit: number
@@ -405,11 +455,48 @@ export class VclawRosterService {
   private async compute(): Promise<VclawRosterSnapshot> {
     const nowMs = this.now()
     if (!this.enabled) return disabledRosterSnapshot(nowMs)
-    if (!this.isSessionOpen()) {
-      return this.spoolSnapshot(nowMs, 'no harness session is open — room roster not polled')
+    if (this.room !== undefined) {
+      if (!this.isSessionOpen()) {
+        return this.spoolSnapshot(nowMs, 'no harness session is open — room roster not polled')
+      }
+      return this.pollRoom(nowMs, this.room)
     }
-    if (this.room === undefined) return this.spoolSnapshot(nowMs, NO_JOINED_ROOM_DEGRADED)
-    return this.pollRoom(nowMs, this.room)
+    return this.peersSnapshot(nowMs)
+  }
+
+  /**
+   * Roomless fallback (ruling 2026-11-30, precedence 2): `peers --tier all` is
+   * a cached, read-only directory read, so it runs without the human session.
+   * Empty or failed ⇒ precedence 3, the spool-claim fallback; a failure
+   * replaces the degraded note with the precise reason.
+   */
+  private async peersSnapshot(nowMs: number): Promise<VclawRosterSnapshot> {
+    const spoolDegraded = this.isSessionOpen()
+      ? NO_JOINED_ROOM_DEGRADED
+      : 'no harness session is open — room roster not polled'
+    let runner: VclawRosterRunner
+    try {
+      runner = this.runner ?? await loadDefaultRunner()
+    } catch (error) {
+      return this.spoolSnapshot(nowMs, `peers poll failed: ${boundedMessage(error)}`)
+    }
+    let result: VclawRosterRunResult
+    try {
+      result = await runner(['peers', '--tier', 'all'])
+    } catch (error) {
+      return this.spoolSnapshot(nowMs, `peers poll failed: ${boundedMessage(error)}`)
+    }
+    if (result.state === 'unavailable' || result.exit !== 0) {
+      const reason = firstLine(result.text) || `exit ${result.exit}`
+      return this.spoolSnapshot(nowMs, `peers poll failed: ${boundedMessage(reason)}`)
+    }
+    const peers = peersFallbackPeers(result.text ?? '')
+    if (peers.length === 0) return this.spoolSnapshot(nowMs, spoolDegraded)
+    return {
+      source: 'peer-cache',
+      observedAt: new Date(nowMs).toISOString(),
+      peers,
+    }
   }
 
   private spoolSnapshot(nowMs: number, degraded: string): VclawRosterSnapshot {

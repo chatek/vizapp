@@ -22,7 +22,7 @@ export interface VclawRosterPeer {
   lastSeenMs: number | null
   /** Spool-derived rows: sender-asserted identity, rendered as a claim. */
   claimedOnly: boolean
-  source: 'room-roster-kv' | 'spool-claim' | 'srv-info'
+  source: 'room-roster-kv' | 'spool-claim' | 'srv-info' | 'peer-cache'
   /** Present only when identity resolution succeeded (never a display handle). */
   nodeId?: string
 }
