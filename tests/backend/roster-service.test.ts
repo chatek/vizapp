@@ -34,6 +34,7 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 function inboxSnapshot(messages: VclawInboxMessage[]): VclawInboxSnapshot {
   return {
     state: 'live',
+    identitySource: 'vclaw-legacy',
     spoolPath: '/home/x/.vclaw/inbox/vclaw__SELF.jsonl',
     messages,
     lastSeq: messages.reduce((max, message) => Math.max(max, message.seq), 0),

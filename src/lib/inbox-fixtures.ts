@@ -33,6 +33,7 @@ function snapshot(input: Partial<VclawInboxSnapshot> & Pick<VclawInboxSnapshot, 
   const unread = input.messages.filter((item) => !item.read).length
   return {
     spoolPath: '/home/you/.vclaw/inbox/tenant__abcd1234.jsonl',
+    identitySource: input.state === 'unavailable' ? null : 'vclaw-legacy',
     lastSeq,
     unread,
     sessionOpen: input.state === 'live',

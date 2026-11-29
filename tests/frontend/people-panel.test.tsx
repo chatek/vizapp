@@ -29,6 +29,7 @@ const entry = (overrides: Partial<FabricRosterEntry> = {}): FabricRosterEntry =>
 
 const spool = (): VclawInboxSnapshot => ({
   state: 'live',
+  identitySource: 'vclaw-legacy',
   spoolPath: '/home/you/.vclaw/inbox/tenant__abcd1234.jsonl',
   messages: [
     { kind: 'message', seq: 41, fromName: 'kev-agent', subject: 'Nightly digest', body: 'Three doors.', read: true },

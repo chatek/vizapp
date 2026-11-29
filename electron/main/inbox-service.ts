@@ -37,6 +37,8 @@ export interface VclawInboxServiceOptions {
   listDirectory?: (path: string) => string[]
   /** Injected in tests; defaults to real stat (mode is what the warning needs). */
   statFile?: (path: string) => { mode: number }
+  /** Warn sink for the member/legacy identity-conflict notice; defaults to console.warn. */
+  warn?: (message: string) => void
   now?: () => Date
   /** Debounce for directory events, in ms. */
   debounceMs?: number
@@ -49,6 +51,7 @@ export class VclawInboxService {
   private readonly readFileImpl: (path: string) => string
   private readonly listDirectoryImpl: (path: string) => string[]
   private readonly statFileImpl: (path: string) => { mode: number }
+  private readonly warnImpl: (message: string) => void
   private readonly now: () => Date
   private readonly debounceMs: number
   private watcher: FSWatcher | null = null
@@ -65,6 +68,7 @@ export class VclawInboxService {
     this.readFileImpl = options.readFile ?? ((path) => readFileSync(path, 'utf8'))
     this.listDirectoryImpl = options.listDirectory ?? listInboxDirectory
     this.statFileImpl = options.statFile ?? ((path) => statSync(path))
+    this.warnImpl = options.warn ?? console.warn
     this.now = options.now ?? (() => new Date())
     this.debounceMs = options.debounceMs ?? 120
     this.snapshotValue = this.computeSnapshot()
@@ -126,7 +130,8 @@ export class VclawInboxService {
   }
 
   private computeSnapshot(): VclawInboxSnapshot {
-    const nkey = readOwnNkey(this.readFileImpl, this.home)
+    const identity = readOwnNkey(this.readFileImpl, this.home, this.warnImpl)
+    const nkey = identity?.nkey ?? null
     const self8 = nkey ? selfPrefix(nkey) : ''
     const spoolPath = self8 ? findSpoolPath(this.listDirectoryImpl, this.home, self8) : null
     let next: VclawInboxMessage[] = []
@@ -147,6 +152,7 @@ export class VclawInboxService {
     this.seen = mergeSpool(this.seen, next)
     return buildSnapshot({
       hasIdentity: nkey !== null,
+      identitySource: identity?.identitySource ?? null,
       sessionOpen: this.isSessionOpen(),
       spoolPath: spoolPath ?? '',
       messages: this.seen,

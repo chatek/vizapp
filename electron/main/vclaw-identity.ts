@@ -27,7 +27,8 @@ export function readVclawIdentityState(
   listDirectory: (path: string) => string[],
   home: string,
 ): VclawIdentityState {
-  const nkey = readOwnNkey(readFile, home)
+  const identity = readOwnNkey(readFile, home)
+  const nkey = identity?.nkey ?? null
   const spoolPath = nkey ? findSpoolPath(listDirectory, home, selfPrefix(nkey)) : null
   return { linked: nkey !== null || spoolPath !== null, hasNkey: nkey !== null, spoolPath }
 }

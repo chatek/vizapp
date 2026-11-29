@@ -68,7 +68,7 @@ function serviceStub(): Record<string, unknown> {
 function inboxStub(): Pick<VclawInboxService, 'snapshot' | 'onSnapshot'> {
   // Typed, not inferred: `state` widens to `string` otherwise, which is exactly the drift a
   // narrowed view is meant to stop.
-  const snapshot: VclawInboxSnapshot = { state: 'unavailable', spoolPath: '', messages: [], lastSeq: 0, unread: 0, sessionOpen: false, observedAt: '1970-01-01T00:00:00.000Z' }
+  const snapshot: VclawInboxSnapshot = { state: 'unavailable', identitySource: null, spoolPath: '', messages: [], lastSeq: 0, unread: 0, sessionOpen: false, observedAt: '1970-01-01T00:00:00.000Z' }
   return { snapshot: vi.fn(() => snapshot), onSnapshot: vi.fn(() => () => undefined) }
 }
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildSnapshot,
@@ -73,8 +74,8 @@ describe('spool reading', () => {
   it('reads the nkey from the vendored CLI field name public_key too', () => {
     // @vclawhub/agent 1.5.0 store writes public_key (measured 2026-11-19);
     // missing it made every CLI-onboarded host read as no-identity.
-    expect(readOwnNkey(() => JSON.stringify({ public_key: NKEY }), '/home/x')).toBe(NKEY)
-    expect(readOwnNkey(() => JSON.stringify({ agent_nkey: 'OTHER', public_key: NKEY }), '/home/x')).toBe(NKEY)
+    expect(readOwnNkey(() => JSON.stringify({ public_key: NKEY }), '/home/x')).toEqual({ nkey: NKEY, identitySource: 'member' })
+    expect(readOwnNkey(() => JSON.stringify({ agent_nkey: 'OTHER', public_key: NKEY }), '/home/x')).toEqual({ nkey: NKEY, identitySource: 'member' })
     expect(readOwnNkey(() => JSON.stringify({ name: 'anon' }), '/home/x')).toBeNull()
   })
 
@@ -96,7 +97,7 @@ describe('profile-scoped agent-sdk root', () => {
       expect(path).toBe('/home/x/.vizmaster/config/credentials.json')
       return JSON.stringify({ nkey: NKEY })
     }
-    expect(readOwnNkey(readFile, home)).toBe(NKEY)
+    expect(readOwnNkey(readFile, home)).toEqual({ nkey: NKEY, identitySource: 'member' })
     const files = [`vclaw__${SELF8}.jsonl`]
     const listDirectory = (path: string) => {
       expect(path).toBe('/home/x/.vizmaster/inbox')
@@ -112,7 +113,7 @@ describe('profile-scoped agent-sdk root', () => {
       expect(path).toBe('/home/x/.config/vclaw/credentials.json')
       return JSON.stringify({ nkey: NKEY })
     }
-    expect(readOwnNkey(readFile, home)).toBe(NKEY)
+    expect(readOwnNkey(readFile, home)).toEqual({ nkey: NKEY, identitySource: 'member' })
     const listDirectory = (path: string) => {
       expect(path).toBe('/home/x/.vclaw/inbox')
       return [`vclaw__${SELF8}.jsonl`]
@@ -155,6 +156,96 @@ describe('row 3 — a replaced or truncated spool never loses a row', () => {
     const merged = mergeSpool([record(1), record(2)], [record(2, { subject: 'edited' }), record(3)])
     expect(merged.map((m) => m.seq)).toEqual([1, 2, 3])
     expect(merged[1].subject).toBe('edited')
+  })
+})
+
+describe('legacy vclaw identity fallback (ruling 2026-11-30)', () => {
+  const MEMBER_PATH = '/home/x/.vizmaster/config/credentials.json'
+  const LEGACY_PATH = '/home/x/.config/vclaw/credentials.json'
+
+  it('finds the identity on the legacy generic root when the member file is absent', () => {
+    pinSdkRoot('vizmaster')
+    const readFile = (path: string) => {
+      if (path === MEMBER_PATH) throw new Error('ENOENT')
+      expect(path).toBe(LEGACY_PATH)
+      return JSON.stringify({ public_key: NKEY })
+    }
+    expect(readOwnNkey(readFile, '/home/x')).toEqual({ nkey: NKEY, identitySource: 'vclaw-legacy' })
+  })
+
+  it('prefers the member file when both exist with the same key, warning-free', () => {
+    pinSdkRoot('vizmaster')
+    const warnings: string[] = []
+    const readFile = (path: string) =>
+      path === MEMBER_PATH ? JSON.stringify({ nkey: NKEY }) : JSON.stringify({ nkey: NKEY })
+    expect(readOwnNkey(readFile, '/home/x', (m) => warnings.push(m))).toEqual({
+      nkey: NKEY,
+      identitySource: 'member',
+    })
+    expect(warnings).toEqual([])
+  })
+
+  it('prefers member on a key conflict and warns ONCE, naming the two file PATHS and never the keys', () => {
+    pinSdkRoot('vizmaster')
+    const warnings: string[] = []
+    const readFile = (path: string) =>
+      path === MEMBER_PATH ? JSON.stringify({ nkey: NKEY }) : JSON.stringify({ nkey: 'LEGACYTESTKEY' })
+    expect(readOwnNkey(readFile, '/home/x', (m) => warnings.push(m))).toEqual({
+      nkey: NKEY,
+      identitySource: 'member',
+    })
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(MEMBER_PATH)
+    expect(warnings[0]).toContain(LEGACY_PATH)
+    expect(warnings[0]).not.toContain(NKEY)
+    expect(warnings[0]).not.toContain('LEGACYTESTKEY')
+  })
+
+  it('reports null (UNAVAILABLE) when neither file is present or parseable', () => {
+    pinSdkRoot('vizmaster')
+    expect(readOwnNkey(() => { throw new Error('ENOENT') }, '/home/x')).toBeNull()
+    expect(readOwnNkey(() => 'not json at all', '/home/x')).toBeNull()
+    expect(readOwnNkey(() => JSON.stringify({ name: 'anon' }), '/home/x')).toBeNull()
+  })
+
+  it('the service carries the fallback provenance into the snapshot', () => {
+    pinSdkRoot('vizmaster')
+    const service = new VclawInboxService({
+      home: '/home/test',
+      isSessionOpen: () => false,
+      readFile: (p) => {
+        if (p === '/home/test/.config/vclaw/credentials.json') return JSON.stringify({ public_key: NKEY })
+        throw new Error('ENOENT')
+      },
+      listDirectory: () => [],
+      now: () => new Date('2026-10-31T00:00:00.000Z'),
+    })
+    const snapshot = service.refresh()
+    expect(snapshot.state).toBe('cached')
+    expect(snapshot.identitySource).toBe('vclaw-legacy')
+  })
+
+  it('the service reports null provenance with no identity', () => {
+    pinSdkRoot('vizmaster')
+    const service = new VclawInboxService({
+      home: '/home/empty',
+      isSessionOpen: () => true,
+      readFile: () => {
+        throw new Error('ENOENT')
+      },
+      listDirectory: () => [],
+      now: () => new Date('2026-10-31T00:00:00.000Z'),
+    })
+    const snapshot = service.refresh()
+    expect(snapshot.state).toBe('unavailable')
+    expect(snapshot.identitySource).toBeNull()
+  })
+
+  it('the module exposes only reads — no write API is imported', () => {
+    // The ruling makes a write to the legacy path impossible by construction.
+    // eslint-disable-next-line no-restricted-syntax
+    const source = readFileSync(new URL('../../electron/main/inbox-spool.ts', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/\b(writeFileSync|appendFileSync|mkdirSync|rmSync|renameSync|copyFileSync|promises)\b/)
   })
 })
 
@@ -230,6 +321,7 @@ describe('service snapshots', () => {
   it('from/fromName travel as asserted values, untouched', () => {
     const snapshot = buildSnapshot({
       hasIdentity: true,
+      identitySource: 'member',
       sessionOpen: true,
       spoolPath: '/x',
       messages: [record(1, { from: 'UBN5HKOLCWNK', fromName: 'claimed-name' })],

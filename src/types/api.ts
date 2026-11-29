@@ -224,6 +224,13 @@ export interface PromptDraftInput {
 
 export interface VclawInboxSnapshot {
   state: VclawInboxState
+  /**
+   * Which credentials file the identity came from (operator ruling 2026-11-30):
+   * 'member' = `<sdkRoot>/config/credentials.json`, 'vclaw-legacy' = the generic
+   * `~/.config/vclaw` fallback, null = no identity (state is UNAVAILABLE). Names a
+   * root at most — never a path dump and never key material.
+   */
+  identitySource: 'member' | 'vclaw-legacy' | null
   /** Absolute spool path, or '' when no identity is on this host. */
   spoolPath: string
   messages: VclawInboxMessage[]

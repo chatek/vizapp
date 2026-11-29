@@ -28,20 +28,51 @@ export function selfPrefix(nkey: string): string {
   return nkey.trim().slice(0, SELF_LENGTH)
 }
 
+/** Where the winning identity nkey was found. */
+export type IdentitySource = 'member' | 'vclaw-legacy'
+
 /**
  * Reads the nkey out of the agent-sdk credentials file without trusting anything
- * else in the file. Returns null when the file is absent or carries no nkey.
- * Generic profile: ~/.config/vclaw/credentials.json; member: <root>/config/credentials.json.
+ * else in the file. READ-ONLY, forever: the legacy fallback below only ever reads —
+ * there is no write, migrate, or copy path in this module (operator ruling
+ * 2026-11-30). Returns null when neither file is usable.
+ *
+ * Precedence: member `<sdkRoot>/config/credentials.json` wins; the legacy generic
+ * `~/.config/vclaw/credentials.json` is the fallback (same resolver convention as
+ * vclaw-sdk-root when no member root is pinned — never a second path scheme).
+ * If both exist with DIFFERENT keys, member wins and one warning names the two
+ * FILE PATHS (never the key values).
  */
-export function readOwnNkey(readFile: (path: string) => string, home: string): string | null {
+export function readOwnNkey(
+  readFile: (path: string) => string,
+  home: string,
+  warn: (message: string) => void = console.warn,
+): { nkey: string; identitySource: IdentitySource } | null {
+  const memberPath = vclawCredentialsPath(home)
+  const member = readNkeyAt(readFile, memberPath)
+  // Under the generic profile the legacy path IS the member path; don't read it twice.
+  const legacyPath = join(home, '.config', 'vclaw', 'credentials.json')
+  const legacy = legacyPath === memberPath ? null : readNkeyAt(readFile, legacyPath)
+  if (member !== null && legacy !== null && legacy !== member) {
+    warn(
+      `Vclaw inbox identity: ${memberPath} and ${legacyPath} carry different public keys; using the member file.`,
+    )
+  }
+  if (member !== null) return { nkey: member, identitySource: 'member' }
+  if (legacy !== null) return { nkey: legacy, identitySource: 'vclaw-legacy' }
+  return null
+}
+
+/**
+ * `nkey` is the SDK-store writer's field; `public_key` is what the vendored
+ * @vclawhub/agent CLI writes (measured 2026-11-19: keys are agent_nkey,
+ * created_at, name, public_key, seed, steward — status prints public_key as
+ * THE identity nkey). Missing the fallback made every CLI-onboarded host
+ * read as no-identity on the desktop.
+ */
+function readNkeyAt(readFile: (path: string) => string, path: string): string | null {
   try {
-    const raw = readFile(vclawCredentialsPath(home))
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    // `nkey` is the SDK-store writer's field; `public_key` is what the vendored
-    // @vclawhub/agent CLI writes (measured 2026-11-19: keys are agent_nkey,
-    // created_at, name, public_key, seed, steward — status prints public_key as
-    // THE identity nkey). Missing the fallback made every CLI-onboarded host
-    // read as no-identity on the desktop.
+    const parsed = JSON.parse(readFile(path)) as Record<string, unknown>
     const candidate = parsed.nkey ?? parsed.nKey ?? parsed.NKey ?? parsed.public_key
     return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
   } catch {
@@ -128,6 +159,7 @@ export function unreadCount(messages: readonly VclawInboxMessage[]): number {
 /** Snapshot builder shared by the service and its tests, so both speak one shape. */
 export function buildSnapshot(input: {
   hasIdentity: boolean
+  identitySource: IdentitySource | null
   sessionOpen: boolean
   spoolPath: string
   messages: readonly VclawInboxMessage[]
@@ -137,6 +169,7 @@ export function buildSnapshot(input: {
   const messages = [...input.messages]
   return {
     state: classifyState(input.hasIdentity, input.sessionOpen),
+    identitySource: input.hasIdentity ? input.identitySource : null,
     spoolPath: input.spoolPath,
     messages,
     lastSeq: lastSeqOf(messages),
