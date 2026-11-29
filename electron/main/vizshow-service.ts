@@ -3,6 +3,8 @@ import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, 
 import { homedir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import type { VizshowBuild, VizshowSnapshot } from '../../src/types/api'
+import { vclawIdentityState } from './vclaw-identity'
+import { escapeShell, renderShellPage, SHELL_ASSETS, SHELL_ASSET_PREFIX, type VizshowIdentity } from './vizshow/shell'
 
 /**
  * The per-prompt VizShow surface: a loopback-only static server over
@@ -12,6 +14,12 @@ import type { VizshowBuild, VizshowSnapshot } from '../../src/types/api'
  * `vizmaster-preview.ts`): these are immutable artefacts the agent produced, one directory per
  * prompt. The pane loads `http://127.0.0.1:<port>/<build-id>/` — never `file://`, which would
  * widen the browser pane's URL policy beyond credential-free http(s).
+ *
+ * ROUTES. `/<build-id>/` answers with the LOCAL SHELL (`vizshow/shell.ts`): vizmaster.app's
+ * topbar + drawer chrome around an iframe of `/<build-id>/<entry>`. Every artefact path keeps
+ * its old shape and bytes; the shell never rewrites a build. `/_shell/` is reserved for the
+ * shell's own two assets and cannot collide with a build id (canonical ids start alphanumeric),
+ * and `/__status/<id>` explains a build that cannot be served.
  *
  * Three properties this server must never lose:
  *   1. LOOPBACK ONLY — a build artefact is user content; it must never be reachable off-host.
@@ -59,18 +67,25 @@ const MIME_TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg',
 }
 
-/** Small self-contained status page for a build that is not servable (or absent). */
-export function renderStatusPage(entry: VizshowScanEntry | null, requestedId: string | null): string {
-  const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)
+/** What the status page needs from the running server to draw the shell chrome. */
+export interface VizshowStatusChrome {
+  port?: number | null
+  identity?: VizshowIdentity
+}
+
+/**
+ * Status page for a build that is not servable (or absent). It wears the SAME
+ * chrome as a scene (`renderShellPage`) so a half-finished build looks like this
+ * product in an unfinished state, not like a different program; only the body
+ * differs — a diagnostic table instead of the framed artefact.
+ */
+export function renderStatusPage(entry: VizshowScanEntry | null, requestedId: string | null, chrome: VizshowStatusChrome = {}): string {
   const status = entry?.status ?? 'missing'
   const label: Record<string, string> = {
     done: 'Ready',
     incomplete: 'Not finished yet',
     broken: 'Build is broken',
     missing: requestedId ? 'No such build' : 'No VizShow build for this session',
-  }
-  const badgeColor: Record<string, string> = {
-    done: '#2f7d4f', incomplete: '#9a6a12', broken: '#9b2c2c', missing: '#5b5b5b',
   }
   const rows: Array<[string, string | undefined]> = [
     ['Build', requestedId ?? '—'],
@@ -80,29 +95,23 @@ export function renderStatusPage(entry: VizshowScanEntry | null, requestedId: st
   ]
   const table = rows
     .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `<tr><th>${escapeHtml(key)}</th><td>${escapeHtml(String(value))}</td></tr>`)
+    .map(([key, value]) => `<tr><th>${escapeShell(key)}</th><td>${escapeShell(String(value))}</td></tr>`)
     .join('')
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VizShow — ${escapeHtml(label[status] ?? status)}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; padding: 32px; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  h1 { margin: 0 0 4px; font-size: 18px; }
-  .badge { display: inline-block; margin-bottom: 16px; padding: 2px 10px; border-radius: 999px; color: #fff; font-size: 12px; background: ${badgeColor[status] ?? '#5b5b5b'}; }
-  table { border-collapse: collapse; max-width: 720px; }
-  th { text-align: left; vertical-align: top; padding: 6px 16px 6px 0; color: #777; font-weight: 500; white-space: nowrap; }
-  td { padding: 6px 0; white-space: pre-wrap; word-break: break-word; }
-  p { max-width: 720px; color: #777; }
-</style></head>
-<body>
-  <h1>VizShow</h1>
-  <div class="badge">${escapeHtml(label[status] ?? status)}</div>
-  <table>${table}</table>
-  <p>${status === 'done'
+  const note = status === 'done'
     ? 'This build is ready — reopen it from the VizShow pill.'
-    : 'The Browser pane shows this page until the build finishes. Re-prompt the agent to build again if it stays here.'}</p>
-</body></html>`
+    : 'The Browser pane shows this page until the build finishes. Re-prompt the agent to build again if it stays here.'
+  return renderShellPage({
+    buildId: requestedId,
+    title: 'VizShow',
+    documentTitle: `VizShow — ${label[status] ?? status}`,
+    sceneUrl: null,
+    statusPath: requestedId === null ? null : `/__status/${encodeURIComponent(requestedId)}`,
+    identity: chrome.identity ?? { linked: false },
+    port: chrome.port ?? null,
+    content: `<h1 class="status-heading"><span class="status-badge is-${escapeShell(status)}">${escapeShell(label[status] ?? status)}</span></h1>
+  <table class="status-table">${table}</table>
+  <p class="status-note">${escapeShell(note)}</p>`,
+  })
 }
 
 export function mimeTypeFor(path: string): string {
@@ -148,6 +157,8 @@ export interface VizshowServiceOptions {
   /** Directory lister, injectable so tests need no real filesystem. */
   readdir?: (path: string) => string[]
   readFile?: (path: string) => string
+  /** The drawer's identity row. Defaults to the real local vclaw identity. */
+  identity?: () => VizshowIdentity
 }
 
 /**
@@ -165,6 +176,7 @@ export class VizshowService {
   #builds: VizshowBuild[] = []
   #readdir: (path: string) => string[]
   #readFile: (path: string) => string
+  #identityProvider: () => VizshowIdentity
   #listeners = new Set<(snapshot: VizshowSnapshot) => void>()
   #rescanTimer: ReturnType<typeof setTimeout> | null = null
   #stopped = false
@@ -174,7 +186,18 @@ export class VizshowService {
     this.#preferredPort = options.port ?? DEFAULT_VIZSHOW_PORT
     this.#readdir = options.readdir ?? ((path) => readdirSync(path))
     this.#readFile = options.readFile ?? ((path) => readFileSync(path, 'utf8'))
+    // The local NKey is the only identity (no account, no login form): the row
+    // reports "linked" or "not connected" and nothing more.
+    this.#identityProvider = options.identity ?? (() => ({ linked: vclawIdentityState().linked }))
 
+  }
+
+  #identity(): VizshowIdentity {
+    try {
+      return this.#identityProvider()
+    } catch {
+      return { linked: false }
+    }
   }
 
   #emit(): void {
@@ -397,24 +420,63 @@ export class VizshowService {
       response.writeHead(405, { allow: 'GET, HEAD' }).end()
       return
     }
-    // Generated status page: a session's build exists but is not servable yet (staging,
-    // non-"done" status, broken manifest) or the session has no build at all. Served here
-    // instead of the artifact so the Browser pane explains the state rather than 404ing.
-    const statusMatch = /^\/__status\/?(.*)$/.exec(request.url ?? '')
-    if (statusMatch) {
-      const requested = decodeURIComponent(statusMatch[1] ?? '').replace(/\/$/, '')
-      const entry = requested ? this.scanAll().find((candidate) => candidate.id === requested) : undefined
-      const body = renderStatusPage(entry ?? null, requested || null)
+    let pathname: string
+    try {
+      pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://127.0.0.1').pathname)
+    } catch {
+      response.writeHead(400).end()
+      return
+    }
+
+    // Reserved shell assets. Names come from a fixed map, never from the
+    // filesystem, so this route can neither read a build nor leave the process.
+    if (pathname.startsWith(SHELL_ASSET_PREFIX)) {
+      const asset = SHELL_ASSETS[pathname.slice(SHELL_ASSET_PREFIX.length)]
+      if (asset === undefined) {
+        response.writeHead(404).end()
+        return
+      }
       response.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
-        'content-length': Buffer.byteLength(body),
+        'content-type': asset.contentType,
+        'content-length': Buffer.byteLength(asset.body),
         'cache-control': 'no-store',
-        // Inline styles only; no scripts, no remote fetches.
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         'x-content-type-options': 'nosniff',
       })
       if (request.method === 'HEAD') { response.end(); return }
-      response.end(body)
+      response.end(asset.body)
+      return
+    }
+
+    // Generated status page: a session's build exists but is not servable yet (staging,
+    // non-"done" status, broken manifest) or the session has no build at all. Served here
+    // instead of the artifact so the Browser pane explains the state rather than 404ing.
+    const statusMatch = /^\/__status\/?(.*)$/.exec(pathname)
+    if (statusMatch) {
+      const requested = (statusMatch[1] ?? '').replace(/\/$/, '')
+      const entry = requested ? this.scanAll().find((candidate) => candidate.id === requested) : undefined
+      this.#sendShellDocument(request, response, renderStatusPage(entry ?? null, requested || null, { port: this.#port, identity: this.#identity() }))
+      return
+    }
+
+    // `/<build-id>/` is the SHELL (topbar + drawer + framed scene), not the artefact.
+    // Every artefact URL keeps its old shape and bytes (`/<id>/<entry>`, assets, data);
+    // only the bare directory now answers with chrome around the build.
+    const buildMatch = /^\/([^/]+)\/?$/.exec(pathname)
+    if (buildMatch && isBuildId(buildMatch[1])) {
+      const id = buildMatch[1]
+      const build = this.#servableBuild(id)
+      if (build !== null) {
+        this.#sendShellDocument(request, response, this.#renderBuildShell(build, id))
+        return
+      }
+      if (!this.#hasDirectory(id)) {
+        response.writeHead(404).end()
+        return
+      }
+      // A directory that exists but is not servable: explain it in the same chrome
+      // rather than drawing a shell around nothing.
+      const entry = this.scanAll().find((candidate) => candidate.id === id) ?? null
+      this.#sendShellDocument(request, response, renderStatusPage(entry, id, { port: this.#port, identity: this.#identity() }))
       return
     }
 
@@ -434,14 +496,77 @@ export class VizshowService {
         'content-type': mimeTypeFor(target),
         'content-length': statSync(target).size,
         'cache-control': 'no-store',
-        // A build is untrusted content: no scripts may reach out, and nothing may frame us.
-        'content-security-policy': "default-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
+        // A build is untrusted content: no scripts may reach out. It may be framed by
+        // its own origin only — that is how the shell wraps it; nothing else may frame it.
+        'content-security-policy': "default-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'",
         'x-content-type-options': 'nosniff',
       })
       if (request.method === 'HEAD') { response.end(); return }
       createReadStream(target).on('error', () => { response.destroy() }).pipe(response)
     } catch {
       response.writeHead(404).end()
+    }
+  }
+
+  /**
+   * Shell and status documents share their headers. The CSP admits exactly the two
+   * reserved assets and a same-origin frame; the scene itself is served under the
+   * artefact policy (`frame-ancestors 'self'`), so an untrusted build still cannot
+   * reach out even while wrapped.
+   */
+  #sendShellDocument(request: IncomingMessage, response: ServerResponse, body: string): void {
+    response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+      'cache-control': 'no-store',
+      // Everything the shell loads is our own two assets, and the only frame is the
+      // same-origin scene. `style-src` admits inline styles because the Browser pane
+      // enforces the single-theme-owner rule by INJECTING a <style> that hides
+      // `.nav-theme`; with a strict style-src that injection is silently dropped and
+      // the shell would show a competing theme control. Scripts stay external-only.
+      'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'x-content-type-options': 'nosniff',
+    })
+    if (request.method === 'HEAD') { response.end(); return }
+    response.end(body)
+  }
+
+  /** The shell around one servable build: the artefact is framed, never modified. */
+  #renderBuildShell(manifest: VizshowBuild, id: string): string {
+    // `base: './'` in the build means the entry's own assets resolve relative to the
+    // document, so framing the entry at its RAW path keeps every reference working
+    // exactly as it did when the pane loaded the artefact directly.
+    const segments = manifest.entry.replace(/\\/g, '/').split('/').filter((segment) => segment !== '')
+    return renderShellPage({
+      buildId: id,
+      title: manifest.prompt ?? `VizShow ${id}`,
+      sceneUrl: `/${encodeURIComponent(id)}/${segments.map(encodeURIComponent).join('/')}`,
+      statusPath: `/__status/${encodeURIComponent(id)}`,
+      identity: this.#identity(),
+      port: this.#port,
+      content: '',
+    })
+  }
+
+  /** The servable manifest for `id`, or null when the directory is absent or unfinished. */
+  #servableBuild(id: string): VizshowBuild | null {
+    const directory = join(this.root, id)
+    let manifest: VizshowBuild | null
+    try {
+      manifest = parseBuildManifest(JSON.parse(this.#readFile(join(directory, 'BUILD.json'))), id)
+    } catch {
+      return null
+    }
+    if (!manifest || manifest.status !== BUILD_STATUS_DONE) return null
+    if (!manifestIdMatchesDir(manifest, id) || !entryResolvesInside(directory, manifest.entry)) return null
+    return manifest
+  }
+
+  #hasDirectory(id: string): boolean {
+    try {
+      return statSync(join(this.root, id)).isDirectory()
+    } catch {
+      return false
     }
   }
 

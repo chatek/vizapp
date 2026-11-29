@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -104,10 +104,18 @@ describe('loopback server', () => {
     if (!resolved.ok) return
     expect(resolved.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/show-1\/$/)
 
-    const page = await fetch(resolved.url)
-    expect(page.status).toBe(200)
-    expect(page.headers.get('content-type')).toContain('text/html')
-    expect(await page.text()).toContain('<title>show</title>')
+    const shell = await fetch(resolved.url)
+    expect(shell.status).toBe(200)
+    expect(shell.headers.get('content-type')).toContain('text/html')
+    const shellHtml = await shell.text()
+    // The show is framed at its RAW entry path, so `base: './'` assets keep resolving.
+    expect(shellHtml).toContain('src="/show-1/index.html"')
+    expect(shellHtml).toContain('class="nav-topbar"')
+
+    const scene = await fetch(`${resolved.url}index.html`)
+    expect(scene.status).toBe(200)
+    expect(scene.headers.get('content-security-policy')).toContain("frame-ancestors 'self'")
+    expect(await scene.text()).toContain('<title>show</title>')
 
     const asset = await fetch(`${resolved.url}assets/app.js`)
     expect(asset.headers.get('content-type')).toContain('text/javascript')
@@ -167,5 +175,129 @@ describe('loopback server', () => {
     warn.mockRestore()
 
     await Promise.all([service.stop(), squatter.stop()])
+  })
+})
+
+describe('local shell', () => {
+  it('wraps the build without touching a byte of it', async () => {
+    const root = tempRoot()
+    const directory = writeBuild(root, 'show-1', { id: 'show-1', status: 'done', prompt: 'Graph the parabola' }, { 'assets/app.js': 'console.log(1)' })
+    const before = {
+      html: readFileSync(join(directory, 'index.html')),
+      manifest: readFileSync(join(directory, 'BUILD.json')),
+      asset: readFileSync(join(directory, 'assets/app.js')),
+      mtimeMs: statSync(join(directory, 'index.html')).mtimeMs,
+    }
+    const service = new VizshowService({ root, port: 0, identity: () => ({ linked: true }) })
+    try {
+      const resolved = await service.urlFor('show-1')
+      if (!resolved.ok) throw new Error(resolved.error)
+
+      const shell = await (await fetch(resolved.url)).text()
+      expect(shell).toContain('src="/show-1/index.html"')
+      expect(shell).toContain('Graph the parabola')
+      expect(shell).toContain('data-shell="menu"')
+      expect(shell).toContain('Back to sessions')
+      expect(shell).toContain('https://vizmaster.app/?embed=vizapp')
+      expect(shell).toContain('vclaw · linked')
+      expect(shell).toContain('data-build-id="show-1"')
+      expect(shell).not.toContain('status-table')
+
+      // Both the framed entry and a sibling asset were requested in between.
+      expect(await (await fetch(`${resolved.url}index.html`)).text()).toBe(before.html.toString('utf8'))
+      await fetch(`${resolved.url}assets/app.js`)
+
+      expect(readFileSync(join(directory, 'index.html'))).toEqual(before.html)
+      expect(readFileSync(join(directory, 'BUILD.json'))).toEqual(before.manifest)
+      expect(readFileSync(join(directory, 'assets/app.js'))).toEqual(before.asset)
+      expect(statSync(join(directory, 'index.html')).mtimeMs).toBe(before.mtimeMs)
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('serves its assets under the reserved prefix, which can never name a build', async () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      const resolved = await service.urlFor('show-1')
+      if (!resolved.ok) throw new Error(resolved.error)
+      const base = resolved.url.replace(/show-1\/$/, '')
+
+      const css = await fetch(`${base}_shell/shell.css`)
+      expect(css.status).toBe(200)
+      expect(css.headers.get('content-type')).toContain('text/css')
+      expect(css.headers.get('cache-control')).toBe('no-store')
+      expect(await css.text()).toContain('--purple: #6c5ce7')
+
+      const js = await fetch(`${base}_shell/shell.js`)
+      expect(js.status).toBe(200)
+      expect(js.headers.get('content-type')).toContain('text/javascript')
+      expect(await js.text()).toContain('vm-theme-mode')
+
+      expect((await fetch(`${base}_shell/shell.html`)).status).toBe(404)
+      expect((await fetch(`${base}_shell/%2e%2e/BUILD.json`)).status).toBeGreaterThanOrEqual(400)
+
+      // HEAD answers headers only, on both the document and the reserved asset.
+      const headShell = await fetch(resolved.url, { method: 'HEAD' })
+      expect(headShell.status).toBe(200)
+      expect(await headShell.text()).toBe('')
+      expect((await fetch(`${base}_shell/shell.css`, { method: 'HEAD' })).status).toBe(200)
+
+      // Reserved prefixes are outside the build-id alphabet (ids start alphanumeric),
+      // so neither can ever address a directory — and neither serves one.
+      expect(isBuildId('_shell')).toBe(false)
+      expect(isBuildId('__status')).toBe(false)
+      expect((await fetch(`${base}_shell`)).status).toBe(404)
+      expect((await fetch(`${base}nope/`)).status).toBe(404)
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('wears the same chrome on a status page', async () => {
+    const root = tempRoot()
+    const id = 'show-broken'
+    mkdirSync(join(root, id))
+    writeFileSync(join(root, id, 'BUILD.json'), '{ not json')
+    const service = new VizshowService({ root, port: 0, identity: () => ({ linked: false }) })
+    try {
+      const status = await service.statusUrl(id)
+      if (!status.ok) throw new Error(status.error)
+      const response = await fetch(status.url)
+      expect(response.status).toBe(200)
+      const html = await response.text()
+      expect(html).toContain('class="nav-topbar"')
+      expect(html).toContain('href="/_shell/shell.css"')
+      expect(html).toContain('data-shell="menu"')
+      expect(html).toContain('Build is broken')
+      expect(html).toContain('status-table')
+      expect(html).toContain('Build details')
+      expect(html).toContain('vclaw · not connected')
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('explains an unfinished build instead of framing it', async () => {
+    const root = tempRoot()
+    writeBuild(root, 'half', { id: 'half', status: 'running' })
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      await expect(service.urlFor('half')).resolves.toEqual({ ok: false, error: 'unknown_build' })
+      const status = await service.statusUrl()
+      if (!status.ok) throw new Error(status.error)
+      const base = status.url.replace(/__status\/?$/, '')
+
+      const page = await fetch(`${base}half/`)
+      expect(page.status).toBe(200)
+      const html = await page.text()
+      expect(html).toContain('Not finished yet')
+      expect(html).toContain('class="nav-topbar"')
+      expect(html).not.toContain('shell-frame')
+    } finally {
+      await service.stop()
+    }
   })
 })
