@@ -216,6 +216,39 @@ describe('local shell', () => {
     }
   })
 
+  it('scopes the inline-style exception to the shell document', async () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      const resolved = await service.urlFor('show-1')
+      if (!resolved.ok) throw new Error(resolved.error)
+
+      // Ruling 2026-11-30, flag 1: the pane injects a <style> that hides `.nav-theme`,
+      // so the shell document — and only the shell document — admits inline styles.
+      const shellCsp = (await fetch(resolved.url)).headers.get('content-security-policy') ?? ''
+      expect(shellCsp).toContain("style-src 'self' 'unsafe-inline'")
+      expect(shellCsp).toContain("script-src 'self'")
+      expect(shellCsp).toContain("frame-ancestors 'none'")
+
+      // The framed artefact is the build's own content: no inline styles, and it may be
+      // framed by its own origin only (that is how the shell wraps it).
+      const artefactCsp = (await fetch(`${resolved.url}index.html`)).headers.get('content-security-policy') ?? ''
+      expect(artefactCsp).toContain("style-src 'self'")
+      expect(artefactCsp).not.toContain("'unsafe-inline'")
+      expect(artefactCsp).toContain("frame-ancestors 'self'")
+
+      // The status page wears the same chrome but does not widen the exception.
+      const status = await service.statusUrl()
+      if (!status.ok) throw new Error(status.error)
+      const statusCsp = (await fetch(status.url)).headers.get('content-security-policy') ?? ''
+      expect(statusCsp).toContain("style-src 'self'")
+      expect(statusCsp).not.toContain("'unsafe-inline'")
+    } finally {
+      await service.stop()
+    }
+  })
+
   it('serves its assets under the reserved prefix, which can never name a build', async () => {
     const root = tempRoot()
     writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })

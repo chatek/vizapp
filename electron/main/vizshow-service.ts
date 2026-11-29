@@ -151,6 +151,19 @@ export interface VizshowScanEntry {
   detail?: string
 }
 
+/**
+ * Ruling 2026-11-30 (docs/lanes/2026-11-30-rulings-post-batch-flags.md, flag 1):
+ * `style-src 'unsafe-inline'` is scoped to THIS loopback shell document only. The
+ * Browser pane injects a `<style>` that hides the shell's `.nav-theme` control so the
+ * pane stays the single theme owner; a strict `style-src` silently drops that injection
+ * and the shell would show a competing theme control. Nothing else is widened: the
+ * framed artefact and the status page keep the strict policy below.
+ */
+const SHELL_DOCUMENT_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+/** The status page wears the same chrome but gets no inline-style exception. */
+const STATUS_DOCUMENT_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 export interface VizshowServiceOptions {
   root?: string
   port?: number
@@ -454,7 +467,7 @@ export class VizshowService {
     if (statusMatch) {
       const requested = (statusMatch[1] ?? '').replace(/\/$/, '')
       const entry = requested ? this.scanAll().find((candidate) => candidate.id === requested) : undefined
-      this.#sendShellDocument(request, response, renderStatusPage(entry ?? null, requested || null, { port: this.#port, identity: this.#identity() }))
+      this.#sendChromeDocument(request, response, renderStatusPage(entry ?? null, requested || null, { port: this.#port, identity: this.#identity() }), STATUS_DOCUMENT_CSP)
       return
     }
 
@@ -466,7 +479,7 @@ export class VizshowService {
       const id = buildMatch[1]
       const build = this.#servableBuild(id)
       if (build !== null) {
-        this.#sendShellDocument(request, response, this.#renderBuildShell(build, id))
+        this.#sendChromeDocument(request, response, this.#renderBuildShell(build, id), SHELL_DOCUMENT_CSP)
         return
       }
       if (!this.#hasDirectory(id)) {
@@ -476,7 +489,7 @@ export class VizshowService {
       // A directory that exists but is not servable: explain it in the same chrome
       // rather than drawing a shell around nothing.
       const entry = this.scanAll().find((candidate) => candidate.id === id) ?? null
-      this.#sendShellDocument(request, response, renderStatusPage(entry, id, { port: this.#port, identity: this.#identity() }))
+      this.#sendChromeDocument(request, response, renderStatusPage(entry, id, { port: this.#port, identity: this.#identity() }), STATUS_DOCUMENT_CSP)
       return
     }
 
@@ -498,7 +511,7 @@ export class VizshowService {
         'cache-control': 'no-store',
         // A build is untrusted content: no scripts may reach out. It may be framed by
         // its own origin only — that is how the shell wraps it; nothing else may frame it.
-        'content-security-policy': "default-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'",
+        'content-security-policy': "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'",
         'x-content-type-options': 'nosniff',
       })
       if (request.method === 'HEAD') { response.end(); return }
@@ -509,22 +522,23 @@ export class VizshowService {
   }
 
   /**
-   * Shell and status documents share their headers. The CSP admits exactly the two
-   * reserved assets and a same-origin frame; the scene itself is served under the
-   * artefact policy (`frame-ancestors 'self'`), so an untrusted build still cannot
-   * reach out even while wrapped.
+   * Shell and status documents share their chrome but not their style policy. The shell
+   * admits inline styles (SHELL_DOCUMENT_CSP, ruling 2026-11-30) because the pane injects
+   * a `<style>` hiding `.nav-theme`; the status page and the framed artefact stay strict.
+   * Both documents admit exactly the two reserved assets and a same-origin frame; the
+   * scene itself is served under the artefact policy (`frame-ancestors 'self'`), so an
+   * untrusted build still cannot reach out even while wrapped.
    */
-  #sendShellDocument(request: IncomingMessage, response: ServerResponse, body: string): void {
+  #sendChromeDocument(request: IncomingMessage, response: ServerResponse, body: string, csp: string): void {
     response.writeHead(200, {
       'content-type': 'text/html; charset=utf-8',
       'content-length': Buffer.byteLength(body),
       'cache-control': 'no-store',
-      // Everything the shell loads is our own two assets, and the only frame is the
-      // same-origin scene. `style-src` admits inline styles because the Browser pane
-      // enforces the single-theme-owner rule by INJECTING a <style> that hides
-      // `.nav-theme`; with a strict style-src that injection is silently dropped and
-      // the shell would show a competing theme control. Scripts stay external-only.
-      'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      // Ruling 2026-11-30 (docs/lanes/2026-11-30-rulings-post-batch-flags.md): the
+      // shell document's `style-src 'unsafe-inline'` exists solely so the pane's
+      // injected theme-hide style (`.nav-theme`) is not silently dropped. Never widen
+      // this to the artefact or the status page.
+      'content-security-policy': csp,
       'x-content-type-options': 'nosniff',
     })
     if (request.method === 'HEAD') { response.end(); return }
