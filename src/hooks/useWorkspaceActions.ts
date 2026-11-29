@@ -245,6 +245,31 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
       setToast(archived ? 'Session archived.' : 'Session restored.')
     } catch (error) { reportError(error) }
   }
+  /**
+   * Delete is LISTING-ONLY: the main process records the path in
+   * `removedSessions`; the session JSONL file and its VizShow builds stay on
+   * disk untouched. No renderer path may send a filesystem operation for it.
+   */
+  const setSessionRemoved = async (session: SessionRecord, removed: boolean) => {
+    const { bridge, workspace, setSessions, setToast, resetBrowserView, closeTerminalForSession, clearSessionAttention, reportError } = getDeps()
+    if (!bridge) return
+    try {
+      await bridge.sessions.remove(session.filePath, removed)
+      if (removed) {
+        clearSessionAttention(session)
+        closeTerminalForSession(session.filePath)
+        setSessions((items) => items.filter((item) => item.id !== session.id))
+        if (workspace.workspaceRef.current.session?.id === session.id) {
+          resetBrowserView()
+          newSession()
+        }
+        setToast('Session deleted. Files and shows were kept.')
+      } else {
+        setSessions((items) => items.some((item) => item.id === session.id) ? items : [...items, session])
+        setToast('Session restored.')
+      }
+    } catch (error) { reportError(error) }
+  }
   const addProject = async () => {
     const { bridge, workspace, setProjects, setView, setToast, settingsState, reportError } = getDeps()
     if (!bridge) { setToast('Project picker is available in the desktop app.'); return }
@@ -683,7 +708,7 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
 
   return {
     grantProject, persistPanel, toggleSidebar, toggleInspector, toggleTerminal,
-    selectProject, selectSession, newSession, navigate, renameSession, setSessionArchived,
+    selectProject, selectSession, newSession, navigate, renameSession, setSessionArchived, setSessionRemoved,
     addProject, removeProject, togglePinProject, setProjectSortMode, sendPrompt, stopRuntime, installSkill, installExtension, setMcpSupport, connectMcp, setMcpEnabled, mutateCapability,
     createSchedule, updateSchedule, mutateSchedule, manageHeartbeat, openScheduledSession,
     openBrowser, openChanges,

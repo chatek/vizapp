@@ -1265,6 +1265,46 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect((await service.list())[0]?.archived).toBe(false)
   })
 
+  it('deletes from the listing only, leaving the transcript and its vizshow entry intact', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'prime-work-session-delete-')); dirs.push(dir)
+    const sessionRoot = join(dir, 'sessions'); mkdirSync(sessionRoot)
+    // The seeded default project's build staging directory: one entry per show.
+    const project = join(dir, 'default'); mkdirSync(project)
+    const vizshowEntry = join(project, '.vizshow', 'remove-me'); mkdirSync(vizshowEntry, { recursive: true })
+    writeFileSync(join(vizshowEntry, 'entry.tsx'), 'export const kept = true\n')
+    const transcript = join(sessionRoot, 'remove-me.jsonl')
+    writeSession(transcript, project, 'remove-me')
+    const store = new JsonStateStore(join(dir, 'state.json'))
+    const sessions = new SessionService(store, null)
+    Object.defineProperty(sessions, 'sessionRoot', { value: sessionRoot })
+    const safePath = await sessions.requireSessionPath(transcript)
+    const stop = vi.fn(async () => undefined)
+    sessions.bindRuntimeHooks({ get: () => ({ isStreaming: true }), stop, rename: async () => false })
+
+    await expect(sessions.remove(transcript)).resolves.toBe(true)
+    expect(stop).toHaveBeenCalledWith(safePath)
+    expect(store.snapshot().removedSessions).toEqual([safePath])
+    expect(store.getRemovedSessions()).toEqual([safePath])
+    // Survives a relaunch: the marker is persisted with desktop state.
+    expect(new JsonStateStore(join(dir, 'state.json')).getRemovedSessions()).toEqual([safePath])
+    expect(await sessions.list()).toEqual([])
+    // Removal is listing-only; it must not resurface through includeArchived.
+    expect(await sessions.list(undefined, true)).toEqual([])
+
+    // The data delete must never touch.
+    expect(existsSync(transcript)).toBe(true)
+    expect(readFileSync(transcript, 'utf8')).toContain('remove-me')
+    expect(existsSync(join(vizshowEntry, 'entry.tsx'))).toBe(true)
+    expect(readFileSync(join(vizshowEntry, 'entry.tsx'), 'utf8')).toBe('export const kept = true\n')
+
+    // Restore clears the marker without any filesystem operation.
+    await expect(sessions.remove(transcript, false)).resolves.toBe(true)
+    expect(store.snapshot().removedSessions).toEqual([])
+    expect((await sessions.list()).map((session) => session.id)).toEqual(['remove-me'])
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(existsSync(transcript)).toBe(true)
+  })
+
   it('calls renameFile only when the runtime hook returns false and the CLI path is null', async () => {
     const renameFile = vi.fn(() => true)
     const { root, project, service } = setup(undefined, { renameFile })

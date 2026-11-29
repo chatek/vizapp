@@ -170,13 +170,19 @@ export class SessionService {
     if (force) this.catalog.invalidateLiveCatalog()
     const sessions = await this.catalog.all()
     const archived = new Set(this.store.getArchivedSessions().map((path) => resolve(path)))
+    const removed = new Set(this.store.getRemovedSessions().map((path) => resolve(path)))
     // One runtime snapshot per list call; each session then resolves in O(1).
     const runtimeBySession = this.snapshotRuntimeSessions()
     const records: SessionRecord[] = []
     for (const original of sessions) {
       const metadata = { ...original }
+      const isRemoved = removed.has(resolve(metadata.filePath))
       const isArchived = archived.has(resolve(metadata.filePath))
-      if ((isArchived && !includeArchived) || (project && resolve(metadata.projectPath) !== project)) continue
+      // Removed sessions are excluded from EVERY listing, `includeArchived`
+      // included: the delete action is a listing-only decision, so a refresh
+      // (or the next app launch) must never put the row back. Restoring means
+      // clearing the marker via `remove(filePath, false)`.
+      if (isRemoved || (isArchived && !includeArchived) || (project && resolve(metadata.projectPath) !== project)) continue
       const runtime = runtimeBySession
         ? runtimeBySession.get(resolve(metadata.filePath))
         : this.runtimeForSession(metadata.filePath)
@@ -269,6 +275,28 @@ export class SessionService {
     await this.store.update((state) => {
       state.archivedSessions = state.archivedSessions.filter((path) => resolve(path) !== resolve(safePath))
       if (archived) state.archivedSessions.push(safePath)
+    })
+    return true
+  }
+
+  /**
+   * Removes a session from the Projects listing (and restores it when `removed`
+   * is false). This is LISTING STATE ONLY — the session JSONL file and the
+   * VizShow artefacts the session produced (e.g. the project's
+   * `.vizshow/<build>/` entry) are never touched.
+   *
+   * Deliberately contains NO filesystem mutation: no `unlink`, `rm`, `rename`
+   * or `rmdir`, ever. Delete means "hide from the list", not "destroy data".
+   */
+  async remove(filePath: unknown, removedValue: unknown = true): Promise<boolean> {
+    const safePath = await this.requireSessionPath(filePath)
+    const removed = requireBoolean(removedValue, 'removed')
+    // Stopping the runtime kills its child processes; it never touches the
+    // session file (same contract as `archive`).
+    if (removed) await this.stopRuntimeForSession(safePath)
+    await this.store.update((state) => {
+      state.removedSessions = state.removedSessions.filter((path) => resolve(path) !== resolve(safePath))
+      if (removed) state.removedSessions.push(safePath)
     })
     return true
   }

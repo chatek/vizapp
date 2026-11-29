@@ -23,6 +23,14 @@ export interface DesktopState {
   projects: PersistedProject[]
   settings: AppSettings
   archivedSessions: string[]
+  /**
+   * Sessions the user deleted from the Projects listing. This is a LISTING
+   * marker only: the session file and everything under the project's
+   * `.vizshow/` directory stay untouched. Distinct from `archivedSessions`
+   * because archive is recoverable by toggling `includeArchived`, while a
+   * removed session must never come back through a listing refresh.
+   */
+  removedSessions: string[]
   dismissedProjectPaths: string[]
   schedules: AutomationScheduleRecord[]
 }
@@ -152,7 +160,7 @@ export function defaultSettings(): AppSettings {
 }
 
 function defaultState(): DesktopState {
-  return { version: CURRENT_DESKTOP_STATE_VERSION, projects: [], settings: defaultSettings(), archivedSessions: [], dismissedProjectPaths: [], schedules: [] }
+  return { version: CURRENT_DESKTOP_STATE_VERSION, projects: [], settings: defaultSettings(), archivedSessions: [], removedSessions: [], dismissedProjectPaths: [], schedules: [] }
 }
 
 /** Versions 1 and 2 predate harness scoping, so only an absent value migrates to Prime. */
@@ -406,12 +414,14 @@ function parseSchedule(value: unknown, preHarnessState: boolean): AutomationSche
 }
 
 const MAX_ARCHIVED_SESSIONS = 5_000
+const MAX_REMOVED_SESSIONS = 5_000
 const MAX_DISMISSED_PROJECT_PATHS = 1_024
 const MAX_STATE_FILE_BYTES = 64 * 1024 * 1024
 
 /** Normalize every persisted collection against its deterministic retention invariant. */
 function capUnboundedCollections(state: DesktopState): void {
   if (state.archivedSessions.length > MAX_ARCHIVED_SESSIONS) state.archivedSessions = state.archivedSessions.slice(-MAX_ARCHIVED_SESSIONS)
+  if (state.removedSessions.length > MAX_REMOVED_SESSIONS) state.removedSessions = state.removedSessions.slice(-MAX_REMOVED_SESSIONS)
   if (state.dismissedProjectPaths.length > MAX_DISMISSED_PROJECT_PATHS) state.dismissedProjectPaths = state.dismissedProjectPaths.slice(-MAX_DISMISSED_PROJECT_PATHS)
   normalizeScheduleRunHistory(state.schedules)
 }
@@ -439,6 +449,7 @@ function parseState(value: unknown, statePath: string): { sourceVersion: Support
     projects: Array.isArray(value.projects) ? value.projects.map((project) => parseProject(project, preHarnessProjectState)).filter((item): item is PersistedProject => item !== null) : [],
     settings: parseSettings(value.settings, preHarnessProjectState),
     archivedSessions: Array.isArray(value.archivedSessions) ? value.archivedSessions.filter((item): item is string => typeof item === 'string') : [],
+    removedSessions: Array.isArray(value.removedSessions) ? value.removedSessions.filter((item): item is string => typeof item === 'string') : [],
     dismissedProjectPaths: Array.isArray(value.dismissedProjectPaths) ? value.dismissedProjectPaths.filter((item): item is string => typeof item === 'string') : [],
     schedules: version !== 1 && Array.isArray(value.schedules) ? value.schedules.map((schedule) => parseSchedule(schedule, preHarnessScheduleState)).filter((item): item is AutomationScheduleRecord => item !== null).slice(0, 500) : [],
   }
@@ -584,6 +595,11 @@ export class JsonStateStore {
   getArchivedSessions(): string[] {
     this.assertCompatible()
     return [...this.state.archivedSessions]
+  }
+
+  getRemovedSessions(): string[] {
+    this.assertCompatible()
+    return [...this.state.removedSessions]
   }
 
   async update<T>(mutator: (draft: DesktopState) => T): Promise<T> {

@@ -61,6 +61,7 @@ export interface SidebarProps {
   onOpenPalette(): void
   onRenameSession(session: SessionRecord, title: string): Promise<void>
   onArchiveSession(session: SessionRecord): Promise<void>
+  onDeleteSession(session: SessionRecord): Promise<void>
   overlay?: boolean
   platform?: NodeJS.Platform
 }
@@ -185,7 +186,7 @@ async function copySessionUuid(id: string): Promise<void> {
   if (!copied) throw new Error('Copy is unavailable')
 }
 
-function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, updateState = { phase: 'unsupported' }, onUpdateAction, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, overlay = false, platform = 'darwin' }: SidebarProps) {
+function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, updateState = { phase: 'unsupported' }, onUpdateAction, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, onDeleteSession, overlay = false, platform = 'darwin' }: SidebarProps) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [harnessMenuOpen, setHarnessMenuOpen] = useState(false)
@@ -198,6 +199,7 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
   const [renameTarget, setRenameTarget] = useState<SessionRecord | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [archiveTarget, setArchiveTarget] = useState<SessionRecord | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<SessionRecord | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProjectRecord | null>(null)
   const [confirmUpdate, setConfirmUpdate] = useState(false)
   const { activeSessions, sessionsByProject } = useMemo(() => indexSidebarSessions(projects, sessions), [projects, sessions])
@@ -238,8 +240,8 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
   }, [projectSortMenuOpen])
   useEffect(() => {
     if (!sessionMenu) return
-    const dismiss = (event: PointerEvent) => { if (!(event.target instanceof Element) || !event.target.closest('.session-row-wrap')) setSessionMenu(null) }
-    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setSessionMenu(null) } }
+    const dismiss = (event: PointerEvent) => { if (!(event.target instanceof Element) || !event.target.closest('.session-row-wrap')) { setSessionMenu(null); setDeleteTarget(null) } }
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setSessionMenu(null); setDeleteTarget(null) } }
     document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', dismissOnEscape, true)
     return () => { document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', dismissOnEscape, true) }
   }, [sessionMenu])
@@ -252,6 +254,15 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
     document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', dismissOnEscape, true)
     return () => { document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', dismissOnEscape, true) }
   }, [archiveTarget])
+  useEffect(() => {
+    if (!deleteTarget) return
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('[data-delete-confirming="true"]')) setDeleteTarget(null)
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setDeleteTarget(null) } }
+    document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', dismissOnEscape, true)
+    return () => { document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', dismissOnEscape, true) }
+  }, [deleteTarget])
   const normalized = query.trim().toLowerCase()
   const visibleProjects = useMemo(() => sortProjects(projects.filter((project) => !normalized || project.name.toLowerCase().includes(normalized) || (sessionsByProject.get(project.id) ?? []).some((session) => `${session.title} ${session.preview ?? ''}`.toLowerCase().includes(normalized))), projectSortMode), [projects, sessionsByProject, normalized, projectSortMode])
 
@@ -343,7 +354,7 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
                 <div className="session-list">
                   {boundedSidebarSessions(projectSessions).map((session) => (
                     <div key={session.id} className={`session-row-wrap session-row-wrap--${session.status} ${needsAttention(session) ? 'has-attention' : ''} ${activeSessionId === session.id && activeView === 'session' ? 'is-selected' : ''}`}>
-                      <button type="button" title={session.title} className="session-row" onClick={() => { setSessionMenu(null); onSelectSession(session) }} onContextMenu={(event) => { event.preventDefault(); setSessionMenu(session.id) }}>
+                      <button type="button" title={session.title} className="session-row" onClick={() => { setSessionMenu(null); onSelectSession(session) }} onContextMenu={(event) => { event.preventDefault(); setDeleteTarget(null); setSessionMenu(session.id) }}>
                         <SessionStatusMark status={session.status} attention={needsAttention(session)} />
                         <span className="session-row__text"><span className="session-row__title">{session.title}</span><span className="session-row__meta">{session.status === 'running' ? 'Working' : session.status === 'waiting' ? 'Needs attention' : session.status === 'complete' ? 'Finished' : formatRelative(session.updatedAt)}</span></span>
                       </button>
@@ -359,8 +370,25 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
                           void onArchiveSession(session)
                         }}
                       >{archiveTarget?.id === session.id ? <Check size={13} /> : <Archive size={13}/>}</IconButton>
-                      <IconButton size="small" className="session-row__more" label={`Session options for ${session.title}`} onClick={() => setSessionMenu((current) => current === session.id ? null : session.id)}><MoreHorizontal size={13}/></IconButton>
-                      {sessionMenu === session.id ? <div className="session-row__menu" aria-label="Session options"><button type="button" onClick={() => { void copySessionUuid(session.id); setSessionMenu(null) }}><Copy size={12}/> Copy session UUID</button><button type="button" onClick={() => { setRenameTarget(session); setRenameValue(session.title); setSessionMenu(null) }}><SquarePen size={12}/> Rename</button></div> : null}
+                      <IconButton size="small" className="session-row__more" label={`Session options for ${session.title}`} onClick={() => { setDeleteTarget(null); setSessionMenu((current) => current === session.id ? null : session.id) }}><MoreHorizontal size={13}/></IconButton>
+                      {sessionMenu === session.id ? (
+                        <div className="session-row__menu" aria-label="Session options" data-delete-confirming={deleteTarget?.id === session.id}>
+                          <button type="button" onClick={() => { void copySessionUuid(session.id); setSessionMenu(null); setDeleteTarget(null) }}><Copy size={12}/> Copy session UUID</button>
+                          <button type="button" onClick={() => { setRenameTarget(session); setRenameValue(session.title); setSessionMenu(null); setDeleteTarget(null) }}><SquarePen size={12}/> Rename</button>
+                          <button
+                            type="button"
+                            aria-label={deleteTarget?.id === session.id ? `Confirm delete ${session.title}` : `Delete ${session.title}`}
+                            title={deleteTarget?.id === session.id ? 'Click again to delete this session from the list. Its files are kept.' : 'Delete from the list. The session file and its shows are kept.'}
+                            className={deleteTarget?.id === session.id ? 'is-confirming' : ''}
+                            onClick={() => {
+                              if (deleteTarget?.id !== session.id) { setDeleteTarget(session); return }
+                              setDeleteTarget(null)
+                              setSessionMenu(null)
+                              void onDeleteSession(session)
+                            }}
+                          >{deleteTarget?.id === session.id ? <Check size={12}/> : <Trash2 size={12}/>} {deleteTarget?.id === session.id ? 'Confirm delete' : 'Delete'}</button>
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                   {projectSessions.length === 0 ? <button type="button" title={`New session in ${project.name}`} className="session-row session-row--empty" onClick={() => { setProjectMenu(null); onNewSession(project) }}><NotebookPen size={12} /> New session</button> : null}
@@ -423,6 +451,7 @@ export function areSidebarPropsEqual(previous: SidebarProps, next: SidebarProps)
     && previous.onOpenPalette === next.onOpenPalette
     && previous.onRenameSession === next.onRenameSession
     && previous.onArchiveSession === next.onArchiveSession
+    && previous.onDeleteSession === next.onDeleteSession
     && previous.overlay === next.overlay
     && previous.platform === next.platform
 }

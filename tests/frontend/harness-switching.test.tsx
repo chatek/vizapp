@@ -425,6 +425,7 @@ describe('sidebar brand switcher', () => {
           onOpenPalette={noop}
           onRenameSession={async () => undefined}
           onArchiveSession={async () => undefined}
+          onDeleteSession={async () => undefined}
         />,
       )
     })

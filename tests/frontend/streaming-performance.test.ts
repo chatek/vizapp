@@ -100,6 +100,7 @@ const sidebarProps = (onNewSession: () => void): SidebarProps => ({
   onOpenPalette: () => undefined,
   onRenameSession: async () => undefined,
   onArchiveSession: async () => undefined,
+  onDeleteSession: async () => undefined,
 })
 
 describe('Sidebar memoization and scale bounds', () => {
