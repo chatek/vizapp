@@ -278,34 +278,30 @@ export class RosterPresencePublisher {
     // session is on the LEGACY root while the member root is absent).
     const home = homedir()
     const candidates = [vclawHumanStorePath(homedir()), join(home, '.config', 'vclaw', 'human.json')]
-    let path = candidates[0]
-    let raw: string | null = null
+    const problems: string[] = []
     for (const candidate of candidates) {
+      let raw: string
       try {
         raw = await readFile(candidate, 'utf8')
-        path = candidate
-        break
       } catch {
-        // try the next root
+        problems.push(`${candidate}: absent`)
+        continue // try the next root
       }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        problems.push(`${candidate}: not valid JSON`)
+        continue
+      }
+      const identity = humanIdentityFromStore(parsed)
+      if (identity) return identity
+      // The store exists but carries no usable session (no natsJwt) — keep the
+      // precise reason and FALL THROUGH to the next root instead of stopping.
+      problems.push(`${candidate}: no usable session (older parse or missing natsJwt)`)
     }
-    if (raw === null) {
-      this.log(`no human store at ${candidates.join(' or ')} — presence publish stays inert`)
-      return null
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      this.log(`human store at ${path} is not valid JSON — presence publish stays inert`)
-      return null
-    }
-    const identity = humanIdentityFromStore(parsed)
-    if (!identity) {
-      this.log(`human store at ${path} has no usable session (older parse or missing natsJwt) — presence publish stays inert`)
-      return null
-    }
-    return identity
+    this.log(`no usable human store — presence publish stays inert (${problems.join('; ')})`)
+    return null
   }
 
   private async startClient(identity: HumanIdentity, phase: string): Promise<void> {
