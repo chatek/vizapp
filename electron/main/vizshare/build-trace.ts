@@ -31,6 +31,9 @@ import { join, resolve } from 'node:path'
 /** The record schema's `promptExcerpt` cap (`vizshow.ts`); the build prompt may be 500. */
 export const PROMPT_EXCERPT_MAX = 280
 
+/** The record schema's `prompt` cap (`vizshow.ts`), the broker-attached full text. */
+export const PROMPT_MAX = 4000
+
 /** Mirrors `buildVizShow`'s root resolution (`VIZMASTER_VIZSHOW_DIR` override). */
 const VIZSHOW_DIR_ENV = 'VIZMASTER_VIZSHOW_DIR'
 
@@ -39,8 +42,10 @@ const BUILD_STATUS_DONE = 'done'
 
 export interface VizBuildTrace {
   buildId: string
-  /** The build prompt, already truncated to PROMPT_EXCERPT_MAX. */
+  /** The build prompt, already truncated to PROMPT_EXCERPT_MAX for display. */
   promptExcerpt: string
+  /** The full build prompt, truncated to the record schema's PROMPT_MAX. */
+  prompt?: string
   toolsUsed: string[]
 }
 
@@ -77,6 +82,7 @@ function asTrace(dirName: string, record: BuildRecord): VizBuildTrace | null {
   return {
     buildId: dirName,
     promptExcerpt: record.prompt.slice(0, PROMPT_EXCERPT_MAX),
+    prompt: record.prompt.slice(0, PROMPT_MAX),
     toolsUsed,
   }
 }

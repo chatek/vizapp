@@ -258,7 +258,7 @@ export function hardenRenderer(window: BrowserWindow, trustedUrl: () => string =
       // /play state survives; sign-out stays a top-level action.
       if (isPaneSignInUrl(target) && !new URL(target).searchParams.has('signout')) {
         event.preventDefault()
-        openSignInChild(target)
+        openSignInChild(target, contents)
         return
       }
       if (!isAllowedBrowserUrl(target)) event.preventDefault()

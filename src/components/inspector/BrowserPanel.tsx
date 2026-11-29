@@ -4,8 +4,6 @@ import { annotationMarkersScript, annotationPickerScript, annotationTakeScript }
 import { MAX_BROWSER_ANNOTATIONS, sanitizeCapturedElement } from '@/lib/browser-annotations'
 import { detectRendererPlatform, shortcutLabel } from '@/lib/platform-shortcuts'
 import { withEmbedHint, isTrustedPaneHost, isVizmasterAppUrl } from '@/lib/pane-urls'
-import { panePresenceScript, panePresenceCopy, selectOwnPresence } from '@/lib/pane-presence'
-import type { PanePresence } from '@/lib/pane-presence'
 import type { BrowserAnnotationsApi } from '@/hooks/useBrowserAnnotations'
 import type { StampedPointerEvent } from '@/hooks/useAgentBrowserTabs'
 import { AgentCursorOverlay, type AgentSlotRect } from '../AgentBrowserLayer'
@@ -80,9 +78,6 @@ interface BrowserPanelProps {
   appThemeMode?: 'light' | 'dark'
 }
 
-/** Presence chip refresh cadence: poll on open, focus, and each minute — never per render (§2.1). */
-const PRESENCE_POLL_MS = 60_000
-
 function agentTabLabel(tab: AgentBrowserTabRecord): string {
   if (tab.title) return tab.title
   try {
@@ -103,9 +98,6 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
   const [domReady, setDomReady] = useState(false)
   /** Human portal session, mirrored by the site — pane chrome displays it. */
   const [paneAuthName, setPaneAuthName] = useState<string | null>(null)
-  const paneAuthNameRef = useRef<string | null>(null)
-  /** Advisory roster presence for the signed-in account; null hides the chip (pre-R6 or stale). */
-  const [ownPresence, setOwnPresence] = useState<PanePresence | null>(null)
   const [pendingElement, setPendingElement] = useState<BrowserAnnotationElement | null>(null)
   const [annotationText, setAnnotationText] = useState('')
   const [notice, setNotice] = useState('')
@@ -245,7 +237,7 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
     // D3/L2 single theme owner: the pane follows the desktop theme and the
     // site's own theme toggle stays hidden while embedded.
     const applyPaneChrome = () => {
-      const themeScript = `(() => { try { localStorage.setItem('vm-theme-mode', ${JSON.stringify(appThemeMode)}); const style = document.createElement('style'); style.id = 'vizapp-pane-theme'; style.textContent = '.topbar-theme{display:none !important}'; document.getElementById('vizapp-pane-theme')?.remove(); document.head.appendChild(style) } catch { /* storage unavailable */ } })()`
+      const themeScript = `(() => { try { localStorage.setItem('vm-theme-mode', ${JSON.stringify(appThemeMode)}); const style = document.createElement('style'); style.id = 'vizapp-pane-theme'; style.textContent = '.topbar-theme,.play-icon-btn,.play-theme,.btn-theme,.nav-theme{display:none !important}'; document.getElementById('vizapp-pane-theme')?.remove(); document.head.appendChild(style) } catch { /* storage unavailable */ } })()`
       void runInPage(view, themeScript)
     }
     // L2 pane auth chip: read the portal's non-secret profile mirror.
@@ -270,7 +262,6 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
           name = null
         }
         setPaneAuthName(name)
-        paneAuthNameRef.current = name
       })
     }
     // dom-ready is the earliest point at which executeJavaScript is legal;
@@ -288,7 +279,11 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
     view.addEventListener('did-navigate', didNavigate)
     view.addEventListener('did-navigate-in-page', sync)
     view.addEventListener('will-navigate', onWillNavigate)
+    // The child sign-in window hands focus back to the host when it closes;
+    // the landing rewrites the profile mirror on completion, so re-read then.
+    window.addEventListener('focus', refreshPaneAuth)
     return () => {
+      window.removeEventListener('focus', refreshPaneAuth)
       view.removeEventListener('dom-ready', onDomReady)
       view.removeEventListener('did-start-loading', didStart)
       view.removeEventListener('did-stop-loading', didStop)
@@ -346,33 +341,8 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
     void runInPage(view, annotationMarkersScript(markers))
   }, [markerSignature, loading, domReady])
 
-  // D2 pane presence (ARC R6, feature-detected): poll the embedded site's
-  // roster snapshot while a vizmaster.app pane is open. Every failure — the
-  // registry route not existing yet, transport error, stale-hidden row —
-  // clears the state and the chip stays hidden. Advisory only.
+  // The auth chip is meaningful only over the site's own origin.
   const paneOnSite = isVizmasterAppUrl(currentUrl)
-  useEffect(() => {
-    const view = webviewRef.current
-    if (!view || !domReady || !paneOnSite) {
-      setOwnPresence(null)
-      return
-    }
-    let disposed = false
-    const refresh = () => {
-      void runInPage(view, panePresenceScript()).then((raw) => {
-        if (disposed) return
-        setOwnPresence(selectOwnPresence(typeof raw === 'string' ? raw : null, paneAuthNameRef.current))
-      })
-    }
-    refresh()
-    const timer = window.setInterval(refresh, PRESENCE_POLL_MS)
-    window.addEventListener('focus', refresh)
-    return () => {
-      disposed = true
-      window.clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [domReady, paneOnSite, paneAuthName])
 
   const navigate = useCallback((value: string) => {
     const url = withEmbedHint(normalizeUrl(value))
@@ -382,6 +352,19 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
       if (!String(error).includes('ERR_ABORTED')) console.error('Browser navigation failed', error)
     })
   }, [])
+
+  // Child-tab sign-in relies on the main process intercepting the guest's
+  // `will-navigate`; Electron never emits that for a programmatic
+  // `webview.loadURL`, so sign-in/renewal navigates from inside the guest
+  // instead. The resulting href is identical to `navigate`'s.
+  const navigateInGuest = useCallback((value: string) => {
+    const url = withEmbedHint(normalizeUrl(value))
+    const view = webviewRef.current
+    if (!view) return navigate(value)
+    setAddress(url)
+    setCurrentUrl(url)
+    void runInPage(view, `location.href = ${JSON.stringify(url)}`)
+  }, [navigate])
   useEffect(() => {
     if (!navigationRequest || !domReady) return
     navigate(navigationRequest.url)
@@ -437,7 +420,6 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
 
   const count = annotations.annotations.length
   const staleCount = annotations.annotations.filter((annotation) => annotation.stale).length
-  const presenceCopy = panePresenceCopy(ownPresence)
 
   return (
     <div className="browser-panel">
@@ -509,7 +491,7 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
               type="button"
               className="pane-auth-action"
               title="Renew session in a child tab — /play state is kept"
-              onClick={() => navigate(withEmbedHint('https://vizmaster.app/?returnTo=%2Fplay'))}
+              onClick={() => navigateInGuest(withEmbedHint('https://vizmaster.app/?returnTo=%2Fplay'))}
             >
               Renew
             </button>
@@ -527,15 +509,10 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
             type="button"
             className="pane-auth-action pane-auth-chip"
             title="Sign in opens a child tab in this pane — /play state is kept"
-            onClick={() => navigate(withEmbedHint('https://vizmaster.app/?returnTo=%2Fplay'))}
+            onClick={() => navigateInGuest(withEmbedHint('https://vizmaster.app/?returnTo=%2Fplay'))}
           >
             Sign in
           </button>
-        ) : null}
-        {presenceCopy !== null && paneOnSite ? (
-          <span className="pane-presence-chip" role="status" title="Advisory presence — heartbeat liveness, never an identity claim">
-            {presenceCopy}
-          </span>
         ) : null}
         <IconButton className={picking || pendingElement ? 'is-active annotation-active' : ''} label={picking ? 'Stop annotating' : 'Annotate page'} aria-pressed={picking} onClick={toggleAnnotation}>
           <MessageCirclePlus size={15} />

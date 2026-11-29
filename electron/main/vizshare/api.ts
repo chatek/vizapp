@@ -65,6 +65,14 @@ export interface VizShareSubmission {
   handle?: string
   provenance: VizProvenance
   promptExcerpt?: string
+  /**
+   * Broker-attached only: the full BUILD.json prompt, present iff the renderer
+   * sent `promptPublished: true` and a local trace matched. Never read from the
+   * request body.
+   */
+  prompt?: string
+  /** The renderer's consent boolean for publishing `prompt`. */
+  promptPublished?: boolean
   consent: VizConsent
   poster: { dataUrl: string }
 }
@@ -89,6 +97,8 @@ export interface VizShowDraft {
   grade?: number
   lang: string
   promptExcerpt?: string
+  /** Publish-consent flag carried through the persisted draft record. */
+  promptPublished?: boolean
 }
 
 /**
@@ -116,6 +126,14 @@ export interface VizDraftCompletion {
   consent: VizConsent
   edits?: VizDraftEdits
   poster?: { dataUrl: string }
+  /**
+   * Broker-attached only: the full BUILD.json prompt, present iff the renderer
+   * sent `promptPublished: true` and a local trace matched. Never read from the
+   * request body.
+   */
+  prompt?: string
+  /** The renderer's consent boolean for publishing `prompt`. */
+  promptPublished?: boolean
 }
 
 export interface VizPoster {
@@ -183,6 +201,13 @@ function readBoolean(record: Record<string, unknown>, key: string): boolean {
   return value
 }
 
+function readOptionalBoolean(record: Record<string, unknown>, key: string): boolean | undefined {
+  const value = record[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') fail(`${key} must be a boolean`)
+  return value
+}
+
 function readOptionalInteger(record: Record<string, unknown>, key: string, min: number, max: number): number | undefined {
   const value = record[key]
   if (value === undefined) return undefined
@@ -243,6 +268,9 @@ function readConsent(value: unknown): VizConsent {
 export function parseSubmission(value: unknown): VizShareSubmission {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('The submit body must be a JSON object')
   const body = value as Record<string, unknown>
+  // The prompt text is a desktop BUILD.json fact, never a renderer claim; only
+  // the broker writes it, so a body carrying it is refused outright.
+  if ('prompt' in body) fail('the prompt is attached by the desktop, not the renderer')
   const tutorialId = readString(body, 'tutorialId', 1, 64)
   if (!TUTORIAL_ID.test(tutorialId)) fail('tutorialId contains unsupported characters')
   if (typeof body.kind !== 'string' || !KINDS.includes(body.kind as VizKind)) fail('kind must be elucim, vectorplay or three')
@@ -261,6 +289,8 @@ export function parseSubmission(value: unknown): VizShareSubmission {
   const handle = readOptionalHandle(body, 'handle')
   const provenance = readProvenance(body.provenance)
   const promptExcerpt = readOptionalString(body, 'promptExcerpt', 280)
+  // Consent flag only — the broker attaches `prompt` from BUILD.json.
+  const promptPublished = readOptionalBoolean(body, 'promptPublished')
   const consent = readConsent(body.consent)
   const poster = body.poster
   if (typeof poster !== 'object' || poster === null || Array.isArray(poster) || typeof (poster as { dataUrl?: unknown }).dataUrl !== 'string') {
@@ -286,6 +316,7 @@ export function parseSubmission(value: unknown): VizShareSubmission {
     ...(handle === undefined ? {} : { handle }),
     provenance,
     ...(promptExcerpt === undefined ? {} : { promptExcerpt }),
+    ...(promptPublished === undefined ? {} : { promptPublished }),
     consent,
     poster: { dataUrl },
   }
@@ -309,15 +340,22 @@ export function decodePoster(dataUrl: string): VizPoster {
 
 /**
  * Validate the agent's untrusted draft body. Mirrors `parseSubmission` minus
- * consent and poster, plus `buildId`. A body carrying a `consent` or `poster`
- * key is refused — consent cannot be granted by an agent and a poster is a
- * fact of a rendered surface, so the non-delegability is mechanical.
+ * consent and poster, plus `buildId`. A body carrying a `consent`, `poster` or
+ * `prompt` key is refused — consent cannot be granted by an agent, a poster is
+ * a fact of a rendered surface, and the prompt text is a desktop fact — so the
+ * non-delegability is mechanical.
  */
 export function parseDraft(value: unknown): VizShowDraft {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('The draft body must be a JSON object')
   const body = value as Record<string, unknown>
   if ('consent' in body) fail('consent cannot be granted by an agent')
   if ('poster' in body) fail('a poster cannot be attached by an agent')
+  // The prompt text is a desktop BUILD.json fact, never an agent claim (the
+  // same trust rule as `promptExcerpt`, enforced mechanically here).
+  if ('prompt' in body) fail('the prompt is attached by the desktop, not the agent')
+  // The consent boolean is not agent-granted consent, but it rides the draft
+  // record so completion can act on it — exactly as `promptExcerpt` is carried.
+  const promptPublished = readOptionalBoolean(body, 'promptPublished')
   const buildId = readString(body, 'buildId', 1, 64)
   if (!TUTORIAL_ID.test(buildId)) fail('buildId contains unsupported characters')
   const tutorialId = readString(body, 'tutorialId', 1, 64)
@@ -349,6 +387,7 @@ export function parseDraft(value: unknown): VizShowDraft {
     subject,
     ...(grade === undefined ? {} : { grade }),
     lang,
+    ...(promptPublished === undefined ? {} : { promptPublished }),
   }
 }
 
@@ -385,7 +424,12 @@ function readEdits(value: unknown): VizDraftEdits {
 export function parseDraftCompletion(value: unknown): VizDraftCompletion {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('The completion body must be a JSON object')
   const body = value as Record<string, unknown>
+  // The prompt text is broker-attached only, exactly as on /v1/submit.
+  if ('prompt' in body) fail('the prompt is attached by the desktop, not the renderer')
   const consent = readConsent(body.consent)
+  // Consent flag only — the broker attaches `prompt` from BUILD.json, and a
+  // renderer-supplied text is refused above.
+  const promptPublished = readOptionalBoolean(body, 'promptPublished')
   const edits = 'edits' in body && body.edits !== undefined ? readEdits(body.edits) : undefined
   let poster: { dataUrl: string } | undefined
   if ('poster' in body && body.poster !== undefined) {
@@ -400,7 +444,12 @@ export function parseDraftCompletion(value: unknown): VizDraftCompletion {
     decodePoster(dataUrl)
     poster = { dataUrl }
   }
-  return { consent, ...(edits === undefined ? {} : { edits }), ...(poster === undefined ? {} : { poster }) }
+  return {
+    consent,
+    ...(edits === undefined ? {} : { edits }),
+    ...(poster === undefined ? {} : { poster }),
+    ...(promptPublished === undefined ? {} : { promptPublished }),
+  }
 }
 
 function draftBody(submission: VizShareSubmission): Record<string, unknown> {
@@ -419,6 +468,8 @@ function draftBody(submission: VizShareSubmission): Record<string, unknown> {
     ...(submission.handle === undefined ? {} : { handle: submission.handle }),
     provenance: submission.provenance,
     ...(submission.promptExcerpt === undefined ? {} : { promptExcerpt: submission.promptExcerpt }),
+    ...(submission.prompt === undefined ? {} : { prompt: submission.prompt }),
+    ...(submission.promptPublished === undefined ? {} : { promptPublished: submission.promptPublished }),
     consent: submission.consent,
   }
 }
@@ -442,6 +493,7 @@ function agentDraftBody(draft: VizShowDraft): Record<string, unknown> {
     ...(draft.grade === undefined ? {} : { grade: draft.grade }),
     lang: draft.lang,
     ...(draft.promptExcerpt === undefined ? {} : { promptExcerpt: draft.promptExcerpt }),
+    ...(draft.promptPublished === undefined ? {} : { promptPublished: draft.promptPublished }),
   }
 }
 
@@ -593,7 +645,12 @@ class VizShowApiClient implements VizShowApi {
     const patch = await this.request(`/api/vizshows/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json', 'if-match': `W/"${current}"` },
-      body: JSON.stringify({ consent: completion.consent, ...(completion.edits ?? {}) }),
+      body: JSON.stringify({
+        consent: completion.consent,
+        ...(completion.edits ?? {}),
+        ...(completion.prompt === undefined ? {} : { prompt: completion.prompt }),
+        ...(completion.promptPublished === undefined ? {} : { promptPublished: completion.promptPublished }),
+      }),
     })
     let revision = revisionFrom(patch.headers, current + 1)
     if (completion.poster !== undefined) {
