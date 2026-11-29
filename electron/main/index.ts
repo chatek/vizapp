@@ -44,6 +44,7 @@ import { configureVClawAgentMessageSigning, loadOrCreateVClawAgentMessageKey } f
 import { extensionInjection, resolveExtensionPath, type ExtensionCapability } from './extension-manifest'
 import { SessionService } from './sessions'
 import { VclawInboxService } from './inbox-service'
+import { rosterEnabled, ROSTER_ROOM_ENV, VclawRosterService } from './roster-service'
 import { VizshowService } from './vizshow-service'
 import { ShowsService } from './shows-service'
 import { SuggestionsService, connectSuggestionsNats, resolvePromptConfig, shouldStartPrompts } from './suggestions-service'
@@ -1313,14 +1314,29 @@ async function bootstrap(): Promise<void> {
       console.warn(`[vclaw-prompts] prompt plane not started: ${promptConfig.error}`)
     }
   }
+  // One predicate for both vclaw services: LIVE spool vocabulary and room polling
+  // are gated on the same harness-session fact.
+  const isHarnessSessionOpen = (): boolean =>
+    (agents?.list().length ?? 0) > 0 || ompManager.list().length > 0 || piManager.list().length > 0
   const inboxService = new VclawInboxService({
-    isSessionOpen: () => (agents?.list().length ?? 0) > 0 || ompManager.list().length > 0 || piManager.list().length > 0,
+    isSessionOpen: isHarnessSessionOpen,
+  })
+  // Roster is flag-off by default (VIZMASTER_ROSTER=1 opt-in). Construction is
+  // inert; with the flag off `start()` returns before polling or publishing.
+  // The room is EXPLICIT (ruling 2: no default room) because the installed vclaw
+  // CLI exposes no machine-readable joined-room report — see roster-service.ts.
+  const rosterService = new VclawRosterService({
+    enabled: rosterEnabled(),
+    room: process.env[ROSTER_ROOM_ENV],
+    isSessionOpen: isHarnessSessionOpen,
+    inboxSnapshot: () => inboxService.snapshot(),
   })
   ipc = registerIpc({
     providerSetup,
     meta, refreshHarnesses, projects, checkouts, sessions, agents, terminals, git, plugins, providers, settings, updates, cuaDriver, heartbeats, schedules, browser: browserService, voice, pets,
     popupApplicationMenu, setTitleBarTheme,
     inbox: inboxService,
+    roster: rosterService,
     vizshow,
     shows,
     suggestions: suggestionsService ?? undefined,
@@ -1329,6 +1345,8 @@ async function bootstrap(): Promise<void> {
     applyInterfaceZoom,
   }, trustedRendererUrl)
   inboxService.start()
+  // Flag-off resolves immediately; flag-on performs the first gated poll.
+  void rosterService.start()
   vizshow.start()
   shows.start()
   // Fire-and-forget by design: a dead broker must not delay startup (the service's own

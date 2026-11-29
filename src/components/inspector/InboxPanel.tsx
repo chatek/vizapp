@@ -3,7 +3,7 @@ import { Inbox, RefreshCw } from 'lucide-react'
 import { describeInboxState, INBOX_STATE_LABEL } from '@/lib/inbox-state'
 import { retentionRows } from '@/lib/inbox-retention'
 import { INBOX_FIXTURE_OPTIONS } from '@/lib/inbox-fixtures'
-import { useInboxSnapshot } from '@/hooks/useInboxSnapshot'
+import type { UseInboxSnapshot } from '@/hooks/useInboxSnapshot'
 import { EmptyState, IconButton } from '../ui'
 
 /**
@@ -19,10 +19,10 @@ import { EmptyState, IconButton } from '../ui'
  * including ones the live pane cannot yet produce, like a divergence note — can be
  * designed against with hot reload and no backend. It compiles away in production.
  */
-export const InboxPanel = memo(function InboxPanel() {
-  const { snapshot, error, fixture, choose, refresh } = useInboxSnapshot()
+export const InboxPanel = memo(function InboxPanel({ inbox }: { inbox: UseInboxSnapshot }) {
+  const { snapshot, error, fixture, choose, refresh } = inbox
 
-  if (error) return <EmptyState icon={<Inbox size={22} />} title="Inbox unavailable">{error}</EmptyState>
+  if (error) return <div className="inbox-panel" data-state="error"><EmptyState icon={<Inbox size={22} />} title="Inbox unavailable">{error}</EmptyState></div>
   if (!snapshot) return <div className="inbox-panel"><p className="inbox-empty">Reading the spool…</p></div>
 
   // CACHED becomes PROVABLE when sync exists (serverSeq present): same label, better
@@ -45,6 +45,7 @@ export const InboxPanel = memo(function InboxPanel() {
       ) : null}
       <header className="inbox-header">
         <div>
+          <span className="inbox-title">VClaw Inbox</span>
           <span className={`inbox-badge inbox-badge--${snapshot.state}`}>{INBOX_STATE_LABEL[snapshot.state]}</span>
           <span className="inbox-counts">
             {snapshot.messages.length} message{snapshot.messages.length === 1 ? '' : 's'} · {snapshot.unread} unread · last seq {snapshot.lastSeq}

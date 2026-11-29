@@ -15,6 +15,9 @@ import { errorMessage } from '@/lib/errors'
  */
 const FIXTURE_KEY = 'vclaw.inbox.fixture'
 
+/** Typed degraded-shell error: a missing preload bridge is a state, never a throw. */
+export const INBOX_BRIDGE_MISSING = 'The VClaw inbox bridge is not available in this shell.'
+
 export function selectedInboxFixture(): InboxFixtureId | null {
   if (!import.meta.env.DEV) return null
   const value = window.localStorage?.getItem(FIXTURE_KEY)
@@ -53,16 +56,23 @@ export function useInboxSnapshot(): UseInboxSnapshot {
       return () => { live = false }
     }
     setSnapshot(null)
-    window.prime.inbox.read()
+    const api = window.prime?.inbox
+    if (!api) {
+      setError(INBOX_BRIDGE_MISSING)
+      return () => { live = false }
+    }
+    api.read()
       .then((value) => { if (live) { setSnapshot(value); setError('') } })
       .catch((reason: unknown) => { if (live) setError(errorMessage(reason)) })
-    const unsubscribe = window.prime.inbox.onChanged((value) => { if (live) { setSnapshot(value); setError('') } })
+    const unsubscribe = api.onChanged((value) => { if (live) { setSnapshot(value); setError('') } })
     return () => { live = false; unsubscribe() }
   }, [effectKey])
 
   const refresh = (): void => {
     if (fixture) { setSnapshot(INBOX_FIXTURES[fixture]); setError(''); return }
-    window.prime.inbox.read()
+    const api = window.prime?.inbox
+    if (!api) { setError(INBOX_BRIDGE_MISSING); return }
+    api.read()
       .then((value) => { setSnapshot(value); setError('') })
       .catch((reason: unknown) => setError(errorMessage(reason)))
   }

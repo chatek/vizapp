@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
+import type { VclawRosterSnapshot } from '../../src/types/roster'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   if (typeof callback !== 'function') throw new TypeError('callback must be a function')
@@ -67,6 +68,7 @@ const api: PrimeWorkApi = {
     followUp: (filePath, message, intent) => invoke('sessions:follow-up', filePath, message, intent),
     rename: (filePath, title) => invoke('sessions:rename', filePath, title),
     archive: (filePath, archived) => invoke('sessions:archive', filePath, archived),
+    remove: (filePath, removed) => invoke('sessions:remove', filePath, removed),
     onChanged: (callback) => subscribe<SessionChangeEvent>('sessions:changed', callback),
   },
   agent: {
@@ -172,6 +174,11 @@ const api: PrimeWorkApi = {
   inbox: {
     read: () => invoke('vclaw-inbox:read'),
     onChanged: (callback) => subscribe<VclawInboxSnapshot>('vclaw-inbox:changed', callback),
+  },
+  roster: {
+    read: () => invoke<VclawRosterSnapshot>('vclaw-roster:read'),
+    refresh: () => invoke<VclawRosterSnapshot>('vclaw-roster:refresh'),
+    onChanged: (callback) => subscribe<VclawRosterSnapshot>('vclaw-roster:changed', callback),
   },
   vclawIdentity: {
     connect: () => invoke<ConnectAgentOutcome>('vclaw-identity:connect'),

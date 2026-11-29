@@ -3,7 +3,12 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { saveComposerDraftFromDom } from './lib/composer-draft'
+import { startFabricRosterBridge } from './lib/events'
 import './styles.css'
+
+// One subscription for the app's lifetime: main publishes only when
+// VIZMASTER_ROSTER is on, so this is inert (fail-closed) by default.
+if (window.prime?.roster) startFabricRosterBridge(window.prime.roster)
 
 const root = document.getElementById('root')
 if (!root) throw new Error('VizMaster root element was not found')

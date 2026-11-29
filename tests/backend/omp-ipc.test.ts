@@ -134,6 +134,7 @@ function buildServices() {
       followUp: vi.fn(async () => true),
       rename: vi.fn(async () => true),
       archive: vi.fn(async () => true),
+      remove: vi.fn(async () => true),
     },
     agents: {
       ...serviceStub(),
@@ -170,6 +171,7 @@ function buildServices() {
         followUp: vi.fn(async () => true),
         rename: vi.fn(async () => false),
         archive: vi.fn(async () => true),
+        remove: vi.fn(async () => true),
       },
       agents: {
         ...serviceStub(),
@@ -195,6 +197,7 @@ function buildServices() {
         followUp: vi.fn(async () => true),
         rename: vi.fn(async () => false),
         archive: vi.fn(async () => true),
+        remove: vi.fn(async () => true),
       },
       agents: {
         ...serviceStub(),
@@ -371,9 +374,21 @@ describe('harness-aware IPC routing', () => {
     expect(harness.services.browser.closeForSession).toHaveBeenCalledWith(PI_SESSION)
     expect(harness.services.terminals.killForSession).toHaveBeenCalledWith(PI_SESSION)
 
+    // Delete rides the same routing and runs no filesystem operation: the
+    // harnesses share one listing-only `remove` implementation.
+    await expect(harness.invoke('sessions:remove', OMP_SESSION, true)).resolves.toBe(true)
+    expect(harness.services.omp.sessions.remove).toHaveBeenCalledWith(OMP_SESSION, true)
+    expect(harness.services.browser.closeForSession).toHaveBeenCalledWith(OMP_SESSION)
+    expect(harness.services.terminals.killForSession).toHaveBeenCalledWith(OMP_SESSION)
+    await expect(harness.invoke('sessions:remove', PI_SESSION, true)).resolves.toBe(true)
+    expect(harness.services.pi.sessions.remove).toHaveBeenCalledWith(PI_SESSION, true)
+
     harness.services.browser.closeForSession.mockClear()
     harness.services.terminals.killForSession.mockClear()
     await expect(harness.invoke('sessions:archive', OMP_SESSION, false)).resolves.toBe(true)
+    expect(harness.services.browser.closeForSession).not.toHaveBeenCalled()
+    expect(harness.services.terminals.killForSession).not.toHaveBeenCalled()
+    await expect(harness.invoke('sessions:remove', OMP_SESSION, false)).resolves.toBe(true)
     expect(harness.services.browser.closeForSession).not.toHaveBeenCalled()
     expect(harness.services.terminals.killForSession).not.toHaveBeenCalled()
   })

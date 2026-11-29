@@ -14,7 +14,7 @@ export type ThemeMode = 'system' | 'light' | 'dark' | 'catppuccin-mocha'
  */
 export type TitleBarTheme = 'light' | 'dark'
 export type WorkspaceView = 'session' | 'projects' | 'activity' | 'scheduled' | 'plugins' | 'settings'
-export type InspectorTab = 'summary' | 'changes' | 'browser' | 'files' | 'inbox' | 'people'
+export type InspectorTab = 'summary' | 'changes' | 'browser' | 'files' | 'inbox' | 'people' // 'inbox' is legacy: absorbed into 'people'; kept so stored state parses.
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'complete' | 'failed' | 'unknown'
 
 /**
@@ -1092,6 +1092,8 @@ export interface PrimeWorkApi {
     followUp(filePath: string, message: string, intent?: PromptDeliveryIntent): Promise<boolean>
     rename(filePath: string, title: string): Promise<boolean>
     archive(filePath: string, archived?: boolean): Promise<boolean>
+    /** Listing-only delete: hides the session without touching its file or VizShow builds. */
+    remove(filePath: string, removed?: boolean): Promise<boolean>
     onChanged(callback: (event: SessionChangeEvent) => void): () => void
   }
   agent: {

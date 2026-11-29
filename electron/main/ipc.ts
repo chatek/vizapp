@@ -15,6 +15,7 @@ import type { AutomationService } from './schedules/service'
 import type { HeartbeatService } from './schedules/heartbeats'
 import type { SessionService } from './sessions'
 import type { VclawInboxService } from './inbox-service'
+import { emptyRosterSnapshot, type VclawRosterService } from './roster-service'
 import type { TerminalService } from './terminal'
 import type { VoiceService } from './voice'
 import type { UpdateService } from './updates'
@@ -62,6 +63,12 @@ interface Services {
   applyInterfaceZoom?(scale: number): void
   /** vclaw inbox: reads the frozen spool and pushes state changes. */
   inbox: VclawInboxService
+  /**
+   * vclaw roster: flag-gated room membership poll with the spool fallback.
+   * Optional so suites that exercise other channels keep compiling; absent
+   * means every roster channel answers an honest "not available" snapshot.
+   */
+  roster?: VclawRosterService
   /** Per-prompt VizShow builds: the loopback static server and the build watch. */
   vizshow: VizshowService
   /** Creator-composed shows (`~/.vizmaster/shows/`), announced on each SHOW.json change. */
@@ -306,6 +313,19 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
     }
     return result
   })
+  // Delete is LISTING-ONLY. The service records the path in
+  // `removedSessions`; it never unlinks, renames or moves the session file or
+  // the VizShow builds the session produced. Like archive, it releases the
+  // session's browser tab and terminals before hiding the row.
+  handle('sessions:remove', async (_event, filePath, removed) => {
+    const routed = await sessionsForPath(filePath)
+    const result = await routed.service.remove(filePath, removed)
+    if (removed === true) {
+      services.browser.closeForSession(filePath)
+      await services.terminals.killForSession(filePath)
+    }
+    return result
+  })
 
   handle('agent:start', (_event, rawOptions) => {
     const options = requireRecord(rawOptions, 'options')
@@ -507,6 +527,12 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   handle('schedules:delete', (_event, id) => services.schedules.delete(id))
   handle('schedules:run-now', (_event, id) => services.schedules.runNow(id))
   handle('vclaw-inbox:read', () => services.inbox.snapshot())
+  // The roster reads exactly like the inbox: a snapshot for `read`, a poll for
+  // `refresh` (the renderer calls it after a `/vclaw join` completes; there is
+  // no main-process join event to observe). Flag-off publishes nothing, so the
+  // fan-out below simply never fires.
+  handle('vclaw-roster:read', () => services.roster?.snapshot() ?? emptyRosterSnapshot('roster service is not available'))
+  handle('vclaw-roster:refresh', () => services.roster?.refresh() ?? emptyRosterSnapshot('roster service is not available'))
   // One-click 'Connect your agent' (operator ruling 2026-11-19): the vendored
   // CLI's own login/signup verbs run in-process and return the printed auth
   // link for the Browser pane. A newly approved identity must be visible to
@@ -525,6 +551,13 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
         && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('vclaw-inbox:changed', snapshot)
     }
   })
+  const unsubscribeRoster = services.roster?.onSnapshot((snapshot) => {
+    for (const [id, contents] of authorized) {
+      if (contents.isDestroyed()) { authorized.delete(id); continue }
+      if (isTrustedRendererUrl(contents.getURL(), expectedRendererUrl)
+        && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('vclaw-roster:changed', snapshot)
+    }
+  }) ?? (() => undefined)
   // The renderer names an OPERATION, never a subject. Both verbs answer typed values: a refusal
   // (`not_mutual`, `room_closed`, …) is something the UI renders, and `disabled` is the only
   // trace the `VCLAW_PROMPTS` flag leaves.
@@ -714,6 +747,7 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       unsubscribeOmpSessionChanges()
       unsubscribePiSessionChanges()
       unsubscribeInbox()
+      unsubscribeRoster()
       unsubscribeSuggestions()
       unsubscribeVizshow()
       unsubscribeShows()

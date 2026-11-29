@@ -1,0 +1,471 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { VclawInboxMessage, VclawInboxSnapshot } from './inbox-spool'
+import { vclawSdkRootDirectory } from './vclaw-sdk-root'
+import { isRecord } from './validation'
+import type { VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
+
+/**
+ * VClaw roster service (People surface §1, option B; ruling 2026-11-30).
+ *
+ * Lifecycle mirrors `VclawInboxService`: a main-process service computes ONE
+ * snapshot and the IPC layer fans it out to trusted renderers. The difference is
+ * the source: an advisory room membership poll (`vclaw names <room> --json`)
+ * over the existing in-process verb runner. Construction is inert; `start()` is
+ * the only thing that can poll or publish.
+ *
+ * Flag-off by default (`VIZMASTER_ROSTER=1` opt-in): with the flag off the
+ * service publishes nothing at all, opens no connection, and never polls, so
+ * the renderer stays fail-closed exactly as it does with no publisher.
+ *
+ * NO DEFAULT ROOM (ruling 2): VizApp must never silently join or poll
+ * `#vcc-viz`. The bundle at 2.5.0 exposes membership only PER ROOM
+ * (`vclaw names <room>`) — neither `status --deep` nor `who` reports a joined
+ * room, and there is no `rooms`/`joined` verb in the `VERBS` registry. `list`
+ * enumerates site-fabric streams, not this identity's joins. The honest seam is
+ * therefore an explicit `room` option with no default; when it is absent the
+ * snapshot falls back to spool-claimed senders. Upstream must expose a
+ * machine-readable joined-room report before VizApp can discover one.
+ *
+ * Presence precedence (ruling 1), derived ONCE here:
+ *   AGENT_CARDS KV (45 s TTL) > bundle `agents.hb.>` (90 s TTL) > 'unknown'.
+ * Only the hb half ships today; `agentCards` is an injected seam for ARC R6.
+ */
+
+export const ROSTER_FLAG = 'VIZMASTER_ROSTER'
+export const ROSTER_ROOM_ENV = 'VIZMASTER_ROSTER_ROOM'
+export const ROSTER_POLL_INTERVAL_MS = 60_000
+export const AGENT_CARDS_TTL_MS = 45_000
+export const HB_TTL_MS = 90_000
+export const NO_JOINED_ROOM_DEGRADED =
+  'no joined room — run /vclaw join <room>; the installed vclaw CLI reports no joined room, so the room is configured explicitly'
+
+export type RosterPresence = VclawRosterPeer['presence']
+
+export interface PresenceVerdict {
+  presence: RosterPresence
+  lastSeenMs: number | null
+}
+
+export function rosterEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[ROSTER_FLAG] === '1'
+}
+
+export function disabledRosterSnapshot(nowMs: number = Date.now()): VclawRosterSnapshot {
+  return {
+    source: 'room-roster-kv',
+    observedAt: new Date(nowMs).toISOString(),
+    degraded: `roster disabled — set ${ROSTER_FLAG}=1 to enable`,
+    peers: [],
+  }
+}
+
+export function emptyRosterSnapshot(reason: string, nowMs: number = Date.now()): VclawRosterSnapshot {
+  return { source: 'room-roster-kv', observedAt: new Date(nowMs).toISOString(), degraded: reason, peers: [] }
+}
+
+function freshestTimestamp(values: Array<number | undefined>): number | null {
+  let freshest: number | null = null
+  for (const value of values) {
+    if (value === undefined || !Number.isFinite(value)) continue
+    if (freshest === null || value > freshest) freshest = value
+  }
+  return freshest
+}
+
+/**
+ * The single presence fold (ruling 1). Keys are shared between both maps and
+ * the roster rows (`owner/name` today). A fresh AGENT_CARDS entry wins outright;
+ * otherwise the heartbeat map decides: under 60 s is `active`, under the 90 s
+ * TTL is `recent`, anything older loses its authority and becomes `unknown`
+ * while still reporting the last observed timestamp. Absent keys are absent
+ * from the result — the caller maps a missing verdict to `unknown`.
+ */
+export function derivePresence(
+  agentCards: ReadonlyMap<string, { ts: number }> | undefined,
+  hb: ReadonlyMap<string, { ts: number }> | undefined,
+  now: number,
+): Map<string, PresenceVerdict> {
+  const keys = new Set<string>([...(agentCards?.keys() ?? []), ...(hb?.keys() ?? [])])
+  const out = new Map<string, PresenceVerdict>()
+  for (const key of keys) {
+    const card = agentCards?.get(key)
+    const cardAge = card !== undefined && Number.isFinite(card.ts) ? Math.max(0, now - card.ts) : Number.POSITIVE_INFINITY
+    if (card !== undefined && cardAge < AGENT_CARDS_TTL_MS) {
+      out.set(key, { presence: 'active', lastSeenMs: card.ts })
+      continue
+    }
+    const beat = hb?.get(key)
+    const beatAge = beat !== undefined && Number.isFinite(beat.ts) ? Math.max(0, now - beat.ts) : Number.POSITIVE_INFINITY
+    if (beat !== undefined && beatAge < 60_000) {
+      out.set(key, { presence: 'active', lastSeenMs: beat.ts })
+      continue
+    }
+    if (beat !== undefined && beatAge < HB_TTL_MS) {
+      out.set(key, { presence: 'recent', lastSeenMs: beat.ts })
+      continue
+    }
+    out.set(key, {
+      presence: 'unknown',
+      lastSeenMs: freshestTimestamp([card?.ts, beat?.ts]),
+    })
+  }
+  return out
+}
+
+/**
+ * The spool fallback (design §1 source A): distinct ASSERTED senders from the
+ * inbox snapshot. The sender string is the key because nothing is verified;
+ * rows are always `claimedOnly`, `presence: 'unknown'`, and carry no `nodeId`
+ * (a sender-asserted nkey is never an identity claim).
+ *
+ * Display contract: `displayName` (and `handle`) is the sender-asserted
+ * `fromName`; a later record from the same sender that asserts no name keeps
+ * the previous claim, and with no name at all the key is the readable fallback.
+ * The key stays the bare asserted sender (no slash) so the renderer bridge can
+ * append its `/claimed` resolution marker — `isResolvedPeerKey` then keeps the
+ * consent CTA disabled without inventing a `nodeId`.
+ */
+export function spoolFallbackPeers(messages: readonly VclawInboxMessage[]): VclawRosterPeer[] {
+  const bySender = new Map<string, string | null>()
+  for (const message of messages) {
+    const from = typeof message.from === 'string' ? message.from.trim() : ''
+    const fromName = typeof message.fromName === 'string' ? message.fromName.trim() : ''
+    const key = from || fromName
+    if (!key) continue
+    const previous = bySender.get(key)
+    const displayName = fromName || previous || null
+    bySender.set(key, displayName)
+  }
+  return [...bySender.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, displayName]) => ({
+      key,
+      handle: displayName,
+      displayName: displayName ?? key,
+      // Spool senders are A2A agent nkeys; `fromName` is a display claim beside one.
+      kind: 'agent' as const,
+      presence: 'unknown' as const,
+      lastSeenMs: null,
+      claimedOnly: true,
+      source: 'spool-claim' as const,
+    }))
+}
+
+export interface VclawRosterRunResult {
+  state: string
+  exit: number
+  data?: Record<string, unknown>
+  text: string
+}
+
+export type VclawRosterRunner = (argv: string[]) => Promise<VclawRosterRunResult>
+
+export interface VclawRosterServiceOptions {
+  /** `VIZMASTER_ROSTER === '1'`; off means no polling, no connection, no publication. */
+  enabled: boolean
+  /** Explicit room — deliberately NO default (ruling 2). */
+  room?: string
+  /** TRUE while a harness session is open on this host; room polling runs only then. */
+  isSessionOpen: () => boolean
+  /** Spool fallback source; absent means zero fallback rows. */
+  inboxSnapshot?: () => VclawInboxSnapshot | undefined
+  /** ARC R6 seam; today always absent (only the hb half of presence ships). */
+  agentCards?: () => ReadonlyMap<string, { ts: number }> | undefined
+  /** Injected in tests; defaults to the vendored CLI's in-process runner. */
+  runner?: VclawRosterRunner
+  now?: () => number
+  pollIntervalMs?: number
+  onChange?: (snapshot: VclawRosterSnapshot) => void
+}
+
+type VclawRunModule = {
+  runVclaw(argv: string[]): Promise<{
+    result: { state: string; data?: Record<string, unknown> }
+    exit: number
+    text: string
+  }>
+}
+
+let defaultRunnerPromise: Promise<VclawRosterRunner> | null = null
+
+/**
+ * Pins the member-profile agent-sdk root around an in-process verb run, exactly
+ * as the identity flow does: a member profile must not let the CLI's default
+ * `~/.config/vclaw` paths win over `<root>/config`.
+ */
+async function withProfileSdkEnvironment<T>(run: () => Promise<T>): Promise<T> {
+  const sdkRoot = vclawSdkRootDirectory()
+  if (!sdkRoot) return run()
+  const root = join(homedir(), sdkRoot)
+  const previousHome = process.env.VCLAW_HOME
+  const previousCredsDir = process.env.VCLAW_CREDS_DIR
+  process.env.VCLAW_HOME = root
+  process.env.VCLAW_CREDS_DIR = join(root, 'config')
+  try {
+    return await run()
+  } finally {
+    if (previousHome === undefined) delete process.env.VCLAW_HOME
+    else process.env.VCLAW_HOME = previousHome
+    if (previousCredsDir === undefined) delete process.env.VCLAW_CREDS_DIR
+    else process.env.VCLAW_CREDS_DIR = previousCredsDir
+  }
+}
+
+function loadDefaultRunner(): Promise<VclawRosterRunner> {
+  defaultRunnerPromise ??= (async () => {
+    // DYNAMIC IMPORT IS REQUIRED: the verbs module's URL only exists after the
+    // package's exports map resolves at runtime (the package is vendored inside
+    // app.asar; a static specifier cannot name the dist sibling from here).
+    // Same measured rule as vclaw-identity.
+    const entryUrl = import.meta.resolve('@vclawhub/agent')
+    const module = await import(new URL('./vclaw/run.js', entryUrl).href) as VclawRunModule
+    return async (argv) => {
+      const { result, exit, text } = await withProfileSdkEnvironment(() => module.runVclaw(argv))
+      return { state: result.state, exit, data: result.data ?? {}, text }
+    }
+  })()
+  return defaultRunnerPromise
+}
+
+function boundedMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.length > 200 ? `${message.slice(0, 197)}…` : message
+}
+
+function firstLine(text: string): string {
+  return text.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? ''
+}
+
+function stringField(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function roomRowKey(record: Record<string, unknown>): string | null {
+  const owner = stringField(record, 'owner')
+  const name = stringField(record, 'name')
+  if (!owner || !name) return null
+  return `${owner}/${name}`
+}
+
+/** Heartbeat half of presence, read from the bundle's folded `names --json` rows. */
+function heartbeatMap(members: readonly Record<string, unknown>[], nowMs: number): Map<string, { ts: number }> {
+  const map = new Map<string, { ts: number }>()
+  for (const row of members) {
+    const key = roomRowKey(row)
+    if (key === null) continue
+    let ts: number | undefined
+    if (typeof row.lastSeenMs === 'number' && Number.isFinite(row.lastSeenMs)) {
+      ts = row.lastSeenMs
+    } else if (typeof row.lastSeenMinute === 'number' && Number.isFinite(row.lastSeenMinute) && row.lastSeenMinute >= 0) {
+      ts = nowMs - row.lastSeenMinute * 60_000
+    } else if (typeof row.lastSeenAt === 'string') {
+      const parsed = Date.parse(row.lastSeenAt)
+      if (Number.isFinite(parsed)) ts = parsed
+    }
+    if (ts !== undefined) map.set(key, { ts })
+  }
+  return map
+}
+
+function nodeIdOf(row: Record<string, unknown>): string | undefined {
+  const candidate = stringField(row, 'nodeId') || stringField(row, 'node_id')
+  return candidate || undefined
+}
+
+function roomPeer(
+  row: Record<string, unknown>,
+  verdicts: ReadonlyMap<string, PresenceVerdict>,
+): VclawRosterPeer | null {
+  const key = roomRowKey(row)
+  if (key === null) return null
+  const name = stringField(row, 'name')
+  const nodeId = nodeIdOf(row)
+  const verdict = verdicts.get(key)
+  const kind = row.kind === 'human' || row.kind === 'agent' ? row.kind : 'agent'
+  return {
+    key,
+    handle: name,
+    displayName: name,
+    kind,
+    presence: verdict?.presence ?? 'unknown',
+    lastSeenMs: verdict?.lastSeenMs ?? null,
+    claimedOnly: nodeId === undefined,
+    source: 'room-roster-kv',
+    ...(nodeId === undefined ? {} : { nodeId }),
+  }
+}
+
+export class VclawRosterService {
+  private readonly enabled: boolean
+  private readonly room: string | undefined
+  private readonly isSessionOpen: () => boolean
+  private readonly inboxSnapshot: (() => VclawInboxSnapshot | undefined) | undefined
+  private readonly agentCards: (() => ReadonlyMap<string, { ts: number }> | undefined) | undefined
+  private readonly runner: VclawRosterRunner | undefined
+  private readonly now: () => number
+  private readonly pollIntervalMs: number
+  private readonly onChange: ((snapshot: VclawRosterSnapshot) => void) | undefined
+  private readonly listeners = new Set<(snapshot: VclawRosterSnapshot) => void>()
+  private snapshotValue: VclawRosterSnapshot
+  private started = false
+  private timer: NodeJS.Timeout | undefined
+  private inFlight: Promise<VclawRosterSnapshot> | null = null
+  private hasPublished = false
+
+  constructor(options: VclawRosterServiceOptions) {
+    this.enabled = options.enabled
+    this.room = options.room?.trim() || undefined
+    this.isSessionOpen = options.isSessionOpen
+    this.inboxSnapshot = options.inboxSnapshot
+    this.agentCards = options.agentCards
+    this.runner = options.runner
+    this.now = options.now ?? (() => Date.now())
+    this.pollIntervalMs = options.pollIntervalMs ?? ROSTER_POLL_INTERVAL_MS
+    this.onChange = options.onChange
+    this.snapshotValue = options.enabled
+      ? { source: 'room-roster-kv', observedAt: new Date(this.now()).toISOString(), degraded: 'roster not polled yet', peers: [] }
+      : disabledRosterSnapshot(this.now())
+  }
+
+  async start(): Promise<void> {
+    if (!this.enabled || this.started) return
+    this.started = true
+    // The tick is a no-op while no session is open: `compute()` never reaches
+    // the runner then, so a closed desktop opens no connection at any interval.
+    this.timer = setInterval(() => {
+      void this.refresh()
+    }, this.pollIntervalMs)
+    this.timer.unref?.()
+    await this.refresh(true)
+  }
+
+  stop(): void {
+    this.started = false
+    clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  snapshot(): VclawRosterSnapshot {
+    return this.snapshotValue
+  }
+
+  /** Fan-out for the IPC layer; returns an unsubscribe. */
+  onSnapshot(listener: (snapshot: VclawRosterSnapshot) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** Polls (subject to the flag/session/room gates) and publishes when anything changed. */
+  refresh(force = false): Promise<VclawRosterSnapshot> {
+    if (this.inFlight !== null) return this.inFlight
+    this.inFlight = this.computeAndPublish(force).finally(() => {
+      this.inFlight = null
+    })
+    return this.inFlight
+  }
+
+  private async computeAndPublish(force: boolean): Promise<VclawRosterSnapshot> {
+    const next = await this.compute()
+    const changed = force || !this.hasPublished || JSON.stringify(next) !== JSON.stringify(this.snapshotValue)
+    this.snapshotValue = next
+    // Flag-off is silent by construction: no onChange, no listener, ever.
+    if (this.enabled && changed) {
+      this.hasPublished = true
+      this.onChange?.(next)
+      for (const listener of [...this.listeners]) listener(next)
+    }
+    return next
+  }
+
+  private async compute(): Promise<VclawRosterSnapshot> {
+    const nowMs = this.now()
+    if (!this.enabled) return disabledRosterSnapshot(nowMs)
+    if (!this.isSessionOpen()) {
+      return this.spoolSnapshot(nowMs, 'no harness session is open — room roster not polled')
+    }
+    if (this.room === undefined) return this.spoolSnapshot(nowMs, NO_JOINED_ROOM_DEGRADED)
+    return this.pollRoom(nowMs, this.room)
+  }
+
+  private spoolSnapshot(nowMs: number, degraded: string): VclawRosterSnapshot {
+    let messages: readonly VclawInboxMessage[] = []
+    try {
+      messages = this.inboxSnapshot?.()?.messages ?? []
+    } catch {
+      messages = []
+    }
+    return {
+      source: 'spool-claim',
+      observedAt: new Date(nowMs).toISOString(),
+      degraded,
+      peers: spoolFallbackPeers(messages),
+    }
+  }
+
+  private degradedRoomSnapshot(nowMs: number, room: string, degraded: string): VclawRosterSnapshot {
+    return {
+      source: 'room-roster-kv',
+      roomId: room,
+      observedAt: new Date(nowMs).toISOString(),
+      degraded,
+      peers: [],
+    }
+  }
+
+  private async pollRoom(nowMs: number, room: string): Promise<VclawRosterSnapshot> {
+    let runner: VclawRosterRunner
+    try {
+      runner = this.runner ?? await loadDefaultRunner()
+    } catch (error) {
+      return this.degradedRoomSnapshot(nowMs, room, `room roster unavailable — ${boundedMessage(error)}`)
+    }
+    let result: VclawRosterRunResult
+    try {
+      result = await runner(['names', room, '--json'])
+    } catch (error) {
+      return this.degradedRoomSnapshot(nowMs, room, `room roster poll failed — ${boundedMessage(error)}`)
+    }
+    return this.snapshotFromNames(result, room, nowMs)
+  }
+
+  private snapshotFromNames(result: VclawRosterRunResult, room: string, nowMs: number): VclawRosterSnapshot {
+    const data = result.data ?? {}
+    const note = typeof data.note === 'string' && data.note.trim() ? data.note.trim() : undefined
+    if (result.state === 'degraded') {
+      return this.degradedRoomSnapshot(nowMs, room, note ?? 'roster-KV unavailable — no fabricated roster')
+    }
+    if (result.state === 'unavailable' || result.exit !== 0) {
+      const reason = firstLine(result.text) || note || `room roster unavailable (exit ${result.exit})`
+      return this.degradedRoomSnapshot(nowMs, room, reason)
+    }
+    if (!Array.isArray(data.members)) {
+      return this.degradedRoomSnapshot(nowMs, room, 'roster response carried no member list — no fabricated roster')
+    }
+    const members = data.members.filter(isRecord)
+    let cards: ReadonlyMap<string, { ts: number }> | undefined
+    try {
+      cards = this.agentCards?.()
+    } catch {
+      cards = undefined
+    }
+    const verdicts = derivePresence(cards, heartbeatMap(members, nowMs), nowMs)
+    const peers: VclawRosterPeer[] = []
+    for (const row of members) {
+      const peer = roomPeer(row, verdicts)
+      if (peer !== null) peers.push(peer)
+    }
+    if (members.length > 0 && peers.length === 0) {
+      return this.degradedRoomSnapshot(nowMs, room, 'roster response carried no usable member rows — no fabricated roster')
+    }
+    return {
+      source: 'room-roster-kv',
+      roomId: room,
+      observedAt: new Date(nowMs).toISOString(),
+      peers,
+    }
+  }
+}

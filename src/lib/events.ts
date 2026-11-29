@@ -1,3 +1,5 @@
+import type { VclawRosterApi, VclawRosterPeer, VclawRosterSnapshot } from '../types/roster'
+
 /**
  * Thin re-export so existing imports keep working. The implementation lives in
  * `events/parse.ts` (record coercion), `events/compaction.ts` (compaction
@@ -169,4 +171,64 @@ export function subscribeShareShowIntents(listener: FabricShareShowIntentListene
  */
 export function publishShareShowIntent(intent: FabricShareShowIntent): void {
   for (const listener of [...fabricShareShowIntentListeners]) listener(intent)
+}
+
+/**
+ * Bridge the main-process roster snapshot into the typed seams the People
+ * surface already consumes (`fabric:roster` + `fabric:presence`).
+ *
+ * Listening is deliberate: with `VIZMASTER_ROSTER` off main publishes nothing,
+ * so a bridge that only repaints on its own read would force a "live empty"
+ * verdict. The one initial `read()` below is gated the same way — it repaints
+ * only from a clean snapshot (or one with honest fallback rows), never from the
+ * flag-off / not-yet-polled / roster-KV-down states, which all carry `degraded`
+ * and zero peers.
+ *
+ * Identity gate (ruling 3) is carried by the KEY SHAPE the People surface
+ * already enforces: `isResolvedPeerKey` refuses any key containing `/`. Room
+ * rows are `owner/name`; a spool claim whose asserted sender has no slash gets
+ * a `/claimed` resolution marker. Such rows render normally but their Connect /
+ * Accept / Share Show CTA stays disabled ("waiting for identity resolution"),
+ * and nothing can dispatch an intent keyed on a display or asserted identity.
+ * Only a peer that actually carries `nodeId` maps to a resolved key.
+ */
+export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onChanged'>): () => void {
+  const toEntry = (peer: VclawRosterPeer): FabricRosterEntry => {
+    const online = peer.presence === 'active' || peer.presence === 'recent'
+    return {
+      nodeId: peer.nodeId ?? (peer.key.includes('/') ? peer.key : `${peer.key}/claimed`),
+      handle: peer.handle,
+      displayName: peer.displayName,
+      kind: peer.kind,
+      online,
+      lastSeenMs: peer.lastSeenMs,
+      consent: 'none',
+    }
+  }
+  let appliedAt = ''
+  const apply = (snapshot: VclawRosterSnapshot): void => {
+    if (snapshot.observedAt < appliedAt) return
+    // The typed roster seam has no degraded value. A degraded snapshot with no
+    // rows must not be repainted as "live empty" — that is exactly the
+    // fabricated-roster claim the docs forbid. Keep the rows already shown (or
+    // the fail-closed banner) until a clean or fallback-bearing snapshot lands.
+    if (snapshot.degraded !== undefined && snapshot.peers.length === 0) return
+    appliedAt = snapshot.observedAt
+    publishFabricRoster(snapshot.peers.map(toEntry))
+    publishFabricPresence(
+      snapshot.peers.flatMap((peer) => peer.nodeId === undefined
+        ? []
+        : [{
+            nodeId: peer.nodeId,
+            handle: peer.handle,
+            online: peer.presence === 'active' || peer.presence === 'recent',
+            lastSeenMs: peer.lastSeenMs,
+          }]),
+    )
+  }
+  const unsubscribe = api.onChanged(apply)
+  // A freshly loaded window missed whatever main published before this bridge
+  // existed; one read catches it up without waiting for the next 60 s poll.
+  void api.read().then(apply).catch(() => undefined)
+  return unsubscribe
 }
