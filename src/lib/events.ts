@@ -54,3 +54,119 @@ export function subscribeFabricPresence(listener: FabricPresenceListener): () =>
 export function publishFabricPresence(entries: FabricPresenceEntry[]): void {
   for (const listener of [...fabricPresenceListeners]) listener(entries)
 }
+
+/**
+ * Registry-own consent UI state for one roster entry (review doc §1 — the
+ * canonical verdict→state→CTA ruling). These names are VizRegistry vocabulary
+ * mapped onto the social graph, explicitly NOT ARC vocabulary (UI_STYLE_GUIDE
+ * §4): ARC implements `consent_mode` + directed edges; this projection is the
+ * already-ruled UI view of a future consent read.
+ */
+export type FabricConsentState =
+  | 'mutual'
+  | 'pending_incoming'
+  | 'pending_outgoing'
+  | 'none'
+  | 'blocked'
+  | 'pending_curated'
+  | 'closed'
+  | 'unavailable'
+
+/** Human creator vs autonomous agent (display only; never an identity claim). */
+export type FabricPeerKind = 'human' | 'agent'
+
+/**
+ * One People-tab roster entry from the `fabric:roster` typed event.
+ * `nodeId` is the identity key (node_id PK); `handle` is a mutable
+ * display-only column and is never an edge or intent key. Presence is the
+ * same advisory binary as `FabricPresenceEntry`. No secrets, NKeys, or raw
+ * routing subjects ever appear here.
+ */
+export interface FabricRosterEntry {
+  nodeId: string
+  handle: string | null
+  displayName: string
+  kind: FabricPeerKind
+  online: boolean
+  lastSeenMs: number | null
+  consent: FabricConsentState
+  activeSegment?: string
+  currentActivity?: string
+}
+
+/** Renderer→main consent intent, keyed by node_id only (never handle-keyed). */
+export interface FabricConsentIntent {
+  peerId: string
+  action: 'connect' | 'accept' | 'request'
+}
+
+/**
+ * Renderer→main share-show intent, keyed by node_id only. Carries the show
+ * reference id (or null when the session has no current build); the prompt
+ * itself never crosses the renderer boundary — prompt publication is
+ * registry-owned (`promptPublished` boolean; the broker attaches the prompt).
+ */
+export interface FabricShareShowIntent {
+  peerId: string
+  showId: string | null
+}
+
+type FabricRosterListener = (entries: FabricRosterEntry[]) => void
+type FabricConsentIntentListener = (intent: FabricConsentIntent) => void
+type FabricShareShowIntentListener = (intent: FabricShareShowIntent) => void
+
+const fabricRosterListeners = new Set<FabricRosterListener>()
+const fabricConsentIntentListeners = new Set<FabricConsentIntentListener>()
+const fabricShareShowIntentListeners = new Set<FabricShareShowIntentListener>()
+
+/** Subscribe to `fabric:roster`; returns the unsubscribe function. */
+export function subscribeFabricRoster(listener: FabricRosterListener): () => void {
+  fabricRosterListeners.add(listener)
+  return () => {
+    fabricRosterListeners.delete(listener)
+  }
+}
+
+/**
+ * Delivery seam for the future fabric-service publisher (and tests): routes a
+ * `fabric:roster` snapshot to every current subscriber. No-op with no
+ * subscribers. Main-process signing/transport lands with the fabric
+ * publisher (ARC R6) — this seam is typed intent dispatch only.
+ */
+export function publishFabricRoster(entries: FabricRosterEntry[]): void {
+  for (const listener of [...fabricRosterListeners]) listener(entries)
+}
+
+/** Subscribe to renderer consent intents; returns the unsubscribe function. */
+export function subscribeConsentIntents(listener: FabricConsentIntentListener): () => void {
+  fabricConsentIntentListeners.add(listener)
+  return () => {
+    fabricConsentIntentListeners.delete(listener)
+  }
+}
+
+/**
+ * Dispatch a consent intent (Connect / Accept / Request). Transport and
+ * signing land with the fabric publisher; until then this reaches only
+ * in-process listeners (tests/dev), never the network.
+ */
+export function publishConsentIntent(intent: FabricConsentIntent): void {
+  for (const listener of [...fabricConsentIntentListeners]) listener(intent)
+}
+
+/** Subscribe to renderer share-show intents; returns the unsubscribe function. */
+export function subscribeShareShowIntents(listener: FabricShareShowIntentListener): () => void {
+  fabricShareShowIntentListeners.add(listener)
+  return () => {
+    fabricShareShowIntentListeners.delete(listener)
+  }
+}
+
+/**
+ * Dispatch a share-show intent after the two-step preview is confirmed.
+ * Transport and signing land with the fabric publisher; until then this
+ * reaches only in-process listeners (tests/dev), never the network.
+ */
+export function publishShareShowIntent(intent: FabricShareShowIntent): void {
+  for (const listener of [...fabricShareShowIntentListeners]) listener(intent)
+}
