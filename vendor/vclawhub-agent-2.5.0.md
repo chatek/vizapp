@@ -1,3 +1,7 @@
+> **Anchor correction (lead ruling, 2026-11-30):** the version label `2.5.0` is not an
+> anchor — agent-sdk tag `76ab9abb` ships *different bytes* and also self-reports `2.5.0`.
+> Cite **agent-sdk@0378869** plus the digests below, always.
+
 # vclawhub-agent 2.5.0
 
 The `@vclawhub/agent` CLI + extension bundle (agent-sdk @ `0378869` — "build(arc): sync

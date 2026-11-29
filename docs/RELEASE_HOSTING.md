@@ -80,3 +80,46 @@ same feed + artefacts to `vclawhub-assets/vclaw-desktop/` — i.e. run
 `VizMaster-<ver>-vizmaster-{arm64,x64}.zip`, the win exe, and the two composed feed files. Only
 the credential holder can do this step; nothing in the agent-side flow may mint or copy that
 secret.
+
+### Prefix split (lead ruling, 2026-11-30)
+
+`vclaw-desktop/` on that bucket is the **VClaw product's** prefix; VizApp publishing there would
+overwrite the other product's `latest.yml`/`latest-mac.yml` (mutual clobber — a live bug in the
+first version of this fix). VizApp's feed prefix is therefore **`vizmaster-desktop/`**:
+
+```
+https://assets.vizmaster.app/vizmaster-desktop/latest-mac.yml
+https://assets.vizmaster.app/vizmaster-desktop/latest.yml
+```
+
+`build.publish.url` and `scripts/release/publish-feed.mjs` default to it. The `vclaw-desktop/`
+objects this repo briefly created there are removed; the VClaw product keeps its own prefix on
+its own host.
+
+### Pin anchoring (lead ruling, 2026-11-30)
+
+The SDK version **label is not an anchor**: agent-sdk tag `76ab9abb` ships *different bytes* and
+also self-reports `2.5.0`. Every pin, note and release record therefore cites
+**`agent-sdk@0378869`** plus digests. `scripts/build-info.mjs` now emits into `BUILD.json`:
+
+```jsonc
+"agentSdk": { "anchor": "agent-sdk@0378869", "revision": "0378869",
+              "tarball": {"sha256","size"}, "shipped": {"path","sha256","size"} },
+"omp": { "release": "v18.16.0", "darwin-arm64": {"sha256": "…"}, "darwin-x64": {"sha256": "…"} }
+```
+
+so a release names the SDK bytes it injected and the harness it expects to load into. SDK↔harness
+compatibility is **unverified** (SDK docs target OMP 19.2.1; VizApp bundles 18.16.0) — the `omp`
+block makes that gap visible and testable, it does not close it.
+
+### Known agent-sdk defects to pin around (lead, 2026-11-30)
+
+- **G17** — reconnect re-register: a reconnecting SDK process can re-register a peer.
+- **G10** — kill leak: terminated agent processes can leak until reconnect.
+- **JSR-tarball gaps** — the published JSR tarball is not byte-identical to the accepted build
+  surface; do not substitute it for the vendored archive.
+- **JSR latest is not a freshness oracle** — `latest` lags; the pin is revision + digest, never
+  "latest".
+
+The lead will cut `agent-sdk-v2.5.1` at `0378869` and publish it to JSR as the registry anchor;
+no re-vendor is needed for that (same bytes).

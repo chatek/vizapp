@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { buildFeed, FEED_NAMES } from './feed.mjs';
 
 function args() {
-  const out = { mac: [], releasePrefix: 'releases', feedPrefix: 'vclaw-desktop' };
+  const out = { mac: [], releasePrefix: 'releases', feedPrefix: 'vizmaster-desktop' };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
