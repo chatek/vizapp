@@ -271,6 +271,20 @@ export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onCh
   const unsubscribe = api.onChanged(apply)
   // A freshly loaded window missed whatever main published before this bridge
   // existed; one read catches it up without waiting for the next 60 s poll.
-  void api.read().then(apply).catch(() => undefined)
+  // The first read can lose the authorize race (the window mounts and calls
+  // IPC before the main process authorizes the loaded URL — measured
+  // 2026-11-30: 'IPC sender is not authorized'), and a stable roster never
+  // fires onChanged to recover, so the catch-up read retries with a short
+  // backoff. Bounded: five attempts, then the 60 s poll path owns recovery.
+  const catchUp = async (attempt = 0): Promise<void> => {
+    try {
+      apply(await api.read())
+    } catch {
+      if (attempt < 4) {
+        setTimeout(() => { void catchUp(attempt + 1) }, 1000)
+      }
+    }
+  }
+  void catchUp()
   return unsubscribe
 }
