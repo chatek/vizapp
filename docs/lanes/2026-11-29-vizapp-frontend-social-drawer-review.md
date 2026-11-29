@@ -158,10 +158,11 @@ deployed**.
 |---|---|---|---|
 | P1-a/b/c | theme-hide selector; sign-in child owner + chip focus refresh + guest-initiated Renew/Sign-in; roster poll deleted (`pane-presence.ts` + test + style rule) | `f87d38b6` | typecheck 0 errors ×5 tsconfigs; full vitest green |
 | P1-d | broker `promptPublished` parity (boolean-only parse, renderer-prompt rejected, BUILD.json attach on consent, build-trace verbatim author prompt, PROMPT_MAX 4000) + 11 ported tests | `d8011570` | 200 files / 2388 tests passed / 6 skipped; electron-vite build clean |
-| P1-e | this doc: fact-check folded (Addendum 1), D-1 ruled (Addendum 2 + §1), F1/F2 status updated | (this commit) | — |
+| P1-e | this doc: fact-check folded (Addendum 1), D-1 ruled (Addendum 2 + §1), F1/F2 status updated | `9e4ba03f` | — |
+| F1 | People tab per the §1 ruling: `people` InspectorTab + PeoplePanel (ruled CTA map, two-step share preview, node_id-keyed typed intents, fail-closed default while F2 is blocked) + 5 tests | `1eed0a68` | typecheck 0 errors ×5 tsconfigs; 201 files / 2393 tests passed / 6 skipped; electron-vite build clean |
 
 **Disposition of the rest:** F2 BLOCKED on ARC R6 / fabric publisher (upstream; do not
 implement client-side). F5 `/v1/mine` projection — registry-side, lead is fixing. F9
 Streams href — fixed live (`/play/#/prompt-tips`). Drawer widths + embed-hint
-preservation — site-side, in flight. F1 People tab — unblocked by the §1 ruling, awaiting
-the lead's dispatch order.
+preservation — site-side, in flight. F1 People tab — **implemented** (`1eed0a68`),
+ships fail-closed until the F2 publisher lands.
