@@ -71,6 +71,60 @@ export interface VizShareBrokerOptions {
 
 export type VizShareRequestListener = (request: IncomingMessage, response: ServerResponse) => void
 
+/**
+ * Publish-consent rule for the broker-attached prompt: the renderer sends only
+ * `promptPublished`, and the text rides only when the author opted in AND a
+ * local BUILD.json trace matched. Every other case is stripped, so a
+ * renderer-supplied `prompt` can never reach the registry record.
+ */
+function applyPromptConsent(
+  target: { prompt?: string; promptPublished?: boolean },
+  trace: VizBuildTrace | null,
+): void {
+  if (target.promptPublished === true && trace?.prompt !== undefined) {
+    target.prompt = trace.prompt
+    target.promptPublished = true
+    return
+  }
+  delete target.prompt
+  delete target.promptPublished
+}
+
+/** The lesson id of an owned draft, resolved broker-side from `/v1/mine`. */
+function draftTutorialId(records: unknown, id: string): string | null {
+  if (!Array.isArray(records)) return null
+  for (const entry of records) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const record = entry as { id?: unknown; tutorialId?: unknown }
+    if (record.id !== id) continue
+    return typeof record.tutorialId === 'string' && TUTORIAL_ID.test(record.tutorialId) ? record.tutorialId : null
+  }
+  return null
+}
+
+/**
+ * `/v1/mine` records are the registry's verbatim draft rows, so they carry the
+ * author's subHmac plus the consent/prompt facts. Those never cross to an
+ * agent caller (vizshow.ts: "agents never see author.subHmac, consent or
+ * promptExcerpt"), which is why the projection happens here — the registry
+ * sees only the signed-in user's token and cannot tell the agent capability
+ * from the sheet. The human path keeps the full record.
+ */
+const AGENT_HIDDEN_RECORD_KEYS = ['consent', 'promptExcerpt', 'prompt', 'promptPublished'] as const
+
+function projectRecordForAgent(record: unknown): unknown {
+  if (typeof record !== 'object' || record === null || Array.isArray(record)) return record
+  const projected: Record<string, unknown> = { ...(record as Record<string, unknown>) }
+  for (const key of AGENT_HIDDEN_RECORD_KEYS) delete projected[key]
+  const author = projected['author']
+  if (typeof author === 'object' && author !== null && !Array.isArray(author)) {
+    const publicAuthor: Record<string, unknown> = { ...(author as Record<string, unknown>) }
+    delete publicAuthor['subHmac']
+    projected['author'] = publicAuthor
+  }
+  return projected
+}
+
 class BodyTooLargeError extends Error {
   constructor() {
     super('The request body exceeds the broker limit')
@@ -210,7 +264,10 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       requireMethod(response, method, 'GET')
       if (method !== 'GET') return
       const records = await options.api.listMine()
-      sendJson(response, 200, { shows: Array.isArray(records) ? records : [] })
+      const list = Array.isArray(records) ? records : []
+      sendJson(response, 200, {
+        shows: agentDirect ? list.map((record) => projectRecordForAgent(record)) : list,
+      })
       return
     }
     if (url.pathname === '/v1/agent-assertion') {
@@ -241,7 +298,21 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
         return
       }
       const trace = await (options.getBuildTrace ?? latestBuildTrace)(tutorialId)
-      sendJson(response, 200, { trace })
+      // Own-build readback: this is the author's own local BUILD.json, returned
+      // over the capability-gated loopback to their own pane so the ShareSheet
+      // can preview the text and offer the publish toggle. No cross-user
+      // exposure — and the REGISTRY record still only receives `prompt` under
+      // explicit `promptPublished` consent (see applyPromptConsent).
+      sendJson(response, 200, {
+        trace: trace === null
+          ? null
+          : {
+              buildId: trace.buildId,
+              promptExcerpt: trace.promptExcerpt,
+              toolsUsed: trace.toolsUsed,
+              ...(trace.prompt === undefined ? {} : { prompt: trace.prompt }),
+            },
+      })
       return
     }
     if (url.pathname === '/v1/draft') {
@@ -291,6 +362,7 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       // matching build (a hand-written lesson) leaves the payload untouched.
       const trace = await (options.getBuildTrace ?? latestBuildTrace)(submission.tutorialId)
       if (trace !== null) submission.promptExcerpt = trace.promptExcerpt
+      applyPromptConsent(submission, trace)
       const receipt = headerValue(request, 'x-consent-receipt')
       const result = await options.api.submitViz(submission, receipt ?? undefined)
       sendJson(response, 200, { id: result.id, state: 'submitted' })
@@ -309,6 +381,19 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
         return
       }
       const completion = parseDraftCompletion(await readJson(request))
+      // Same publish-consent rule as /v1/submit. The lesson is not on the
+      // completion body, so resolve it from the owned draft; an unresolvable
+      // trace strips the flag and the submission proceeds without a prompt.
+      let trace: VizBuildTrace | null = null
+      if (completion.promptPublished === true) {
+        try {
+          const tutorialId = draftTutorialId(await options.api.listMine(), id)
+          if (tutorialId !== null) trace = await (options.getBuildTrace ?? latestBuildTrace)(tutorialId)
+        } catch {
+          // submitDraft re-runs the /v1/mine lookup and surfaces real failures.
+        }
+      }
+      applyPromptConsent(completion, trace)
       const receipt = headerValue(request, 'x-consent-receipt')
       const result = await options.api.submitDraft(id, completion, receipt ?? undefined)
       sendJson(response, 200, { id, state: 'submitted', revision: result.revision })
