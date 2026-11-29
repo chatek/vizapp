@@ -150,6 +150,23 @@ describe('people panel (fail-closed, F1 ruling)', () => {
     }
   })
 
+  it('disables Share Show without a showId: no preview, no dispatch', () => {
+    const shareIntents = vi.fn()
+    const unsubscribe = subscribeShareShowIntents(shareIntents)
+    try {
+      act(() => root.render(<PeoplePanel/>))
+      act(() => publishFabricRoster([entry({ nodeId: 'n-noshow', handle: 'noshow', consent: 'mutual' })]))
+      const share = $('.people-cta').find((button) => button.textContent?.includes('Share Show'))! as HTMLButtonElement
+      expect(share.disabled).toBe(true)
+      expect(share.title).toBe('open a show first')
+      act(() => share.click())
+      expect(container.querySelector('.people-share-preview')).toBeNull()
+      expect(shareIntents).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('stale presence rows carry advisory last-seen copy, never offline', () => {
     render()
     act(() =>

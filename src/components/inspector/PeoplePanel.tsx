@@ -144,8 +144,15 @@ function ConsentCta({
   if (entry.consent === 'blocked') return <span className="people-cta-copy">Blocked by this peer</span>
   if (entry.consent === 'closed') return <span className="people-cta-copy">This node is not accepting requests</span>
   if (entry.consent === 'mutual') {
+    const noShow = showId === null
     return (
-      <button type="button" className="people-cta" disabled={disabled} onClick={onShare}>
+      <button
+        type="button"
+        className="people-cta"
+        disabled={disabled || noShow}
+        title={noShow ? 'open a show first' : undefined}
+        onClick={onShare}
+      >
         <Share2 size={12} strokeWidth={1.75}/> Share Show
       </button>
     )
@@ -199,6 +206,7 @@ function SharePreview({
   const overlayRef = useFocusTrap<HTMLElement>(true, onClose)
   const recipient = entry.handle !== null ? `@${entry.handle}` : entry.nodeId.slice(0, 8)
   const send = () => {
+    if (showId === null) return // belt and braces: never dispatch a null-showId intent
     publishShareShowIntent({ peerId: entry.nodeId, showId })
     onClose()
   }
