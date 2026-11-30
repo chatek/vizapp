@@ -37,4 +37,26 @@ describe('updater feed', () => {
     expect(pickPrimary(macFiles, 'mac')).toBe('VizMaster-1.1.21-vizmaster-arm64.zip')
     expect(pickPrimary(winFiles, 'win')).toBe('VizMaster-1.1.21-vizmaster-win-x64.exe')
   })
+
+  it('pickPrimary falls back to files[0] when no artefact matches the platform pattern', () => {
+    // a mac feed whose files[] only carries the exe, and a win feed with only zips —
+    // both must still point at a file that IS present in files[]
+    expect(pickPrimary(winFiles, 'mac')).toBe('VizMaster-1.1.21-vizmaster-win-x64.exe')
+    expect(pickPrimary(macFiles, 'win')).toBe('VizMaster-1.1.21-vizmaster-arm64.zip')
+  })
+
+  it('refuses an empty file list — a feed without files strands every updater', () => {
+    expect(() => pickPrimary([], 'mac')).toThrow(/at least one file/)
+    expect(() => buildFeed({ version: '1.1.21', platform: 'mac', files: [] })).toThrow(/feed needs at least one file/)
+  })
+
+  it('refuses a feed entry without a url', () => {
+    expect(() => buildFeed({ version: '1.1.21', platform: 'mac', files: [{ sha512: 'x', size: 1 } as never] })).toThrow(/needs a url/)
+    expect(() => buildFeed({ version: '1.1.21', platform: 'mac', files: [{ url: '', sha512: 'x', size: 1 }] })).toThrow(/needs a url/)
+  })
+
+  it('stamps releaseDate with the current time when none is given', () => {
+    const yml = buildFeed({ version: '1.1.21', platform: 'mac', files: macFiles })
+    expect(yml).toMatch(/releaseDate: '\d{4}-\d{2}-\d{2}T/)
+  })
 })

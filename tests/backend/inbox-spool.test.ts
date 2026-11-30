@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildSnapshot,
   classifyState,
@@ -7,6 +9,7 @@ import {
   findSpoolPath,
   INBOX_STATE_LABEL,
   lastSeqOf,
+  listInboxDirectory,
   mergeSpool,
   parseSpool,
   readOwnNkey,
@@ -14,7 +17,7 @@ import {
   type VclawInboxMessage,
 } from '../../electron/main/inbox-spool'
 import { setVclawSdkRootDirectory as pinSdkRoot } from '../../electron/main/vclaw-sdk-root'
-import { VclawInboxService } from '../../electron/main/inbox-service'
+import { lastRenderedSeq, VclawInboxService } from '../../electron/main/inbox-service'
 
 // The frozen contract (agent-sdk pin bf1e237f): <.vclaw/inbox/<tenant>__<self8>.jsonl>,
 // kind-first records, monotonic seq per file, and THREE state labels — never 'complete'.
@@ -429,7 +432,160 @@ describe('W4-9 — the pane’s failure paths', () => {
     const merged = mergeSpool([], [synced, liveDrained])
     expect(merged.map((m) => m.seq)).toEqual([2, 3])
     // and the reverse input order must not change the answer
-    expect(mergeSpool([], [liveDrained, synced]).map((m) => m.seq)).toEqual([2, 3])
+    expect(mergeSpool([], [liveDrained, synced])).toEqual(merged)
     expect(lastSeqOf(merged)).toBe(3) // lastSeq is local seq, not the sync cursor
   })
+})
+
+describe('parse and listing failure branches', () => {
+  it('skips a seq-bearing line whose kind is not a string', () => {
+    const lines = [`${JSON.stringify(record(1))}\n`, `${JSON.stringify({ seq: 2, id: 'no-kind' })}\n`, `${JSON.stringify(record(3))}\n`].join('')
+    expect(parseSpool(lines).map((m) => m.seq)).toEqual([1, 3])
+  })
+
+  it('lists a real directory and returns [] for an unreadable one', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'inbox-listing-'))
+    try {
+      writeFileSync(join(directory, 'vclaw__UBYYRKJH.jsonl'), '')
+      expect(listInboxDirectory(directory)).toEqual(['vclaw__UBYYRKJH.jsonl'])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+    expect(listInboxDirectory(join(tmpdir(), 'inbox-listing-does-not-exist'))).toEqual([])
+  })
+})
+
+describe('pane service seams', () => {
+  const HOME = '/home/test'
+  const SPOOL = `${HOME}/.vizmaster/inbox/vclaw__${SELF8}.jsonl`
+
+  function serviceWith(
+    files: Record<string, string>,
+    overrides: Partial<ConstructorParameters<typeof VclawInboxService>[0]> = {},
+  ): VclawInboxService {
+    // Each test pins the member root itself: the file-level afterEach resets
+    // the sdk root to the legacy profile between tests.
+    pinSdkRoot('vizmaster')
+    return new VclawInboxService({
+      home: HOME,
+      isSessionOpen: () => true,
+      readFile: (path: string) => {
+        if (path.endsWith('credentials.json')) return JSON.stringify({ nkey: NKEY })
+        const contents = files[path]
+        if (contents === undefined) throw new Error(`ENOENT ${path}`)
+        return contents
+      },
+      listDirectory: () => [`vclaw__${SELF8}.jsonl`],
+      statFile: () => ({ mode: 0o100600 }),
+      now: () => new Date('2026-10-31T00:00:00.000Z'),
+      ...overrides,
+    })
+  }
+
+  it('fans snapshots out to listeners until they unsubscribe, and refresh(true) forces a publish', () => {
+    const files: Record<string, string> = { [SPOOL]: `${JSON.stringify(record(1))}\n` }
+    const onChange = vi.fn()
+    const listener = vi.fn()
+    const service = serviceWith(files, { onChange })
+    const unsubscribe = service.onSnapshot(listener)
+    // A no-change refresh publishes nothing.
+    service.refresh()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    // A forced refresh publishes even without a diff.
+    const forced = service.refresh(true)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(forced.messages.map((m) => m.seq)).toEqual([1])
+    // Content change fans out once, then the unsubscribe silences the listener.
+    files[SPOOL] = `${JSON.stringify(record(1))}\n${JSON.stringify(record(2))}\n`
+    const changed = service.refresh()
+    expect(changed.messages).toHaveLength(2)
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(listener).toHaveBeenCalledTimes(2)
+    unsubscribe()
+    files[SPOOL] = `${JSON.stringify(record(1))}\n${JSON.stringify(record(2))}\n${JSON.stringify(record(3))}\n`
+    service.refresh()
+    expect(onChange).toHaveBeenCalledTimes(3)
+    expect(listener).toHaveBeenCalledTimes(2)
+    expect(lastRenderedSeq(service)).toBe(3)
+    service.stop()
+  })
+
+  it('keeps the rendered rows when the spool file becomes unreadable, and drops a bad mode warning', () => {
+    const files: Record<string, string> = { [SPOOL]: `${JSON.stringify(record(1))}\n` }
+    let spoolReadable = true
+    let statThrows = false
+    const service = serviceWith(files, {
+      readFile: (path: string) => {
+        if (path.endsWith('credentials.json')) return JSON.stringify({ nkey: NKEY })
+        if (path === SPOOL && !spoolReadable) throw new Error('EACCES')
+        return files[path]
+      },
+      statFile: (path: string) => {
+        if (path === SPOOL && statThrows) throw new Error('stat failed')
+        return { mode: 0o100600 }
+      },
+    })
+    expect(service.refresh().messages).toHaveLength(1)
+    // An unreadable spool keeps the rows already shown (union by seq).
+    spoolReadable = false
+    const degraded = service.refresh()
+    expect(degraded.messages.map((m) => m.seq)).toEqual([1])
+    // A failing stat is a missing warning, never a crash.
+    spoolReadable = true
+    statThrows = true
+    const unstatted = service.refresh()
+    expect(unstatted.warning).toBeUndefined()
+    expect(unstatted.messages).toHaveLength(1)
+    service.stop()
+  })
+
+  it('surfaces the leak warning for a group-readable spool', () => {
+    const files: Record<string, string> = { [SPOOL]: `${JSON.stringify(record(1))}\n` }
+    const service = serviceWith(files, { statFile: () => ({ mode: 0o100644 }) })
+    const snapshot = service.refresh()
+    expect(snapshot.warning).toContain('644')
+    service.stop()
+  })
+
+  it('debounces watcher events into one refresh (real watcher on the platform clock)', async () => {
+    // Deterministic (fake) time control does not work here: fs.watch delivers
+    // on the real macrotask queue and the debounce setTimeout must run on the
+    // same real clock, so this integration test exercises actual timer
+    // behavior against the platform clock (the rule's documented exception).
+    // Debounce is 10 ms and vi.waitFor polls for the landed signal, so the
+    // test costs milliseconds, not guessed sleeps.
+    pinSdkRoot('vizmaster')
+    const home = mkdtempSync(join(tmpdir(), 'inbox-watch-'))
+    const inbox = join(home, '.vizmaster', 'inbox')
+    mkdirSync(join(home, '.vizmaster', 'config'), { recursive: true })
+    mkdirSync(inbox, { recursive: true })
+    writeFileSync(join(home, '.vizmaster', 'config', 'credentials.json'), JSON.stringify({ nkey: NKEY }))
+    const spoolPath = join(inbox, `vclaw__${SELF8}.jsonl`)
+    writeFileSync(spoolPath, '')
+    let refreshes = 0
+    const service = new VclawInboxService({
+      home,
+      isSessionOpen: () => true,
+      debounceMs: 10,
+      now: () => new Date('2026-10-31T00:00:00.000Z'),
+      onChange: () => { refreshes += 1 },
+    })
+    try {
+      service.start()
+      expect(service.snapshot().messages).toHaveLength(0)
+      writeFileSync(spoolPath, `${JSON.stringify(record(1))}\n`)
+      await vi.waitFor(() => expect(service.snapshot().messages.map((m) => m.seq)).toEqual([1]), { timeout: 9_000 })
+      // A burst of events inside the debounce window collapses into one refresh.
+      writeFileSync(spoolPath, `${JSON.stringify(record(1))}\n${JSON.stringify(record(2))}\n`)
+      writeFileSync(spoolPath, `${JSON.stringify(record(1))}\n${JSON.stringify(record(2))}\n${JSON.stringify(record(3))}\n`)
+      await vi.waitFor(() => expect(service.snapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3]), { timeout: 9_000 })
+      // Three publishes: the forced start refresh + one debounced refresh per burst.
+      expect(refreshes).toBe(3)
+    } finally {
+      service.stop()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
 })

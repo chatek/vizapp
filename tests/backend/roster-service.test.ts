@@ -16,6 +16,8 @@ vi.mock('electron', () => electronMocks)
 import {
   AGENT_CARDS_TTL_MS,
   derivePresence,
+  emptyRosterSnapshot,
+  findRosterPeer,
   HB_TTL_MS,
   NO_JOINED_ROOM_DEGRADED,
   peersFallbackPeers,
@@ -505,5 +507,231 @@ describe('roster IPC gating', () => {
     expect(roster.refresh).toHaveBeenCalledTimes(1)
 
     registration.dispose()
+  })
+})
+
+// --- extended branch coverage (2026-11-30 release batch) ---
+
+describe('peers table defensive parse', () => {
+  it('drops blank lines, separators, titles, the header, and id-less rows', () => {
+    const output = [
+      '',
+      '   ',
+      '─'.repeat(20),
+      '—'.repeat(20),
+      'vclaw peers  (cached)',
+      '(none)',
+      'id  name  tier  buddy  last seen  source',
+      '—  Ada  member  —  —  kv',
+      'N-1  —  member  —  2026-11-30T01:00:00.000Z  kv',
+      'N-2  Bob  member  —  not-a-date  kv',
+    ].join('\n')
+    const peers = peersFallbackPeers(output)
+    expect(peers.map((peer) => [peer.key, peer.handle, peer.displayName, peer.lastSeenMs])).toEqual([
+      ['N-1', null, 'N-1', Date.parse('2026-11-30T01:00:00.000Z')],
+      ['N-2', 'Bob', 'Bob', null],
+    ])
+    for (const peer of peers) {
+      expect(peer.claimedOnly).toBe(false)
+      expect(peer.source).toBe('peer-cache')
+      expect(peer.presence).toBe('unknown')
+      expect(peer.nodeId).toBeUndefined()
+    }
+  })
+})
+
+describe('peer lookup and degraded snapshots', () => {
+  it('emptyRosterSnapshot carries the reason with no rows', () => {
+    const snapshot = emptyRosterSnapshot('why not', NOW)
+    expect(snapshot).toEqual({ source: 'room-roster-kv', observedAt: iso(NOW), degraded: 'why not', peers: [] })
+  })
+
+  it('findRosterPeer matches nodeId or key, trims, and never fuzzy-matches a handle', () => {
+    const peers = [
+      { ...peersFallbackPeers('N-1  Ada  member  —  —  kv')[0]!, nodeId: 'node-1' },
+      peersFallbackPeers('owner/name  Claims  member  —  —  kv')[0]!,
+    ]
+    expect(findRosterPeer(peers, 'node-1')?.key).toBe('N-1')
+    expect(findRosterPeer(peers, 'owner/name')?.key).toBe('owner/name')
+    expect(findRosterPeer(peers, '  owner/name  ')).toBeDefined()
+    expect(findRosterPeer(peers, 'Ada')).toBeUndefined()
+    expect(findRosterPeer(peers, '')).toBeUndefined()
+    expect(findRosterPeer(peers, '   ')).toBeUndefined()
+  })
+})
+
+describe('room rows: heartbeat fields and unusable rows', () => {
+  it('maps lastSeenMinute and lastSeenAt into the heartbeat fold', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'alice', name: 'alice-1', lastSeenMinute: 0 },
+      { owner: 'bob', name: 'bob-1', lastSeenAt: iso(NOW - 30_000) },
+      { owner: 'carol', name: 'carol-1' },
+      { owner: 'dave', name: 'dave-1', kind: 'human' },
+      { owner: 'eve', name: 'eve-1', kind: 'triangle' },
+      { owner: 'frank', name: 'frank-1', node_id: 'node-f' },
+    ]))
+    const subject = service({ runner })
+    await subject.start()
+    subject.stop()
+    const byKey = new Map(subject.snapshot().peers.map((peer) => [peer.key, peer]))
+    expect(byKey.get('alice/alice-1')).toMatchObject({ presence: 'active', lastSeenMs: NOW, claimedOnly: true })
+    expect(byKey.get('bob/bob-1')).toMatchObject({ presence: 'active', lastSeenMs: NOW - 30_000 })
+    expect(byKey.get('carol/carol-1')).toMatchObject({ presence: 'unknown', lastSeenMs: null })
+    expect(byKey.get('dave/dave-1')).toMatchObject({ kind: 'human' })
+    expect(byKey.get('eve/eve-1')).toMatchObject({ kind: 'agent' })
+    expect(byKey.get('frank/frank-1')).toMatchObject({ nodeId: 'node-f', claimedOnly: false })
+    expect(subject.findPeer('node-f')?.key).toBe('frank/frank-1')
+    expect(subject.findPeer('eve/eve-1')).toBeDefined()
+    expect(subject.findPeer('nobody')).toBeUndefined()
+    expect(subject.findPeer('  ')).toBeUndefined()
+  })
+
+  it('degrades honestly when members carry no usable keys', async () => {
+    const runner = vi.fn(async () => namesResult([
+      { owner: 'alice' },
+      { name: 'nameless-owner' },
+    ]))
+    const subject = service({ runner })
+    await subject.start()
+    subject.stop()
+    expect(subject.snapshot().degraded).toBe('roster response carried no usable member rows — no fabricated roster')
+    expect(subject.snapshot().peers).toEqual([])
+  })
+
+  it('surfaces the first line of a failed room poll and the default degraded note', async () => {
+    const failing = service({ runner: vi.fn(async () => ({ state: 'unavailable', exit: 3, data: {}, text: 'first line\nsecond line' })) })
+    await failing.start()
+    failing.stop()
+    expect(failing.snapshot().degraded).toBe('first line')
+
+    const degradedNoNote = service({ runner: vi.fn(async () => ({ state: 'degraded', exit: 0, data: {}, text: '' })) })
+    await degradedNoNote.start()
+    degradedNoNote.stop()
+    expect(degradedNoNote.snapshot().degraded).toBe('roster-KV unavailable — no fabricated roster')
+
+    const degradedWithNote = service({ runner: vi.fn(async () => ({ state: 'degraded', exit: 0, data: { note: '  kv down  ' }, text: '' })) })
+    await degradedWithNote.start()
+    degradedWithNote.stop()
+    expect(degradedWithNote.snapshot().degraded).toBe('kv down')
+
+    const thrown = service({ runner: vi.fn(async () => { throw new Error('cli exploded') }) })
+    await thrown.start()
+    thrown.stop()
+    expect(thrown.snapshot().degraded).toBe('room roster poll failed — cli exploded')
+    expect(thrown.snapshot().peers).toEqual([])
+  })
+
+  it('keeps the room snapshot empty when the poll could not even run', async () => {
+    // An in-process CLI run without a live human session degrades with the
+    // precise reason instead of fabricating a roster.
+    const subject = service({ runner: vi.fn(async () => ({ state: 'unavailable', exit: 1, data: {}, text: 'human-session-required: sign-in expired' })) })
+    await subject.start()
+    subject.stop()
+    expect(subject.snapshot().degraded).toBe('human-session-required: sign-in expired')
+    expect(subject.snapshot().peers).toEqual([])
+    expect(subject.snapshot().source).toBe('room-roster-kv')
+  })
+})
+
+describe('presence tick and change detection', () => {
+  function deferred<T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise })
+    return { promise, resolve }
+  }
+
+  const peersTable = 'N-1  Ada  member  —  2026-11-30T01:00:00.000Z  kv'
+
+  it('starts with the honest not-polled-yet snapshot', () => {
+    const subject = service({ runner: vi.fn() })
+    expect(subject.snapshot().degraded).toBe('roster not polled yet')
+    expect(subject.snapshot().peers).toEqual([])
+  })
+
+  it('refreshFromPresence is a no-op when disabled or not started', () => {
+    const disabled = service({ enabled: false, runner: vi.fn() })
+    disabled.refreshFromPresence()
+    expect(disabled.snapshot().degraded).toContain('VIZMASTER_ROSTER=1')
+
+    const notStarted = service({ runner: vi.fn() })
+    notStarted.refreshFromPresence()
+    expect(notStarted.snapshot().degraded).toBe('roster not polled yet')
+  })
+
+  it('falls back to a full compute when a tick lands before any source is cached', async () => {
+    const gate = deferred<VclawRosterRunResult>()
+    const runner = vi.fn(() => gate.promise)
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => undefined })
+    const started = subject.start()
+    // The start poll is still in flight; the presence tick re-runs the compute.
+    subject.refreshFromPresence()
+    const table = peersTable
+    gate.resolve({ state: 'ok', exit: 0, data: {}, text: table })
+    await started
+    subject.stop()
+    expect(runner).toHaveBeenCalledTimes(2)
+    expect(subject.snapshot().source).toBe('peer-cache')
+  })
+
+  it('rebuilds a peer-cache snapshot from the cache and skips identical content', async () => {
+    const runner = vi.fn(async () => ({ state: 'ok', exit: 0, data: {}, text: peersTable }))
+    const onChange = vi.fn()
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => undefined, onChange })
+    await subject.start()
+    expect(subject.snapshot().source).toBe('peer-cache')
+    subject.refreshFromPresence()
+    // The cached-source recompute resolves in microtasks; setImmediate waits
+    // for it without touching the wall clock.
+    await new Promise((resolve) => setImmediate(resolve))
+    // Identical rows and no hbLive movement: no second publish, no second poll.
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(runner).toHaveBeenCalledTimes(1)
+    subject.stop()
+  })
+
+  it('rebuilds a spool snapshot from the cache when the spool changes', async () => {
+    let messages = [message(1)]
+    const runner = vi.fn(async () => ({ state: 'unavailable', exit: 7, data: {}, text: '' }))
+    const onChange = vi.fn()
+    const subject = service({ room: undefined, runner, inboxSnapshot: () => inboxSnapshot(messages), onChange })
+    await subject.start()
+    expect(subject.snapshot()).toMatchObject({ source: 'spool-claim', degraded: 'peers poll failed: exit 7' })
+    expect(onChange).toHaveBeenCalledTimes(1)
+
+    // A NEW sender (same one would dedupe to identical rows and not publish).
+    messages = [message(1), { ...message(2), from: 'OTHERSENDER', fromName: 'other-claim' }]
+    subject.refreshFromPresence()
+    // The cached-source recompute resolves in microtasks; setImmediate waits
+    // for it without touching the wall clock.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(subject.snapshot().peers.map((peer) => peer.key)).toEqual(['OTHERSENDER', 'UBN5HKOLCWNK'])
+    subject.stop()
+  })
+
+  it('deduplicates concurrent refresh calls into one poll', async () => {
+    const gate = deferred<VclawRosterRunResult>()
+    const runner = vi.fn(() => gate.promise)
+    const subject = service({ runner })
+    const first = subject.refresh()
+    const second = subject.refresh()
+    expect(second).toBe(first)
+    gate.resolve(namesResult([{ owner: 'alice', name: 'alice-1', lastSeenMinute: 0 }]))
+    await first
+    subject.stop()
+    expect(runner).toHaveBeenCalledTimes(1)
+  })
+
+  it('fans snapshots out to subscribers until they unsubscribe', async () => {
+    const runner = vi.fn(async () => namesResult([{ owner: 'alice', name: 'alice-1', lastSeenMinute: 0 }]))
+    const subject = service({ runner })
+    const received: VclawRosterSnapshot[] = []
+    const unsubscribe = subject.onSnapshot((snapshot) => received.push(snapshot))
+    await subject.start()
+    expect(received).toHaveLength(1)
+    unsubscribe()
+    await subject.refresh(true)
+    expect(received).toHaveLength(1)
+    subject.stop()
   })
 })

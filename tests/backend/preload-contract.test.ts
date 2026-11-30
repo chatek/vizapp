@@ -99,6 +99,23 @@ const INVOKE_CASES: Array<[domain: string, method: string, channel: string, args
   ['schedules', 'resume', 'schedules:resume', ['schedule']],
   ['schedules', 'delete', 'schedules:delete', ['schedule']],
   ['schedules', 'runNow', 'schedules:run-now', ['schedule']],
+  ['providerSetup', 'options', 'providers:setup-options', []],
+  ['providerSetup', 'setupVclawLlm', 'providers:setup-vclaw-llm', ['secret']],
+  ['providerSetup', 'setupOwnProvider', 'providers:setup-own-provider', ['own-family', 'secret', ['model-a']]],
+  ['providerSetup', 'vclawStatus', 'providers:vclaw-status', []],
+  ['providerSetup', 'vclawUsage', 'providers:vclaw-usage', []],
+  ['inbox', 'read', 'vclaw-inbox:read', []],
+  ['roster', 'read', 'vclaw-roster:read', []],
+  ['roster', 'refresh', 'vclaw-roster:refresh', []],
+  ['vclawIdentity', 'connect', 'vclaw-identity:connect', []],
+  ['vizshow', 'state', 'vclaw-vizshow:state', []],
+  ['vizshow', 'forSession', 'vclaw-vizshow:for-session', ['/session.jsonl']],
+  ['vizshow', 'shows', 'vclaw-vizshow:shows', []],
+  ['suggestions', 'catalogue', 'vclaw-suggestions:catalogue', []],
+  ['suggestions', 'consent', 'vclaw-suggestions:consent', [{ action: 'invoke', suggestionId: 's1' }]],
+  ['suggestions', 'feedback', 'vclaw-suggestions:feedback', ['s1', 'accepted', 120]],
+  ['suggestions', 'feedback', 'vclaw-suggestions:feedback', ['s1', 'dismissed']],
+  ['suggestions', 'link', 'vclaw-suggestions:link', []],
 ]
 
 const SUBSCRIPTION_CASES: Array<[domain: string, method: string, channel: string]> = [
@@ -112,6 +129,14 @@ const SUBSCRIPTION_CASES: Array<[domain: string, method: string, channel: string
   ['browser', 'onPointer', 'browser:pointer'],
   ['browser', 'onActivity', 'browser:activity'],
   ['schedules', 'onChanged', 'schedules:changed'],
+  ['sessions', 'onChanged', 'sessions:changed'],
+  ['inbox', 'onChanged', 'vclaw-inbox:changed'],
+  ['roster', 'onChanged', 'vclaw-roster:changed'],
+  ['fabricIntents', 'onResult', 'fabric-intent:result'],
+  ['vizshow', 'onChanged', 'vclaw-vizshow:changed'],
+  ['vizshow', 'onShowsChanged', 'vclaw-vizshow:shows-changed'],
+  ['suggestions', 'subscribe', 'vclaw-suggestions:changed'],
+  ['suggestions', 'onDraftOutcome', 'vclaw-suggestions:draft-state'],
 ]
 
 describe('preload bridge contract', () => {
@@ -158,6 +183,33 @@ describe('preload bridge contract', () => {
   ] as const)('sends terminal.%s through fixed channel %s', (method, channel, args) => {
     const api = electronMocks.api as BridgeApi
     api.terminal[method](...args)
+    expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith(channel, ...args)
+  })
+
+  it.each([
+    ['vizshow', 'url', [], 'vclaw-vizshow:url', [null]],
+    ['vizshow', 'url', ['build-1'], 'vclaw-vizshow:url', ['build-1']],
+    ['vizshow', 'preview', [], 'vclaw-vizshow:preview', ['preview']],
+    ['vizshow', 'preview', ['dev'], 'vclaw-vizshow:preview', ['dev']],
+    ['vizshow', 'showUrl', [], 'vclaw-vizshow:show-url', [null]],
+    ['vizshow', 'showUrl', ['show-1'], 'vclaw-vizshow:show-url', ['show-1']],
+    ['suggestions', 'openSession', ['peer', 'conv'], 'vclaw-suggestions:consent', [{ action: 'open', peer: 'peer', conversationId: 'conv' }]],
+    ['suggestions', 'openSession', ['peer', 'conv', 60], 'vclaw-suggestions:consent', [{ action: 'open', peer: 'peer', conversationId: 'conv', ttlS: 60 }]],
+    ['suggestions', 'closeSession', [], 'vclaw-suggestions:consent', [{ action: 'close' }]],
+    ['suggestions', 'closeSession', ['room'], 'vclaw-suggestions:consent', [{ action: 'close', roomId: 'room' }]],
+  ] as const)('translates %s.%s arguments onto fixed channel %s', async (domain, method, methodArgs, channel, wireArgs) => {
+    const api = electronMocks.api as BridgeApi
+    await api[domain][method](...methodArgs)
+    expect(electronMocks.ipcRenderer.invoke).toHaveBeenCalledTimes(1)
+    expect(electronMocks.ipcRenderer.invoke).toHaveBeenCalledWith(channel, ...wireArgs)
+  })
+
+  it.each([
+    ['fabricIntents', 'dispatch', 'fabric-intent:dispatch', [{ kind: 'noop' }]],
+    ['suggestions', 'draft', 'vclaw-suggestions:draft', [{ text: 'hello' }]],
+  ] as const)('sends %s.%s fire-and-forget through fixed channel %s', (domain, method, channel, args) => {
+    const api = electronMocks.api as BridgeApi
+    api[domain][method](...args)
     expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith(channel, ...args)
   })
 

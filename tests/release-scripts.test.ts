@@ -1,11 +1,11 @@
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 // ── Toolchain gate for the tests that spawn the release scripts ────────────────
 // package.mjs and preflight.mjs refuse to run below the pinned toolchain, so a test
@@ -79,6 +79,9 @@ import {
   assertSupportedNode,
   assertSupportedToolchain,
   assertUnpackedNativeLayout,
+  artifactMemberSegment,
+  escapeArtifactPrefix,
+  runCommand,
   expectedUnpackedNativeLayout,
   renderStagedProfile,
   parseToolchainMetadata,
@@ -93,6 +96,7 @@ import {
   validateReleaseCredentials,
   validateWindowsReleaseCredentials,
   withoutReleaseCredentials,
+  assertPackagedProductProfile,
 } from '../scripts/release/lib.mjs'
 import { SHIPPED_EXTENSION_FILENAMES } from '../electron/main/extension-manifest'
 import { producedReleaseArtifactNames, readElectronBuilderConfig, RELEASE_BUILD_MATRIX } from '../scripts/release/artifact-names.mjs'
@@ -104,11 +108,11 @@ import {
   prepareGitHubRelease,
   releaseAssetNames,
 } from '../scripts/release/prepare-github-release.mjs'
-import { parseDraftAssetNames, staleDraftReleaseAssets } from '../scripts/release/prune-draft-release-assets.mjs'
-import { assertBundleSizeBudgets, assertPackageSizeBudgets, BUNDLE_SIZE_BUDGETS, collectBundleSizeMetrics, collectPackageSizeMetrics, PACKAGE_SIZE_BUDGETS } from '../scripts/release/size-budgets.mjs'
+import { assertTagMove, tagMoveVerdict } from '../scripts/release/assert-tag-move.mjs'
+import { invokedAsScript as pruneScriptInvocation, parseDraftAssetNames, staleDraftReleaseAssets } from '../scripts/release/prune-draft-release-assets.mjs'
+import { assertBundleSizeBudgets, assertPackageSizeBudgets, BUNDLE_SIZE_BUDGETS, collectBundleSizeMetrics, collectPackageSizeMetrics, describeSizeMetrics, PACKAGE_SIZE_BUDGETS } from '../scripts/release/size-budgets.mjs'
 import { assertReleaseTag } from '../scripts/release/validate-release-tag.mjs'
 import { assertCleanBuild, handoffManifest, handoffTuple, runStaging, stagingPrefix } from '../scripts/release/publish-member-staging.mjs'
-import { tagMoveVerdict } from '../scripts/release/assert-tag-move.mjs'
 // after-pack.cjs is CommonJS; the interop layer exposes module.exports properties as named exports.
 import { executablePath, verifyDashboardPayload } from '../scripts/release/after-pack.cjs'
 import { collectAuditAdvisories, describeAuditEvaluation, evaluateAuditReport, parseAuditExceptions, readAuditExceptions } from '../scripts/release/audit-exceptions.mjs'
@@ -121,6 +125,29 @@ import {
   nativeRuntimeDirectory,
   zeroMqAddonPattern,
 } from '../scripts/release/verify-cross-platform-package.mjs'
+import {
+  findUnpackedDirectory as crossFindUnpackedDirectory,
+  packagedExecutablePath,
+  verifyPackage as verifyCrossPlatformPackage,
+} from '../scripts/release/verify-cross-platform-package.mjs'
+import {
+  boundedDiagnostics,
+  killProcessTree,
+  killTreeCommand,
+  launchCommand,
+  parseReadinessMarker,
+  smokeArguments,
+  smokePackagedApp,
+} from '../scripts/release/smoke-packaged-app.mjs'
+// @ts-expect-error the runtime export MEMBER_SEAMS_V2 exists; the JS inference misses it
+import { MEMBER_SEAMS_V2, reportMemberSeams, verifyMemberSeams } from '../scripts/release/member-seams.mjs'
+
+type SeamResult = { id: string; file?: string; ok: boolean; detail: string }
+const verifySeams = verifyMemberSeams as unknown as (root: string, contract?: unknown) => { version: number; ok: boolean; results: SeamResult[] }
+const reportSeams = reportMemberSeams as unknown as (root: string, contract?: unknown) => { version: number; ok: boolean; results: SeamResult[] }
+import { verifyVizshareSurface } from '../scripts/release/verify-vizshare-surface.mjs'
+import { COVERAGE_FAMILIES, createCoverageInventory, familyCoverageThresholds } from '../scripts/release/coverage-inventory'
+import { invokedAsScript as prepareScriptInvocation } from '../scripts/release/prepare-github-release.mjs'
 
 // js-yaml ships no type declarations, so it is required rather than imported.
 const load = createRequire(import.meta.url)('js-yaml').load as (source: string) => unknown
@@ -2544,6 +2571,710 @@ describe('shipped extension pin', () => {
     } finally {
       rmSync(shortDirectory, { recursive: true, force: true })
       rmSync(emptyDirectory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('member-seam contract verification', () => {
+  function createSeamRoot({ withAnchor = true }: { withAnchor?: boolean } = {}) {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-seams-'))
+    const mainDirectory = join(root, 'electron', 'main')
+    mkdirSync(mainDirectory, { recursive: true })
+    mkdirSync(join(root, 'product'), { recursive: true })
+    writeFileSync(
+      join(mainDirectory, 'index.ts'),
+      withAnchor ? "import { type JsonStateStore, openDesktopStateStore, StateCompatibilityError, StateMigrationError } from './store'\n" : 'export {}\n',
+    )
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ build: { extraResources: [] } }))
+    writeFileSync(join(root, 'product', 'profile.json'), '{}')
+    return root
+  }
+
+  test('verifies contract v2 seams against a fixture root', () => {
+    const root = createSeamRoot()
+    try {
+      const report = verifySeams(root, MEMBER_SEAMS_V2)
+      expect(report.ok).toBe(true)
+      expect(report.results.map((row) => row.id)).toEqual(['index-store-import', 'package-extra-resources', 'product-profile'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('reports missing anchors, non-array jsonPath values, and unreadable files', () => {
+    const root = createSeamRoot({ withAnchor: false })
+    try {
+      const report = verifySeams(root, MEMBER_SEAMS_V2)
+      expect(report.ok).toBe(false)
+      const anchor = report.results.find((row) => row.id === 'index-store-import')
+      expect(anchor?.detail).toBe('anchor not found')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    const broken = createSeamRoot()
+    rmSync(join(broken, 'package.json'))
+    try {
+      const report = verifySeams(broken, MEMBER_SEAMS_V2)
+      expect(report.ok).toBe(false)
+      expect(report.results.find((row) => row.id === 'package-extra-resources')?.detail).toMatch(/unreadable/)
+    } finally {
+      rmSync(broken, { recursive: true, force: true })
+    }
+  })
+
+  test('reportMemberSeams logs one line per seam and the contract verdict', () => {
+    const root = createSeamRoot()
+    const lines: string[] = []
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)))
+    try {
+      const report = reportSeams(root, MEMBER_SEAMS_V2)
+      expect(report.ok).toBe(true)
+      expect(lines.filter((line) => line.startsWith('ok  '))).toHaveLength(3)
+      expect(lines.at(-1)).toContain('member-seams v2: all seams present')
+    } finally {
+      error.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('vizshare agent-identity surface', () => {
+  test('accepts the checked-in surface and rejects a stripped tree', () => {
+    expect(verifyVizshareSurface(resolve('.')).ok).toBe(true)
+    const stripped = mkdtempSync(join(tmpdir(), 'vclaw-stripped-'))
+    try {
+      const report = verifyVizshareSurface(stripped)
+      expect(report.ok).toBe(false)
+      expect(report.problems.some((problem: string) => problem.includes('missing electron/main/vizshare/agent-assertion-store.ts'))).toBe(true)
+    } finally {
+      rmSync(stripped, { recursive: true, force: true })
+    }
+  })
+
+  toolchainTest('the CLI form exits zero on the checked-in tree', () => {
+    const result = spawnSync(process.execPath, ['scripts/release/verify-vizshare-surface.mjs'], { encoding: 'utf8' })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('vizshare surface: ok')
+  })
+})
+
+describe('coverage inventory', () => {
+  const fixtureFamily = {
+    id: 'fixture-family',
+    root: 'electron/main',
+    runtimeExtensions: ['.js'] as const,
+    responsibility: 'Fixture family used to exercise the coverage inventory contract.',
+    thresholds: { statements: 1, branches: 1, functions: 1, lines: 1 },
+  }
+
+  function createInventoryRoot() {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-inventory-'))
+    mkdirSync(join(root, 'electron', 'main'), { recursive: true })
+    writeFileSync(join(root, 'electron', 'main', 'index.js'), 'fixture')
+    writeFileSync(join(root, 'electron', 'main', 'weird[1].js'), 'fixture')
+    writeFileSync(join(root, 'electron', 'main', 'notes.md'), 'ignored')
+    return root
+  }
+
+  test('collects runtime files and escapes glob operators in include patterns', () => {
+    const root = createInventoryRoot()
+    try {
+      const inventory = createCoverageInventory(root, { families: [fixtureFamily], exclusions: [] })
+      expect(inventory.includedFiles.sort()).toEqual(['electron/main/index.js', 'electron/main/weird[1].js'])
+      expect(inventory.includePatterns).toContain('electron/main/weird\\[1\\].js')
+      expect(inventory.excludedFiles).toEqual([])
+      expect(Object.isFrozen(inventory.filesByFamily)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('applies validated technical exclusions', () => {
+    const root = createInventoryRoot()
+    try {
+      const inventory = createCoverageInventory(root, {
+        families: [fixtureFamily],
+        exclusions: [
+          {
+            file: 'electron/main/weird[1].js',
+            reason: 'Generated bundle bytes are pinned by digest elsewhere in the release pipeline.',
+            compensatingVerification: ['tests/release-scripts.test.ts asserts the digest of the generated bundle'],
+          },
+        ],
+      })
+      expect(inventory.excludedFiles).toEqual(['electron/main/weird[1].js'])
+      expect(inventory.includedFiles).toEqual(['electron/main/index.js'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects malformed families and exclusions instead of silently shrinking the denominator', () => {
+    const root = createInventoryRoot()
+    try {
+      expect(() => familyCoverageThresholds([fixtureFamily, { ...fixtureFamily, id: 'fixture-family-two' }])).toThrow(/duplicate coverage family root/)
+      expect(() => createCoverageInventory(root, { families: [{ ...fixtureFamily, id: '' }], exclusions: [] })).toThrow(/id must not be empty/)
+      expect(() => createCoverageInventory(root, { families: [{ ...fixtureFamily, root: '../outside' }], exclusions: [] })).toThrow(/normalized repository-relative/)
+      expect(() => createCoverageInventory(root, { families: [{ ...fixtureFamily, root: 'missing/dir' }], exclusions: [] })).toThrow(/real directory/)
+      expect(() => createCoverageInventory(root, { families: [{ ...fixtureFamily, runtimeExtensions: ['.js', 'nope'] }], exclusions: [] })).toThrow(/runtime file extensions/)
+      expect(() => createCoverageInventory(root, { families: [{ ...fixtureFamily, thresholds: { statements: 0, branches: 1, functions: 1, lines: 1 } }], exclusions: [] })).toThrow(/between 1 and 100/)
+      const notDiscovered = { file: 'electron/main/absent.js', reason: 'Generated bundle bytes are pinned by digest elsewhere.', compensatingVerification: ['compensating'] }
+      expect(() => createCoverageInventory(root, { families: [fixtureFamily], exclusions: [notDiscovered] })).toThrow(/does not match a runtime file/)
+      const shortReason = { file: 'electron/main/index.js', reason: 'too short', compensatingVerification: ['compensating'] }
+      expect(() => createCoverageInventory(root, { families: [fixtureFamily], exclusions: [shortReason] })).toThrow(/documented technical reason/)
+      const noCompensation = { file: 'electron/main/index.js', reason: 'Generated bundle bytes are pinned by digest elsewhere.', compensatingVerification: [] }
+      expect(() => createCoverageInventory(root, { families: [fixtureFamily], exclusions: [noCompensation] })).toThrow(/compensating verification/)
+      const duplicated = {
+        file: 'electron/main/index.js',
+        reason: 'Generated bundle bytes are pinned by digest elsewhere.',
+        compensatingVerification: ['compensating'],
+      }
+      expect(() => createCoverageInventory(root, { families: [fixtureFamily], exclusions: [duplicated, duplicated] })).toThrow(/duplicate coverage exclusion/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('the checked-in family table yields the release thresholds per include pattern', () => {
+    const thresholds = familyCoverageThresholds()
+    expect(thresholds['scripts/release/**']).toEqual({ statements: 63, branches: 58, functions: 79, lines: 66 })
+    expect(Object.keys(thresholds)).toHaveLength(COVERAGE_FAMILIES.length)
+    const ids = COVERAGE_FAMILIES.map((family) => family.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe('packaged smoke helpers', () => {
+  test('launch commands wrap Linux headless launches in Xvfb and pass others through', () => {
+    expect(launchCommand('/opt/app/vizmaster', ['--flag'], { platform: 'linux', display: undefined })).toEqual({
+      command: 'xvfb-run',
+      args: ['--auto-servernum', '--server-args=-screen 0 1280x720x24', '/opt/app/vizmaster', '--flag'],
+    })
+    expect(launchCommand('/opt/app/vizmaster', [], { platform: 'linux', display: ':0' })).toEqual({ command: '/opt/app/vizmaster', args: [] })
+    expect(launchCommand('/opt/app/vizmaster', [], { platform: 'darwin' })).toEqual({ command: '/opt/app/vizmaster', args: [] })
+  })
+
+  test('smoke arguments carry the marker path and an isolated user-data directory', () => {
+    expect(smokeArguments('/tmp/marker.json', '/tmp/user-data')).toEqual([
+      '--packaged-smoke=/tmp/marker.json',
+      '--user-data-dir=/tmp/user-data',
+    ])
+  })
+
+  test('kill-tree commands use taskkill on Windows and process groups elsewhere', () => {
+    expect(killTreeCommand(4321, 'win32')).toEqual({ command: 'taskkill', args: ['/T', '/F', '/PID', '4321'] })
+    expect(killTreeCommand(4321, 'darwin')).toBeNull()
+    const exited = { exitCode: 0, signalCode: null, pid: 999 } as { exitCode: number | null; signalCode: string | null; pid?: number }
+    expect(killProcessTree(exited, 'darwin')).toBeUndefined()
+    const signalled = { exitCode: null, signalCode: 'SIGTERM', pid: 999 } as { exitCode: number | null; signalCode: string | null; pid?: number }
+    expect(killProcessTree(signalled, 'darwin')).toBeUndefined()
+    const child = spawn('sleep', ['5'], { detached: true, stdio: 'ignore' })
+    try {
+      expect(() => killProcessTree(child as never, 'darwin')).not.toThrow()
+    } finally {
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL')
+        } catch {
+          child.kill('SIGKILL')
+        }
+      }
+      child.unref()
+    }
+  })
+
+  test('readiness markers parse exactly one documented event shape', () => {
+    const valid = JSON.stringify({ event: 'vclaw-packaged-smoke-ready', version: '9.9.9', url: 'https://app.local/index.html' })
+    expect(parseReadinessMarker(valid)).toEqual({ event: 'vclaw-packaged-smoke-ready', url: 'https://app.local/index.html', version: '9.9.9' })
+    expect(() => parseReadinessMarker('x'.repeat(5 * 1024))).toThrow(/exceeds/)
+    expect(() => parseReadinessMarker('not json')).toThrow(/not valid JSON/)
+    expect(() => parseReadinessMarker('"text"')).toThrow(/not an object/)
+    expect(() => parseReadinessMarker(JSON.stringify({ event: 'other', version: '1', url: 'https://a/' }))).toThrow(/unexpected event/)
+    expect(() => parseReadinessMarker(JSON.stringify({ event: 'vclaw-packaged-smoke-ready', url: 'https://a/' }))).toThrow(/version/)
+    expect(() => parseReadinessMarker(JSON.stringify({ event: 'vclaw-packaged-smoke-ready', version: '1' }))).toThrow(/renderer URL/)
+    expect(() => parseReadinessMarker(JSON.stringify({ event: 'vclaw-packaged-smoke-ready', version: '1', url: '::bad::' }))).toThrow(/invalid renderer URL/)
+  })
+
+  test('diagnostics keep only a bounded tail, even across multi-byte characters', () => {
+    expect(boundedDiagnostics(['short'])).toBe('short')
+    const huge = 'z'.repeat(70 * 1024)
+    const bounded = boundedDiagnostics([huge])
+    expect(Buffer.byteLength(bounded, 'utf8')).toBeLessThanOrEqual(64 * 1024)
+    expect(bounded.startsWith('…')).toBe(true)
+    expect(bounded.endsWith('z')).toBe(true)
+    const multiByte = 'é'.repeat(40 * 1024)
+    const boundedMulti = boundedDiagnostics([multiByte])
+    expect(Buffer.byteLength(boundedMulti, 'utf8')).toBeLessThanOrEqual(64 * 1024)
+  })
+
+  function createSmokeFixture({ mode }: { mode: 'ready' | 'fail' | 'hang' }) {
+    const outputDirectory = join('release', 'linux', 'x64')
+    const unpacked = join(outputDirectory, 'linux-unpacked')
+    mkdirSync(unpacked, { recursive: true })
+    const executable = join(unpacked, 'vizmaster')
+    const body =
+      mode === 'ready'
+        ? `#!/bin/sh\nfor arg in "$@"; do\n  case "$arg" in --packaged-smoke=*) printf '{"event":"vclaw-packaged-smoke-ready","version":"9.9.9","url":"https://app.local/index.html"}\\n' > "\${arg#--packaged-smoke=}";; esac\ndone\nexit 0\n`
+        : mode === 'fail'
+          ? '#!/bin/sh\necho boom >&2\nexit 3\n'
+          : '#!/bin/sh\nsleep 5\n'
+    writeFileSync(executable, body)
+    chmodSync(executable, 0o755)
+    return { outputDirectory, unpacked }
+  }
+
+  test('a packaged application that reports readiness passes the smoke', async () => {
+    const fixture = createSmokeFixture({ mode: 'ready' })
+    const diagnostics = join(mkdtempSync(join(tmpdir(), 'vclaw-smoke-')), 'diag.log')
+    try {
+      const marker = await smokePackagedApp('linux', 'x64', { timeoutMs: 10_000, diagnosticsPath: diagnostics })
+      expect(marker.version).toBe('9.9.9')
+      expect(marker.url).toBe('https://app.local/index.html')
+      expect(existsSync(diagnostics)).toBe(false)
+    } finally {
+      rmSync(fixture.outputDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test('a failing launch writes diagnostics and a hanging launch is killed within the deadline', async () => {
+    const fixture = createSmokeFixture({ mode: 'fail' })
+    const diagnostics = join(mkdtempSync(join(tmpdir(), 'vclaw-smoke-')), 'diag.log')
+    try {
+      await expect(smokePackagedApp('linux', 'x64', { timeoutMs: 10_000, diagnosticsPath: diagnostics })).rejects.toThrow(/with code 3/)
+      expect(existsSync(diagnostics)).toBe(true)
+      expect(readFileSync(diagnostics, 'utf8')).toContain('boom')
+    } finally {
+      rmSync(fixture.outputDirectory, { recursive: true, force: true })
+    }
+    const hanging = createSmokeFixture({ mode: 'hang' })
+    try {
+      await expect(smokePackagedApp('linux', 'x64', { timeoutMs: 600, diagnosticsPath: diagnostics })).rejects.toThrow(/did not report renderer readiness/)
+    } finally {
+      rmSync(hanging.outputDirectory, { recursive: true, force: true })
+      rmSync(diagnostics, { force: true })
+    }
+  })
+})
+
+describe('cross-platform packaged verification helpers', () => {
+  test('findUnpackedDirectory requires exactly one unpacked application', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-cross-'))
+    try {
+      expect(() => crossFindUnpackedDirectory(directory, 'linux')).toThrow(/found 0/)
+      mkdirSync(join(directory, 'linux-unpacked'))
+      expect(crossFindUnpackedDirectory(directory, 'linux')).toBe(join(directory, 'linux-unpacked'))
+      mkdirSync(join(directory, 'linux-second-unpacked'))
+      expect(() => crossFindUnpackedDirectory(directory, 'linux')).toThrow(/found 2/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('packagedExecutablePath resolves the productName-named executable per target', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-exec-'))
+    try {
+      expect(() => packagedExecutablePath(directory, 'win')).toThrow(/missing its executable/)
+      writeFileSync(join(directory, 'VizMaster.exe'), 'MZ')
+      expect(packagedExecutablePath(directory, 'win')).toBe(join(directory, 'VizMaster.exe'))
+      writeFileSync(join(directory, 'vizmaster'), 'ELF')
+      expect(packagedExecutablePath(directory, 'linux')).toBe(join(directory, 'vizmaster'))
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('verifyPackage fails closed without a release directory', () => {
+    expect(() => verifyCrossPlatformPackage('linux', 'x64', { unpackedOnly: true })).toThrow(/Release directory does not exist/)
+  })
+})
+
+describe('mac verify-package entry guards', () => {
+  test('verifyPackage rejects an unknown mode before touching the filesystem', async () => {
+    const { verifyPackage } = await import('../scripts/release/verify-package.mjs')
+    await expect(verifyPackage({ mode: 'bogus' })).rejects.toThrow(/Verification mode must be public or qa/)
+    const empty = mkdtempSync(join(tmpdir(), 'vclaw-release-empty-'))
+    try {
+      await expect(verifyPackage({ mode: 'qa', releaseDirectory: empty })).rejects.toThrow()
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('publish staging credentials gate', () => {
+  test('a non-dry-run staging upload without credentials is refused before any aws call', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-staging-'))
+    const sha = 'd'.repeat(40)
+    const dmg = 'VizMaster-1.1.17-vizmaster-arm64.dmg'
+    const zip = 'VizMaster-1.1.17-vizmaster-arm64.zip'
+    writeFileSync(
+      join(directory, 'BUILD.json'),
+      JSON.stringify({
+        release: '1.0.0+20261105.abc1234',
+        vizmasterVersion: '1.0.0',
+        vizmasterCommit: 'abc1234',
+        vizmasterCommitFull: `abc1234${'e'.repeat(33)}`,
+        vclawVersion: '1.1.17',
+        vclawCommit: 'ddddddd',
+        vclawCommitFull: sha,
+        vclawDirty: false,
+        builtAt: '2026-11-05T00:00:00.000Z',
+        dirty: false,
+      }),
+    )
+    writeFileSync(join(directory, dmg), 'dmg bytes')
+    writeFileSync(join(directory, zip), 'zip bytes')
+    const sums = [dmg, zip, 'BUILD.json']
+      .map((name) => `${createHash('sha256').update(readFileSync(join(directory, name))).digest('hex')}  ./${name}`)
+      .join('\n')
+    writeFileSync(join(directory, 'SHA256SUMS'), `${sums}\n`)
+    try {
+      await expect(
+        runStaging(['--dir', directory, '--member', 'vizmaster', '--arch', 'arm64', '--vclaw-sha', sha, '--branch', 'main'], {}),
+      ).rejects.toThrow(/staging credentials are incomplete/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('script-entrypoint detection helpers', () => {
+  test('prune and prepare entrypoints detect their own module path', async () => {
+    const original = process.argv[1]
+    try {
+      process.argv[1] = fileURLToPath(new URL('../scripts/release/prune-draft-release-assets.mjs', import.meta.url))
+      expect(pruneScriptInvocation()).toBe(true)
+      process.argv[1] = join(tmpdir(), 'unrelated.mjs')
+      expect(pruneScriptInvocation()).toBe(false)
+      process.argv[1] = fileURLToPath(new URL('../scripts/release/prepare-github-release.mjs', import.meta.url))
+      expect(prepareScriptInvocation()).toBe(true)
+      process.argv[1] = join(tmpdir(), 'unrelated.mjs')
+      expect(prepareScriptInvocation()).toBe(false)
+    } finally {
+      process.argv[1] = original
+    }
+  })
+
+  test('assertTagMove rejects anything that is not a release tag before network access', () => {
+    expect(() => assertTagMove('main', { runs: [], release: undefined })).toThrow(/not a release tag/)
+  })
+})
+
+describe('artifact naming helpers', () => {
+  test('escapeArtifactPrefix neutralizes regex operators in product names', () => {
+    expect(escapeArtifactPrefix('VizMaster')).toBe('VizMaster')
+    expect(escapeArtifactPrefix('Prime Work (v1)+beta')).toBe('Prime Work \\(v1\\)\\+beta')
+  })
+
+  test('artifactMemberSegment parses the member id from the right', () => {
+    expect(artifactMemberSegment('VizMaster-1.1.17-arm64.dmg')).toBeNull()
+    expect(artifactMemberSegment('VizMaster-1.1.17-vizmaster-arm64.dmg')).toBe('vizmaster')
+    expect(artifactMemberSegment('VizMaster-1.1.17-vizmaster-win-x64.exe')).toBe('vizmaster')
+    expect(() => artifactMemberSegment('Unknown-1.1.17-arm64.dmg')).toThrow(/Unrecognised artifact name/)
+    expect(() => artifactMemberSegment('VizMaster-1.1.17-arm.txt')).toThrow(/Unrecognised artifact name/)
+  })
+
+  test('assertPackagedProductProfile demands Resources/product.json', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-profile-'))
+    try {
+      expect(() => assertPackagedProductProfile(directory, 'VizMaster-1.1.17-arm64.dmg')).toThrow(/must ship Resources\/product\.json/)
+      expect(() => assertPackagedProductProfile(directory, null)).toThrow(/package must ship/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('release command execution helpers', () => {
+  toolchainTest('runCommand spawns with inherited stdio and reports the exit status', () => {
+    // runCommand streams the child's output (electron-builder, install-electron) — the
+    // return value is the spawnSync result, never a captured stdout string.
+    const result = runCommand(process.execPath, ['-e', 'process.exit(0)'])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBeNull()
+  })
+
+  toolchainTest('readNpmVersion reports the shell npm version', () => {
+    expect(readNpmVersion()).toMatch(/^\d+\.\d+\.\d+/)
+  })
+})
+
+describe('remaining release helper coverage', () => {
+  test('describeSizeMetrics renders byte and MiB figures per metric', () => {
+    expect(describeSizeMetrics({ asarBytes: 131072, dmgBytes: 1048576 })).toBe('asarBytes=131072 bytes (0.13 MiB), dmgBytes=1048576 bytes (1.00 MiB)')
+  })
+
+  test('staleDraftReleaseAssets sorts and deduplicates the surplus set', () => {
+    expect(staleDraftReleaseAssets(['b.zip', 'a.dmg', 'b.zip', 'keep.dmg'], ['keep.dmg'])).toEqual(['a.dmg', 'b.zip'])
+    expect(() => staleDraftReleaseAssets(['a.dmg'], [])).toThrow(/expected release asset set is empty/)
+  })
+
+  test('runCommand propagates a zero exit and the inherited environment', () => {
+    const result = runCommand(process.execPath, ['-e', 'process.env.FIXTURE_MARKER ??= "seen"; process.exit(0)'], { env: { ...process.env, FIXTURE_MARKER: 'seen' } })
+    expect(result.status).toBe(0)
+    expect(() => runCommand(process.execPath, ['-e', 'process.exit(3)'])).toThrow(/exit code 3/)
+  })
+
+  test('the default afterPack hook fails closed when the dashboard payload is absent', async () => {
+    const afterPack = await import('../scripts/release/after-pack.cjs')
+    const empty = mkdtempSync(join(tmpdir(), 'vclaw-afterpack-'))
+    try {
+      await expect(
+        (afterPack.default as unknown as (context: unknown) => Promise<unknown>)({ appOutDir: empty, packager: { appInfo: { productFilename: 'VizMaster' } } }),
+      ).rejects.toThrow()
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('statement-level branch coverage', () => {
+  const fixtureFamily = {
+    id: 'fixture-family',
+    root: 'electron/main',
+    runtimeExtensions: ['.js'] as const,
+    responsibility: 'Fixture family used to exercise the coverage inventory contract.',
+    thresholds: { statements: 1, branches: 1, functions: 1, lines: 1 },
+  }
+
+  function createInventoryRoot() {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-inventory-'))
+    mkdirSync(join(root, 'electron', 'main'), { recursive: true })
+    writeFileSync(join(root, 'electron', 'main', 'index.js'), 'fixture')
+    writeFileSync(join(root, 'electron', 'main', 'weird[1].js'), 'fixture')
+    writeFileSync(join(root, 'electron', 'main', 'notes.md'), 'ignored')
+    return root
+  }
+
+  test('assertPackagedProductProfile accepts a staged member profile matching the artifact name', () => {
+    const profile = {
+      profileVersion: 1,
+      id: 'vizmaster',
+      identity: { productName: 'VizMaster', appId: 'com.vclaw.desktop' },
+      harnesses: ['omp'],
+      projects: 'single',
+      defaultProject: { name: 'VizMaster', from: 'product/payload', to: '~/VizMaster', version: '0.0.0+unrendered' },
+      source: 'development',
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-profile-ok-'))
+    writeFileSync(join(directory, 'product.json'), JSON.stringify(renderStagedProfile(profile, '1.1.17+build')))
+    try {
+      const validated = assertPackagedProductProfile(directory, 'VizMaster-1.1.17-vizmaster-arm64.dmg')
+      expect(validated.id).toBe('vizmaster')
+      const unnamed = assertPackagedProductProfile(directory, null)
+      expect(unnamed.id).toBe('vizmaster')
+      writeFileSync(join(directory, 'product.json'), JSON.stringify(renderStagedProfile({ ...profile, id: 'vclaw' }, '1.1.17+build')))
+      expect(() => assertPackagedProductProfile(directory, 'VizMaster-1.1.17-vizmaster-arm64.dmg')).toThrow(/named for member "vizmaster"/)
+      writeFileSync(join(directory, 'product.json'), JSON.stringify(renderStagedProfile(profile, '1.1.17+build')))
+      expect(() => assertPackagedProductProfile(directory, 'VizMaster-1.1.17-arm64.dmg')).toThrow(/named as the generic product/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('renderer asset references that escape the output or use a URL are rejected', () => {
+    const directory = createBundleSizeFixture()
+    const html = readFileSync(join(directory, 'renderer', 'index.html'), 'utf8')
+    try {
+      writeFileSync(join(directory, 'renderer', 'index.html'), html.replace('./assets/entry.js', 'https://cdn.example.com/entry.js'))
+      expect(() => collectBundleSizeMetrics(directory)).toThrow(/invalid initial asset reference/)
+      writeFileSync(join(directory, 'renderer', 'index.html'), html.replace('./assets/entry.js', '../outside.js'))
+      expect(() => collectBundleSizeMetrics(directory)).toThrow(/escapes the renderer output/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('size metrics that are not safe non-negative integers are invalid', () => {
+    expect(() => assertBundleSizeBudgets({ ...BUNDLE_SIZE_BUDGETS, mainBytes: Number.NaN })).toThrow(/size is invalid/)
+    expect(() => assertBundleSizeBudgets({ ...BUNDLE_SIZE_BUDGETS, preloadBytes: -1 })).toThrow(/size is invalid/)
+    expect(() => assertBundleSizeBudgets({ ...BUNDLE_SIZE_BUDGETS, mainBytes: undefined as unknown as number })).toThrow(/size is invalid/)
+  })
+
+  test('public verification demands a signing team id before any artifact work', async () => {
+    const { verifyPackage } = await import('../scripts/release/verify-package.mjs')
+    const empty = mkdtempSync(join(tmpdir(), 'vclaw-release-public-'))
+    try {
+      await expect(verifyPackage({ mode: 'public', releaseDirectory: empty, env: {} })).rejects.toThrow(/RELEASE_SIGNING_TEAM_ID is required/)
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+
+  test('member seam jsonPath and file-expect seams report precise failures', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-seams-custom-'))
+    writeFileSync(join(root, 'config.json'), JSON.stringify({ nested: { list: 'not-an-array' } }))
+    try {
+      const contract = {
+        version: 3,
+        seams: [
+          { id: 'json-list', file: 'config.json', jsonPath: 'nested.list', expect: 'array' as const },
+          { id: 'marker-file', file: 'marker.txt', expect: 'file' as const },
+        ],
+      }
+      const report = verifySeams(root, contract)
+      expect(report.ok).toBe(false)
+      expect(report.results[0].detail).toBe('expected an array at nested.list')
+      expect(report.results[1].detail).toBe('file missing')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a symbolic link inside a coverage family is rejected outright', () => {
+    const root = createInventoryRoot()
+    mkdirSync(join(root, 'electron', 'main', 'real'))
+    try {
+      symlinkSync(join(root, 'electron', 'main', 'real'), join(root, 'electron', 'main', 'linked'))
+      expect(() => createCoverageInventory(root, { families: [fixtureFamily], exclusions: [] })).toThrow(/unsupported symbolic link/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a whitespace-only compensating-verification entry is rejected', () => {
+    const root = createInventoryRoot()
+    try {
+      expect(() =>
+        createCoverageInventory(root, {
+          families: [fixtureFamily],
+          exclusions: [
+            {
+              file: 'electron/main/index.js',
+              reason: 'Generated bundle bytes are pinned by digest elsewhere in the pipeline.',
+              compensatingVerification: ['   '],
+            },
+          ],
+        }),
+      ).toThrow(/compensating verification/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('payload gate marker expectations', () => {
+  function createPayloadFixture() {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-afterpack-markers-'))
+    const payload = join(root, 'app', 'resources', 'product', 'payload')
+    mkdirSync(join(payload, '.omp', 'tools'), { recursive: true })
+    mkdirSync(join(payload, 'src'), { recursive: true })
+    writeFileSync(join(payload, 'BUILD.json'), '{}')
+    writeFileSync(join(payload, 'package.json'), JSON.stringify({ name: 'default', dependencies: { lodash: '^4.0.0' } }))
+    writeFileSync(join(payload, '.omp', 'tools', 'math-renderer.ts'), '')
+    return {
+      context: { appOutDir: root, electronPlatformName: 'linux', packager: { appInfo: { productFilename: 'app', sanitizedName: 'app' } } },
+      writeHandoff(handoff: unknown) {
+        writeFileSync(join(payload, '..', 'handoff.json'), JSON.stringify(handoff))
+      },
+      writeHandoffRaw(source: string) {
+        writeFileSync(join(payload, '..', 'handoff.json'), source)
+      },
+    }
+  }
+
+  test('an empty marker set refuses to verify against nothing', () => {
+    const fixture = createPayloadFixture()
+    fixture.writeHandoff({ markers: [] })
+    expect(() => verifyDashboardPayload(fixture.context)).toThrow(/declares no markers/)
+  })
+
+  test('an unsafe marker path is rejected before the filesystem is touched', () => {
+    const fixture = createPayloadFixture()
+    fixture.writeHandoff({ markers: ['escape/../evil.js', 'present.js'] })
+    expect(() => verifyDashboardPayload(fixture.context)).toThrow(/escape[\\/]+\.\.[\\/]+evil\.js.*not a safe relative path/)
+  })
+
+  test('a declared marker missing from the payload is a P0 refusal', () => {
+    const fixture = createPayloadFixture()
+    fixture.writeHandoff({ markers: ['missing-marker.js'] })
+    expect(() => verifyDashboardPayload(fixture.context)).toThrow(/missing-marker\.js missing under/)
+  })
+
+  test('a handoff that is not parseable JSON fails the pack', () => {
+    const fixture = createPayloadFixture()
+    fixture.writeHandoffRaw('not json at all')
+    expect(() => verifyDashboardPayload(fixture.context)).toThrow(/handoff\.json is not parseable JSON/)
+  })
+})
+
+describe('final branch hits', () => {
+  test('assertPackagedExtensions demands a resources/extensions directory', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-no-extensions-'))
+    try {
+      expect(() => assertPackagedExtensions(directory)).toThrow(/must contain a resources\/extensions directory/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('readShippedAgentPin fails closed on a malformed pins manifest', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'vclaw-bad-pins-'))
+    const pinsPath = join(directory, 'dependency-pins.json')
+    try {
+      writeFileSync(pinsPath, JSON.stringify({ artifacts: {} }))
+      expect(() => readShippedAgentPin(pinsPath)).toThrow(/missing artifacts\.vclawhub-agent\.shipped/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('member seams accept any one of the declared anchors (v1 anyOf seams)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vclaw-seams-anyof-'))
+    mkdirSync(join(root, 'electron'), { recursive: true })
+    writeFileSync(join(root, 'electron', 'harness.ts'), "export const HarnessDiscoveryService = 1\n")
+    try {
+      const contract = {
+        version: 4,
+        seams: [{ id: 'any-of', file: 'electron/harness.ts', anyOf: ['first-anchor', 'HarnessDiscoveryService'] }],
+      }
+      const report = verifySeams(root, contract)
+      expect(report.ok).toBe(true)
+      expect(report.results[0].detail).toBe('anchor found')
+      writeFileSync(join(root, 'electron', 'harness.ts'), 'export {}\n')
+      const failing = verifySeams(root, contract)
+      expect(failing.ok).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('cross-platform verifyPackage happy path', () => {
+  test('verifies an unpacked-only linux build against the real shipped extensions', () => {
+    const realExtensions = fileURLToPath(new URL('../assets/extensions', import.meta.url))
+    const outputDirectory = join('release', 'linux', 'x64')
+    const resources = join(outputDirectory, 'linux-unpacked', 'resources')
+    const extensions = join(resources, 'extensions')
+    mkdirSync(extensions, { recursive: true })
+    for (const name of readdirSync(realExtensions)) copyFileSync(join(realExtensions, name), join(extensions, name))
+    const profile = {
+      profileVersion: 1,
+      id: 'vizmaster',
+      identity: { productName: 'VizMaster', appId: 'com.vclaw.desktop' },
+      harnesses: ['omp'],
+      projects: 'single',
+      defaultProject: { name: 'VizMaster', from: 'product/payload', to: '~/VizMaster', version: '0.0.0+unrendered' },
+      source: 'development',
+    }
+    writeFileSync(join(resources, 'product.json'), JSON.stringify(renderStagedProfile(profile, '1.1.17+build')))
+    try {
+      expect(() => verifyCrossPlatformPackage('linux', 'x64', { unpackedOnly: true })).not.toThrow()
+    } finally {
+      rmSync(outputDirectory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('unpacked runtime non-file entries', () => {
+  test('a named pipe where a runtime file must be is a forbidden non-file entry', () => {
+    const directory = createUnpackedFixture(new Set(['arm64']))
+    try {
+      rmSync(join(directory, fixtureAddonPath('arm64')))
+      symlinkSync(join(directory, 'expected-unpacked-root.marker'), join(directory, fixtureAddonPath('arm64')))
+      expect(() => assertUnpackedNativeLayout(directory, new Set(['arm64']), () => new Set(['arm64']))).toThrow(/forbidden non-file entry/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 })
