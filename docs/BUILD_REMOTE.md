@@ -1,5 +1,7 @@
 # Remote build — VClaw desktop, `electron-builder --mac dmg zip` flow
 
+**Operator ruling 2026-11-30:** VizApp macOS **release** builds are now cut on the workstation (this machine) — see `docs/lanes/2026-11-30-operator-ruling-local-release-builds.md`. The per-arch remote-host flow below is retired for VizApp mac releases (measured: DERP-only relay made transfer+collect >90 % of a 2 h release; compute was 66 s). Provenance gates are unchanged (clean tree, stamp, packaged-extension digest, feed verification). Windows remains on ct18.
+
 The macOS app is built **only** on `build@build-host.example`; a local
 `release/` tree is a throwaway, not evidence. This file is the authoritative procedure for the
 flow that bundles OMP into the app and emits, per arch, an **unsigned `.dmg`** (mountable

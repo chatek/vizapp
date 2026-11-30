@@ -1,5 +1,7 @@
 # Release flow — branch, build, publish
 
+**Operator ruling 2026-11-30:** VizApp macOS **release** builds are now cut on the workstation (this machine) — see `docs/lanes/2026-11-30-operator-ruling-local-release-builds.md`. The per-arch remote-host flow below is retired for VizApp mac releases (measured: DERP-only relay made transfer+collect >90 % of a 2 h release; compute was 66 s). Provenance gates are unchanged (clean tree, stamp, packaged-extension digest, feed verification). Windows remains on ct18.
+
 **Status:** the model below is the current one (2026-11-05). Where a number here disagrees
 with a newer measurement, the newer measurement wins — update this file in the same change
 that moves it.

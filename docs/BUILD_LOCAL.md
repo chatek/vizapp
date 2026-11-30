@@ -1,5 +1,8 @@
 # Building Vizmaster locally — the QA path
 
+**Operator ruling 2026-11-30:** VizApp macOS **release** builds are now cut on the workstation (this machine) — see `docs/lanes/2026-11-30-operator-ruling-local-release-builds.md`. The per-arch remote-host flow below is retired for VizApp mac releases (measured: DERP-only relay made transfer+collect >90 % of a 2 h release; compute was 66 s). Provenance gates are unchanged (clean tree, stamp, packaged-extension digest, feed verification). Windows remains on ct18.
+
+
 **Status:** measured 2026-11-04 and re-measured 2026-11-05 on an Apple Silicon workstation
 (arm64, Homebrew node 22.22.2; nvm `v24.19.0` activated for the build, electron-builder
 26.15.7). The 2026-11-05 run was a full `--arm64` build: 120 s wall,
