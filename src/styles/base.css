@@ -15,17 +15,19 @@
 
 :root {
   color-scheme: light;
-  --canvas: #ffffff;
-  --sidebar: #f3f3f1;
-  --surface-subtle: #f7f7f5;
-  --surface-hover: #ececea;
-  --surface-selected: #e5e5e2;
-  --surface-raised: #ffffff;
+  /* vizmaster (2026-12-01): background family re-tinted to vclawhub.com's light
+     palette (warm cream ground #f3ede0, ivory surfaces #fff9ef). */
+  --canvas: #f3ede0;
+  --sidebar: #ebe3d4;
+  --surface-subtle: #f7f1e4;
+  --surface-hover: #efe7d8;
+  --surface-selected: #e8dfcd;
+  --surface-raised: #fff9ef;
   --text: #20201e;
   --text-secondary: #686863;
   --text-tertiary: #6f6f69;
-  --border: #e3e3df;
-  --border-strong: #d3d3ce;
+  --border: #e0d6c2;
+  --border-strong: #d2c5ac;
   --focus: #6aa9ff;
   --prime: #5f4bd3;
   --prime-soft: #efecff;
@@ -42,12 +44,12 @@
   --annotation: #2488ff;
   --terminal-bg: #ffffff;
   --terminal-text: #20201e;
-  --terminal-toolbar-bg: #f3f3f1;
-  --terminal-border: #d3d3ce;
+  --terminal-toolbar-bg: #ebe3d4;
+  --terminal-border: #d2c5ac;
   --terminal-control: #686863;
   --terminal-control-active: #20201e;
-  --terminal-control-bg: #e5e5e2;
-  --terminal-control-hover: #dcdcd8;
+  --terminal-control-bg: #e8dfcd;
+  --terminal-control-hover: #e0d6c2;
   --terminal-resize: #c0c0ba;
   --terminal-selection: #c8beff99;
   --terminal-black: #242423;
@@ -80,18 +82,20 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* vizmaster (2026-11-05): default background matches vizmaster.app's dark --bg (#0d0d0d). */
-  --canvas: #0d0d0d;
-  --sidebar: #20201f;
-  --surface-subtle: #242423;
-  --surface-hover: #2b2b29;
-  --surface-selected: #333330;
-  --surface-raised: #222220;
+  /* vizmaster (2026-12-01): background family re-tinted to vclawhub.com's dark
+     palette (page ground #080d14, blue surfaces #0d1b2a) — same sync as the
+     site's cloud/landing/src/styles.css. */
+  --canvas: #080d14;
+  --sidebar: #101a2b;
+  --surface-subtle: #131e30;
+  --surface-hover: #1a2740;
+  --surface-selected: #22314e;
+  --surface-raised: #0d1b2a;
   --text: #f1f1ee;
   --text-secondary: #b3b3ad;
   --text-tertiary: #969690;
-  --border: #343431;
-  --border-strong: #474743;
+  --border: #2a3346;
+  --border-strong: #3a455c;
   --focus: #82b5ff;
   --prime: #a595ff;
   --prime-soft: #312b51;
@@ -106,15 +110,15 @@
   --diff-remove: #402625;
   --diff-remove-line: #ed8a82;
   --annotation: #63aaff;
-  --terminal-bg: #111110;
+  --terminal-bg: #101a2b;
   --terminal-text: #deded9;
-  --terminal-toolbar-bg: #1e1e1d;
-  --terminal-border: #2e2e2c;
+  --terminal-toolbar-bg: #16223a;
+  --terminal-border: #2a3346;
   --terminal-control: #a8a8a3;
   --terminal-control-active: #e3e3de;
-  --terminal-control-bg: #2a2a28;
-  --terminal-control-hover: #2d2d2b;
-  --terminal-resize: #474743;
+  --terminal-control-bg: #1a2740;
+  --terminal-control-hover: #1e2c48;
+  --terminal-resize: #3a455c;
   --terminal-selection: #4d456c88;
   --terminal-black: #20201f;
   --terminal-red: #ed8a82;

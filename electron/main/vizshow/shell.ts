@@ -192,9 +192,9 @@ export function renderShellPage(page: ShellPage): string {
  * topbar over a framed scene) and the diagnostic table are local additions.
  */
 const SHELL_CSS = `:root {
-  --bg: #0d0d0d;
-  --surface: #15151b;
-  --border: #26262f;
+  --bg: #080d14;
+  --surface: #0d1b2a;
+  --border: #ffffff1a;
   --fg: #ececf1;
   --muted: #9a9aa8;
   --purple: #6c5ce7;
@@ -205,9 +205,9 @@ const SHELL_CSS = `:root {
 }
 
 :root[data-theme='light'] {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --border: #d8dae2;
+  --bg: #f3ede0;
+  --surface: #fff9ef;
+  --border: #16283a1f;
   --fg: #1b1c22;
   --muted: #5a5b66;
   --purple: #5b48d6;
