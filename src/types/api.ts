@@ -77,6 +77,61 @@ export interface VizshowBuild {
   entry: string
   prompt?: string
   createdAt?: string
+  /** Render intent stamped into BUILD.json by the build tool, when it had one. */
+  intent?: VizshowBuildIntent
+}
+
+/** The render families the build tool can register; decks are local-only and never synced. */
+export type VizshowRenderKind = 'elucim' | 'vectorplay' | 'three'
+export type VizshowBuildKind = VizshowRenderKind | 'deck'
+
+/** The intent a build carries so a sync can recreate it as a registry draft. */
+export interface VizshowBuildIntent {
+  tutorialId: string
+  kind: VizshowBuildKind
+  params: Record<string, string | number | boolean>
+  frame?: number
+}
+
+/* ------------------------------------------------------------------ *
+ * Local registry sync (`window.prime.registry`, optional: absent until
+ * the main-process sync service ships).
+ * ------------------------------------------------------------------ */
+
+export type RegistryLinkStatus = 'draft' | 'submitted' | 'published'
+
+/** One build's link to its registry record. */
+export interface RegistryLink {
+  buildId: string
+  ulid: string
+  status: RegistryLinkStatus
+  /** Present when the local revision and the registry disagree. */
+  conflict?: unknown
+}
+
+/** A build the main process can upload as a draft (it carries a render intent). */
+export interface RegistryEligibleBuild {
+  buildId: string
+  kind: string
+  prompt?: string
+}
+
+export interface RegistryState {
+  links: RegistryLink[]
+  eligible: RegistryEligibleBuild[]
+  lastSyncedAt: string | null
+  /** True when the last sync needed a sign-in the desktop does not have. */
+  authRequired?: boolean
+  error?: string
+}
+
+export interface RegistrySyncResult {
+  status: 'ok' | 'auth_required' | 'conflict' | 'error'
+  synced: number
+  skipped: number
+  failed: number
+  error?: string
+  state?: RegistryState
 }
 
 /**
@@ -1089,6 +1144,15 @@ export interface PrimeWorkApi {
     forSession(sessionFile: string): Promise<VizshowSessionResult>
     /** Opens a show's NEWEST build through the same loopback resolution as a vizshow link. */
     showUrl(showId?: string): Promise<{ ok: true; url: string; build: VizshowBuild; show: VizshowShow } | { ok: false; error: string }>
+  }
+
+  /**
+   * Local registry sync. Optional so the renderer still compiles (and the index still
+   * renders local builds) on a preload that predates the sync service.
+   */
+  registry?: {
+    state(): Promise<RegistryState>
+    sync(): Promise<RegistrySyncResult>
   }
 
   app: { getMeta(): Promise<AppMeta>; refreshHarnesses(): Promise<{ meta: AppMeta; settings: AppSettings }>; openExternal(url: string): Promise<boolean>; revealPath(path: string): Promise<boolean>; popupMenu(menu: ApplicationMenuName, x: number, y: number): Promise<boolean>; setTitleBarTheme(theme: TitleBarTheme): Promise<boolean>; onOpenSettings(callback: () => void): () => void }

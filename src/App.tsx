@@ -42,7 +42,7 @@ import { useStableCallback } from '@/hooks/useStableCallback'
 import { useToast } from '@/hooks/useToast'
 import { useWorkspaceActions } from '@/hooks/useWorkspaceActions'
 import { useWorkspaceRuntime } from '@/hooks/useWorkspaceRuntime'
-import { HARNESS_IDS, type AppUpdateState, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
+import { HARNESS_IDS, type AppUpdateState, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
 
 const Transcript = lazy(() => import('@/components/Transcript').then((module) => ({ default: module.Transcript })))
 const Inspector = lazy(() => import('@/components/Inspector').then((module) => ({ default: module.Inspector })))
@@ -145,6 +145,8 @@ export default function App() {
   const [connectAgentBusy, setConnectAgentBusy] = useState(false)
   const [browserGeneration, setBrowserGeneration] = useState(0)
   const [browserNavigationRequest, setBrowserNavigationRequest] = useState<{ id: number; url: string }>()
+  const [registryState, setRegistryState] = useState<RegistryState | null>(null)
+  const [registrySyncPending, setRegistrySyncPending] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [voiceOrbOpen, setVoiceOrbOpen] = useState(false)
   const [focusPetVoiceControl, setFocusPetVoiceControl] = useState(false)
@@ -522,6 +524,29 @@ export default function App() {
       if (resolved.ok) openExternal(resolved.url)
     }).catch(() => undefined)
   }, [openExternal])
+
+  // Registry sync is optional: a preload without the service leaves the index purely local.
+  const refreshRegistry = useCallback(() => {
+    const api = window.prime?.registry
+    if (!api) return Promise.resolve()
+    return api.state().then(setRegistryState).catch(() => undefined)
+  }, [])
+  const syncRegistry = useCallback(async () => {
+    const api = window.prime?.registry
+    if (!api || registrySyncPending) return
+    setRegistrySyncPending(true)
+    try {
+      const result = await api.sync()
+      if (result.state !== undefined) setRegistryState(result.state)
+      else await refreshRegistry()
+      if (result.status === 'auth_required') setToast('Sign in to share or sync VizShows.')
+      else if (result.status === 'error') setToast(result.error ?? 'VizShow sync failed.')
+    } catch (error) {
+      setToast(`Could not sync VizShows: ${errorMessage(error)}`)
+    } finally {
+      setRegistrySyncPending(false)
+    }
+  }, [refreshRegistry, registrySyncPending, setToast])
   // Operator ruling (2026-11-29): phases that mean "a newer VizMaster exists
   // elsewhere" open the landing page's download card instead of driving the
   // updater. `not-available` still re-checks, and `downloaded` still restarts;
@@ -875,6 +900,11 @@ export default function App() {
   }, [bridge, busy, externalSessionRunning, queuedMessages, sendPrompt, submitting])
 
   const vizshowBuilds = vizshow.snapshot?.builds ?? EMPTY_BUILDS
+  // Fetch links/eligibility when the index opens and whenever the build list gains or loses a row.
+  useEffect(() => {
+    if (view !== 'vizshows') return
+    void refreshRegistry()
+  }, [view, refreshRegistry, vizshowBuilds.length])
   const page = view === 'projects' ? <ProjectsPage projects={projects} sortMode={settingsState.settings.projectSortMode} onAdd={() => void addProject()} onOpen={selectProject} onRemove={(project) => void removeProject(project)} onTogglePin={(project) => void togglePinProject(project)} />
     : view === 'activity' ? <ActivityPage sessions={sessions} projects={projects} clearedActivity={clearedActivity} onOpen={selectSession} onClear={clearActivity} />
     : view === 'scheduled' ? <ScheduledPage harness={activeHarness} schedules={schedules} nativeHeartbeats={activeHarness === 'prime' ? heartbeats : []} projects={projects} sessions={sessions} models={provider.catalog?.models ?? EMPTY_MODELS} lastSelectedModel={provider.model} error={scheduleError} initialProjectId={activeProject?.id} initialSessionId={activeSession?.id} selectedScheduleId={scheduleFocusId} onCreate={createSchedule} onUpdate={updateSchedule} onPause={(id: string) => mutateSchedule(() => bridge!.schedules.pause(id))} onResume={(id: string) => mutateSchedule(() => bridge!.schedules.resume(id))} onDelete={(id: string) => mutateSchedule(() => bridge!.schedules.delete(id))} onRunNow={(id: string) => mutateSchedule(() => bridge!.schedules.runNow(id))} onPreview={async (timing: ScheduleTiming) => bridge ? bridge.schedules.preview(timing, 3) : { timing, occurrences: [] }} onOpenSession={openScheduledSession} onManageHeartbeat={manageHeartbeat} />
@@ -919,7 +949,7 @@ export default function App() {
         <div ref={layout.sessionWorkspaceRef} className="conversation-column">
           <main className="conversation-pane">
             <Suspense fallback={<LoadingPanel label="VizShows" />}>
-              <VizShowsIndex builds={vizshowBuilds} onOpen={openVizshowBuild} onOpenExternal={openVizshowBuildExternal} />
+              <VizShowsIndex builds={vizshowBuilds} registry={registryState} syncPending={registrySyncPending} onOpen={openVizshowBuild} onOpenExternal={openVizshowBuildExternal} onSync={syncRegistry} />
             </Suspense>
           </main>
         </div>

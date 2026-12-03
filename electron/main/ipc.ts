@@ -26,6 +26,7 @@ import type { SuggestionsService } from './suggestions-service'
 import type { ShowsService } from './shows-service'
 import { newestShowBuild } from './shows-service'
 import type { VizshowService } from './vizshow-service'
+import type { RegistrySyncService } from './registry-sync'
 import { ensureProjectPreview } from './vizmaster-preview'
 import { findVizShowForSession } from './vizshow-session'
 import { homedir } from 'node:os'
@@ -81,6 +82,12 @@ interface Services {
   vizshow: VizshowService
   /** Creator-composed shows (`~/.vizmaster/shows/`), announced on each SHOW.json change. */
   shows: ShowsService
+  /**
+   * Local build → registry draft sync. Optional so suites and pre-sync builds
+   * that never touch this channel still compile; absent answers an empty state
+   * and an honest "not available" sync result.
+   */
+  registry?: RegistrySyncService
   /**
    * Shared prompt auto-complete: NATS subscriber + invoke bridge (contract §4). ABSENT while
    * `VCLAW_PROMPTS` is off — that absence is how the flag reaches the IPC layer, where every
@@ -654,6 +661,35 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       : { ok: false, error: page.error }
   })
   handle('vclaw-vizshow:shows', () => services.shows.snapshot())
+  // Local registry sync: reads the dataset cache, POSTs eligible builds through the broker.
+  handle('vclaw-registry:state', () => services.registry?.state() ?? { links: [], eligible: [], lastSyncedAt: null })
+  handle('vclaw-registry:sync', async () => {
+    const service = services.registry
+    if (!service) return { status: 'error' as const, synced: 0, skipped: 0, failed: 0, error: 'Registry sync is not available' }
+    const items = await service.syncAll()
+    let synced = 0
+    let skipped = 0
+    let failed = 0
+    let firstError: string | undefined
+    for (const item of items) {
+      if (item.status === 'synced') synced += 1
+      else if (item.status === 'skipped') skipped += 1
+      else if (item.status === 'pending') failed += 1
+      if (firstError === undefined && item.error !== undefined) firstError = item.error
+    }
+    const state = service.state()
+    const error = firstError ?? state.error
+    const authRequired = state.authRequired === true || items.some((item) => item.status === 'auth_required')
+    const status = authRequired ? 'auth_required' as const : failed > 0 || error !== undefined ? 'error' as const : 'ok' as const
+    return {
+      status,
+      synced,
+      skipped,
+      failed,
+      ...(error === undefined ? {} : { error }),
+      state,
+    }
+  })
   // A show's builds ARE vizshow build ids, so opening one is the same resolution (and the same
   // lazy loopback bind) as a `vizshow://` link — newest by the build watch's own ordering.
   handle('vclaw-vizshow:show-url', async (_event, showId) => {

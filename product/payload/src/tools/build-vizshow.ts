@@ -192,10 +192,18 @@ async function runViteBuild(cwd: string, entryAbsolute: string, outDir: string):
   });
 }
 
+interface BuildVizShowIntent {
+  tutorialId: string;
+  kind: 'elucim' | 'vectorplay' | 'three';
+  params: Record<string, string | number | boolean>;
+  frame?: number;
+}
+
 interface BuildVizShowInput {
   prompt: string;
   entry: string;
   toolsUsed?: string[];
+  intent?: BuildVizShowIntent;
 }
 
 interface BuildRecord {
@@ -203,6 +211,8 @@ interface BuildRecord {
   prompt: string;
   createdAt: string;
   toolsUsed: string[];
+  /** Render intent, when the caller registered one; the sync service reads this. */
+  intent?: BuildVizShowIntent;
   /** The served page inside the build directory; the desktop mounts `/<id>/` on it. */
   entry: string;
   /** The lesson that was bundled, project-relative — provenance, NOT a served path. */
@@ -217,7 +227,8 @@ const factory: CustomToolFactory = (pi) => {
     description:
       'VizMaster tool: bundles ONE lesson (src/lessons/*.tsx or src/tutorials/*.tsx) into a self-contained VizShow ' +
       'artefact at ~/.vizmaster/vizshow/<build-id>/ (standalone index.html + hashed assets + BUILD.json), which the ' +
-      'VClaw desktop previews in its Browser pane. Call it AFTER the render* tools wrote the lesson. A re-prompt ' +
+      'VClaw desktop previews in its Browser pane. Call it AFTER the render* tools wrote the lesson. Pass `intent` ' +
+      '({tutorialId, kind, params, frame?}) when this build can be synced to the VizRegistry as a draft. A re-prompt ' +
       'creates a NEW directory; existing builds are never modified. Returns {buildId, path, url}.',
     parameters: zodParameters(
       pi.zod.object({
@@ -234,6 +245,29 @@ const factory: CustomToolFactory = (pi) => {
           .array(pi.zod.string())
           .optional()
           .describe('Names of the render tools that produced the lesson, recorded in BUILD.json for provenance.'),
+        intent: pi.zod
+          .object({
+            tutorialId: pi.zod
+              .string()
+              .min(1)
+              .max(64)
+              .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+              .describe('The lesson/tutorial id this build renders (filename stem).'),
+            kind: pi.zod
+              .enum(['elucim', 'vectorplay', 'three'])
+              .describe('The render family; only these three can be synced to the registry.'),
+            params: pi.zod
+              .record(pi.zod.union([pi.zod.number(), pi.zod.boolean(), pi.zod.string()]))
+              .describe('The render parameters, as the render tool received them.'),
+            frame: pi.zod
+              .number()
+              .int()
+              .min(0)
+              .optional()
+              .describe('The elucim frame the artefact represents, when applicable.'),
+          })
+          .optional()
+          .describe('Optional render intent, written to BUILD.json so the desktop can sync this build as a registry draft.'),
       }),
     ),
 
@@ -250,6 +284,7 @@ const factory: CustomToolFactory = (pi) => {
         prompt: params.prompt,
         createdAt: now.toISOString(),
         toolsUsed,
+        ...(params.intent !== undefined ? { intent: params.intent } : {}),
         // The desktop resolves `/<build-id>/` to this file inside the build
         // directory. It is ALWAYS index.html for our artefacts; the lesson that
         // was bundled is recorded separately so the two meanings cannot drift
@@ -339,6 +374,7 @@ const factory: CustomToolFactory = (pi) => {
           lesson: record.lesson,
           toolsUsed: record.toolsUsed,
           createdAt: record.createdAt,
+          ...(record.intent !== undefined ? { intent: record.intent } : {}),
         },
       };
     },

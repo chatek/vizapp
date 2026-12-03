@@ -552,12 +552,24 @@ class VizShowApiClient implements VizShowApi {
     return { id, revision: revisionFrom(result.headers, 1) }
   }
 
-  /** C1: the agent's consent-free draft creation; `submitViz` is untouched. */
+  /**
+   * C1: the agent's consent-free draft creation; `submitViz` is untouched.
+   * Idempotent per build: the registry maps one `buildId` to one record, so a
+   * repeated draft call returns the existing id/revision instead of minting a
+   * second one.
+   */
   async createDraftOnly(draft: VizShowDraft): Promise<{ id: string; revision: number }> {
-    const result = await this.request('/api/vizshows', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(agentDraftBody(draft)),
+    const result = await this.request(`/api/vizshows/by-build/${encodeURIComponent(draft.buildId)}`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        'Idempotency-Key': draft.buildId.slice(0, 128),
+      },
+      body: JSON.stringify({
+        ...agentDraftBody(draft),
+        buildId: draft.buildId,
+        source: { type: 'build', buildId: draft.buildId },
+      }),
     })
     const created = result.body
     const id =

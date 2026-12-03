@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
+import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 
@@ -189,6 +189,10 @@ const api: PrimeWorkApi = {
   },
   vclawIdentity: {
     connect: () => invoke<ConnectAgentOutcome>('vclaw-identity:connect'),
+  },
+  registry: {
+    state: () => invoke<RegistryState>('vclaw-registry:state'),
+    sync: () => invoke<RegistrySyncResult>('vclaw-registry:sync'),
   },
   vizshow: {
     state: () => invoke<VizshowSnapshot>('vclaw-vizshow:state'),

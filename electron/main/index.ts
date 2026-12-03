@@ -49,6 +49,7 @@ import { rosterEnabled, ROSTER_ROOM_ENV, VclawRosterService } from './roster-ser
 import { RosterPresencePublisher, publishEnabled } from './roster-presence-publisher'
 import { VizshowService } from './vizshow-service'
 import { ShowsService } from './shows-service'
+import { RegistrySyncService } from './registry-sync'
 import { SuggestionsService, connectSuggestionsNats, resolvePromptConfig, shouldStartPrompts } from './suggestions-service'
 import { ompSessionServiceOptions } from './sessions/omp'
 import { piSessionServiceOptions } from './sessions/pi'
@@ -769,7 +770,14 @@ async function bootstrap(): Promise<void> {
   await ensurePeopleFocusBridge()
   const stateStore = await openDesktopStateStore(userDataPath)
   // VizMaster@VClaw: local share broker for the dashboard (127.0.0.1)
-  await startVizShare({ app, session, shell, safeStorage })
+  const vizshare = await startVizShare({ app, session, shell, safeStorage })
+  // Registry drafts travel through the same loopback broker the agent tools use:
+  // the broker owns the OIDC token and maps the body by buildId. Its capability
+  // file is the JSON envelope written above; the service reads the inner `cap`.
+  const registrySync = new RegistrySyncService({
+    brokerUrl: `http://127.0.0.1:${vizshare.port}`,
+    capPath: vizshare.agentCapabilityHomePath,
+  })
   store = stateStore
   backgroundMode = new MacBackgroundController({
     iconPath: appIconPath(),
@@ -1360,6 +1368,7 @@ async function bootstrap(): Promise<void> {
     roster: rosterService,
     vizshow,
     shows,
+    registry: registrySync,
     suggestions: suggestionsService ?? undefined,
     omp: { projects: ompProjects, sessions: ompSessions, agents: ompManager, catalog: ompCatalog, plugins: ompPlugins },
     pi: { projects: piProjects, sessions: piSessions, agents: piManager, catalog: piCatalog, plugins: piPlugins },

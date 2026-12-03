@@ -409,12 +409,17 @@ describe('broker prompt consent wiring', () => {
 })
 
 describe('registry client prompt carriage', () => {
-  it('createDraftOnly posts the consent flag but never the prompt text', async () => {
-    const calls: Array<{ path: string; method?: string; body: unknown }> = []
+  it('createDraftOnly puts to the idempotent by-build route with build source', async () => {
+    const calls: Array<{ path: string; method?: string; headers: Headers; body: unknown }> = []
     const api = createVizShowApi({
       getAccessToken: async () => 'desktop-token',
       fetch: async (input, init) => {
-        calls.push({ path: String(input).replace('https://vizmaster.app', ''), method: init?.method, body: init?.body })
+        calls.push({
+          path: String(input).replace('https://vizmaster.app', ''),
+          method: init?.method,
+          headers: new Headers(init?.headers),
+          body: init?.body,
+        })
         return new Response(JSON.stringify({ id: DRAFT_ID }), { status: 201, headers: { etag: 'W/"1"' } })
       },
     })
@@ -422,16 +427,30 @@ describe('registry client prompt carriage', () => {
     expect(id).toBe(DRAFT_ID)
     expect(revision).toBe(1)
     expect(calls.length).toBe(1)
-    expect(calls[0]?.path).toBe('/api/vizshows')
-    expect(calls[0]?.method).toBe('POST')
+    expect(calls[0]?.path).toBe(`/api/vizshows/by-build/${encodeURIComponent(BUILD_ID)}`)
+    expect(calls[0]?.method).toBe('PUT')
+    expect(calls[0]?.headers.get('idempotency-key')).toBe(BUILD_ID)
     const body = JSON.parse(String(calls[0]?.body)) as Record<string, unknown>
     expect('consent' in body).toBe(false)
     expect('poster' in body).toBe(false)
     expect('provenance' in body).toBe(false)
+    expect(body.buildId).toBe(BUILD_ID)
+    expect(body.source).toEqual({ type: 'build', buildId: BUILD_ID })
     expect(body.tutorialId).toBe('unit-circle')
     expect(body.lang).toBe('en')
     expect(body.promptPublished).toBe(true)
     expect('prompt' in body).toBe(false)
+  })
+
+  it('createDraftOnly returns id and revision when the build already has a record', async () => {
+    const api = createVizShowApi({
+      getAccessToken: async () => 'desktop-token',
+      fetch: async () =>
+        new Response(JSON.stringify({ id: DRAFT_ID }), { status: 200, headers: { etag: 'W/"3"' } }),
+    })
+    const { id, revision } = await api.createDraftOnly(parseDraft(draftWire()))
+    expect(id).toBe(DRAFT_ID)
+    expect(revision).toBe(3)
   })
 
   it('submitDraft patches the prompt and consent flag onto the record', async () => {
