@@ -13,7 +13,7 @@ export type ThemeMode = 'system' | 'light' | 'dark' | 'catppuccin-mocha'
  * the Windows title-bar overlay, while the DOM carries the full id in `data-theme`.
  */
 export type TitleBarTheme = 'light' | 'dark'
-export type WorkspaceView = 'session' | 'projects' | 'activity' | 'scheduled' | 'plugins' | 'settings'
+export type WorkspaceView = 'session' | 'projects' | 'vizshows' | 'activity' | 'scheduled' | 'plugins' | 'settings'
 export type InspectorTab = 'summary' | 'changes' | 'browser' | 'files' | 'inbox' | 'people' // 'inbox' is legacy: absorbed into 'people'; kept so stored state parses.
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'complete' | 'failed' | 'unknown'
 
@@ -110,8 +110,8 @@ export type VizshowSessionResult =
 
 export interface VizshowSnapshot {
   latest: VizshowBuild | null
-  /** How many ready builds exist under the output root. */
-  builds: number
+  /** Every ready build under the output root, newest change first. */
+  builds: VizshowBuild[]
   port: number | null
   baseUrl: string | null
 }

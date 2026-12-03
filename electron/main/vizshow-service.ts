@@ -298,7 +298,7 @@ export class VizshowService {
   snapshot(): VizshowSnapshot {
     return {
       latest: this.#latest,
-      builds: this.#builds.length,
+      builds: this.#builds,
       port: this.#port,
       baseUrl: this.#port === null ? null : `http://127.0.0.1:${this.#port}`,
     }

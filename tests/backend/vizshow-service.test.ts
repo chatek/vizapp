@@ -74,7 +74,7 @@ describe('build watch', () => {
     const service = new VizshowService({ root })
     service.start()
     try {
-      expect(service.snapshot()).toEqual({ latest: expect.objectContaining({ id: 'b-newer' }), builds: 2, port: null, baseUrl: null })
+      expect(service.snapshot()).toEqual({ latest: expect.objectContaining({ id: 'b-newer' }), builds: expect.arrayContaining([expect.objectContaining({ id: 'a-older' }), expect.objectContaining({ id: 'b-newer' })]), port: null, baseUrl: null })
       expect(service.builds.map((build) => build.id).sort()).toEqual(['a-older', 'b-newer'])
     } finally { void service.stop() }
   })

@@ -13,7 +13,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const stubWindow = window as unknown as { prime?: Partial<PrimeWorkApi> }
 const snapshot = (overrides: Partial<VizshowSnapshot> = {}): VizshowSnapshot => ({
   latest: { id: '2026-11-07T12-04-31-quadratic-functions-9f2c', status: 'done', entry: 'index.html', prompt: 'solve it' },
-  builds: 3,
+  builds: [],
   port: 47_361,
   baseUrl: 'http://127.0.0.1:47361',
   ...overrides,
@@ -139,7 +139,7 @@ describe('vizshow chip', () => {
   })
 
   it('renders only the preview chip when no build exists yet', () => {
-    render({ snapshot: snapshot({ latest: null, builds: 0 }) })
+    render({ snapshot: snapshot({ latest: null, builds: [] }) })
     expect(container.querySelector('.vizshow-chip--build')).toBeNull()
     expect(container.querySelectorAll('.vizshow-chip')).toHaveLength(1)
   })

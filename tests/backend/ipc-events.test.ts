@@ -39,7 +39,7 @@ type UnrelatedServices = Pick<ServiceFixtures, 'refreshHarnesses' | 'popupApplic
 /** The vizshow surface needs real shapes: `onChanged` must return an unsubscribe, not a promise. */
 function vizshowStub() {
   return {
-    snapshot: vi.fn(() => ({ latest: null as { id: string } | null, builds: 0, port: null as number | null, baseUrl: null as string | null })),
+    snapshot: vi.fn(() => ({ latest: null as { id: string } | null, builds: [], port: null as number | null, baseUrl: null as string | null })),
     builds: [] as Array<{ id: string; status: string; entry: string }>,
     onChanged: vi.fn((_listener: (snapshot: unknown) => void) => () => undefined),
     urlFor: vi.fn(async (_buildId?: string): Promise<{ ok: true; url: string; build: { id: string; status: string; entry: string } } | { ok: false; error: string }> => ({ ok: false, error: 'no_build' })),
@@ -574,7 +574,7 @@ describe('prompt suggestion IPC', () => {
     expect(handlers.has('vclaw-vizshow:url')).toBe(true)
     expect(listeners.has('vclaw-vizshow:preview')).toBe(false)
 
-    await expect(vizshowState()).resolves.toEqual({ latest: null, builds: 0, port: null, baseUrl: null })
+    await expect(vizshowState()).resolves.toEqual({ latest: null, builds: [], port: null, baseUrl: null })
     await expect(vizshowUrl('show-1')).resolves.toEqual({ ok: false, error: 'no_build' })
     expect(vizshow.urlFor).toHaveBeenCalledWith('show-1')
     await expect(vizshowUrl(undefined)).resolves.toEqual({ ok: false, error: 'no_build' })
@@ -583,8 +583,8 @@ describe('prompt suggestion IPC', () => {
     await expect(vizshowUrl(42)).resolves.toEqual({ ok: false, error: 'invalid_build' })
     expect(vizshow.urlFor).toHaveBeenCalledTimes(2)
 
-    vizshow.onChanged.mock.calls[0][0]({ latest: { id: 'show-1', status: 'done', entry: 'index.html' }, builds: 1, port: 47361, baseUrl: 'http://127.0.0.1:47361' })
-    expect(trusted.send).toHaveBeenCalledWith('vclaw-vizshow:changed', expect.objectContaining({ builds: 1 }))
+    vizshow.onChanged.mock.calls[0][0]({ latest: { id: 'show-1', status: 'done', entry: 'index.html' }, builds: [{ id: 'show-1', status: 'done', entry: 'index.html' }], port: 47361, baseUrl: 'http://127.0.0.1:47361' })
+    expect(trusted.send).toHaveBeenCalledWith('vclaw-vizshow:changed', expect.objectContaining({ builds: [expect.objectContaining({ id: 'show-1' })] }))
     expect(navigated.send).not.toHaveBeenCalled()
     registration.dispose()
   })
