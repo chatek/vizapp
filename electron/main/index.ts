@@ -9,7 +9,7 @@ import { assertNoMcpAuthenticationCommand } from '../../src/lib/mcp-policy'
 import { BROWSER_PARTITION, HARNESS_IDS, type ApplicationMenuName, type AppMeta, type AppUpdateState, type HarnessId, type PrimeEventEnvelope, type ProviderAuthEvent, type RuntimeInfo, type ThemeMode, type TitleBarTheme } from '../../src/types/api'
 import { AgentRpcManager, OMP_RPC_ADAPTER, PI_RPC_ADAPTER } from './agent-rpc'
 import { installApplicationMenu } from './application-menu'
-import { closePeopleUiWindow, openPeopleUiWindow } from './people/open-ui'
+import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment } from './people/open-ui'
 import { MacBackgroundController, shouldStartInBackground } from './background'
 import { memberProviderSetupPaths, ProviderSetupService } from './provider-setup'
 import { BrowserDownloadGuard, type DownloadCompleted } from './browser-downloads'
@@ -625,6 +625,7 @@ export function extensionRuntimeEnvironment(
   extensionPaths: CapabilityExtensionPaths,
   askUserEnabled = true,
   browserEnabled = true,
+  extraEnvironment: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   const { PRIME_WORK_SCHEDULE_SKILL_PATH: _scheduleSkill, ...scheduleEnvironment } = scheduleBridgeEnvironment
   const browserEnvironment = browserEnabled ? browserBridgeEnvironment() : {}
@@ -632,6 +633,7 @@ export function extensionRuntimeEnvironment(
   return {
     ...scheduleEnvironment,
     ...runtimeBrowserEnvironment,
+    ...extraEnvironment,
     PRIME_WORK_SCHEDULE_EXTENSION_PATH: extensionPaths.schedule,
     PRIME_WORK_BROWSER_EXTENSION_PATH: browserEnabled ? extensionPaths.browser : undefined,
     PRIME_WORK_ASK_USER_EXTENSION_PATH: askUserEnabled ? extensionPaths.askUser : undefined,
@@ -761,6 +763,10 @@ async function bootstrap(): Promise<void> {
     : null
   const userDataPath = app.getPath('userData')
   configureVClawAgentMessageSigning(loadOrCreateVClawAgentMessageKey(join(userDataPath, 'agent-message-signing.key')))
+  // The S3 focus channel exists for the whole run: the omp extension connects to
+  // this socket, so it must be listening before the first runtime spawns. A
+  // failure degrades focus only (rooms and the pane are unaffected).
+  await ensurePeopleFocusBridge()
   const stateStore = await openDesktopStateStore(userDataPath)
   // VizMaster@VClaw: local share broker for the dashboard (127.0.0.1)
   await startVizShare({ app, session, shell, safeStorage })
@@ -1245,7 +1251,7 @@ async function bootstrap(): Promise<void> {
     vclaw: vclawAgentExtensionPath,
   }
   ompManager.setRuntimeEnvironmentProvider((scope) => ({
-    ...extensionRuntimeEnvironment(ompScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled),
+    ...extensionRuntimeEnvironment(ompScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled, peopleFocusEnvironment()),
     ...collaborationBridge.environmentFor({ ...scope, harness: 'omp' }),
     VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? cuaDriver.executable() ?? undefined : undefined,
     VCLAW_COMPUTER_USE_SKILL_PATH: stateStore.getSettings().computerUseEnabled && cuaDriver.executable() ? computerUseSkillPath : undefined,
@@ -1550,6 +1556,7 @@ app.on('before-quit', (event) => {
   providerService?.cancelAll()
   agentBrowser?.beginShutdown()
   void settleShutdown([
+    closePeopleFocusBridge(),
     vizshowService?.stop() ?? Promise.resolve(),
     Promise.resolve(showsService?.stop()),
     suggestionsService?.stop() ?? Promise.resolve(),

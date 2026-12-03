@@ -18,6 +18,7 @@ import { PEOPLE_UI_DIST_DIR, type PeopleUiServer } from './people-ui-contract'
 import type { RoomsBackend } from './rooms-routes'
 import type { InboxReader } from './inbox-routes'
 import { startRoomsService } from './rooms-service'
+import { startFocusBridge, type FocusBridge } from './focus-bridge'
 import { startPeopleUiServer } from './ui-server'
 
 /** The hardened window surface the chrome needs; structurally `BrowserWindow`. */
@@ -80,6 +81,45 @@ let inboxMemo: Promise<InboxReader | undefined> | undefined
 /** Set for the in-flight open AND the open window; `undefined` once closed. */
 let windowMemo: Promise<PeopleUiWindow> | undefined
 let openWindow: PeopleUiWindow | undefined
+/** The S3 main↔extension socket, one per app run (the extension connects to it). */
+let focusBridgeMemo: Promise<FocusBridge | undefined> | undefined
+let focusBridge: FocusBridge | undefined
+
+/**
+ * Starts the focus socket once. A failure degrades focus only: the pane, the
+ * harness and the rooms seam keep working, and `setFocus` reports the absence.
+ */
+export function ensurePeopleFocusBridge(): Promise<FocusBridge | undefined> {
+  focusBridgeMemo ??= startFocusBridge()
+    .then((bridge) => {
+      focusBridge = bridge
+      return bridge
+    })
+    .catch(() => undefined)
+  return focusBridgeMemo
+}
+
+/**
+ * Synchronous view for the OMP runtime-environment provider: the socket path
+ * when the bridge is up, `{}` until then (the extension degrades honestly).
+ */
+export function peopleFocusEnvironment(): NodeJS.ProcessEnv {
+  return focusBridge === undefined ? {} : { ...focusBridge.env }
+}
+
+/** App shutdown: closes and unlinks the socket. Idempotent. */
+export async function closePeopleFocusBridge(): Promise<void> {
+  const pending = focusBridgeMemo
+  focusBridgeMemo = undefined
+  focusBridge = undefined
+  if (pending === undefined) return
+  try {
+    const bridge = await pending
+    await bridge?.close()
+  } catch {
+    // Never started / already closed: shutdown stays idempotent.
+  }
+}
 
 /** The spool reader plus the shutdown hook the loopback server does not need to know. */
 type InboxHandle = InboxReader & { stop?(): void }
@@ -157,11 +197,20 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
         ? async () => startInboxService(deps.isSessionOpen ?? (() => false))
         : deps.inboxServiceFactory
     )
+    const focus = await ensurePeopleFocusBridge()
     const [rooms, inbox] = await Promise.all([
-      resolveRooms(deps.roomsServiceFactory ?? startRoomsService),
+      resolveRooms(
+        deps.roomsServiceFactory ?? (() => startRoomsService({ onFrame: (frame) => focus?.pushFrame(frame) })),
+      ),
       inboxMemo,
     ])
-    return (deps.startServer ?? startPeopleUiServer)({ assetDir, version: deps.version, rooms, inbox })
+    return (deps.startServer ?? startPeopleUiServer)({
+      assetDir,
+      version: deps.version,
+      rooms,
+      inbox,
+      ...(focus === undefined ? {} : { focus }),
+    })
   })()
   // A failed boot must not poison the memo: the next call retries.
   return serverMemo.catch((error: unknown) => {

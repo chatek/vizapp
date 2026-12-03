@@ -1,3 +1,7 @@
+// electron/main/people/focus-contract.ts
+var PEOPLE_FOCUS_ROUTE = "/api/focus";
+var FOCUS_ROOM_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
 // people/src/ui/app.ts
 var WEB_DOOR = "https://arc.vclawhub.com";
 var ROUTE = {
@@ -6,7 +10,8 @@ var ROUTE = {
   meta: "/api/people/meta",
   inbox: "/api/inbox",
   join: (roomId) => `/api/room/${encodeURIComponent(roomId)}/join`,
-  send: (roomId) => `/api/room/${encodeURIComponent(roomId)}/send`
+  send: (roomId) => `/api/room/${encodeURIComponent(roomId)}/send`,
+  focus: PEOPLE_FOCUS_ROUTE
 };
 function esc(value) {
   return String(value).replace(/[&<>"']/g, (ch) => {
@@ -52,6 +57,16 @@ function asInboxSnapshot(value) {
   if (inner.state !== "live" && inner.state !== "cached" && inner.state !== "unavailable") return null;
   if (!Array.isArray(inner.messages)) return null;
   return inner;
+}
+function asFocusState(value) {
+  const record = asRecord(value);
+  if (record === null || !("roomId" in record)) return null;
+  if (record.roomId !== null && typeof record.roomId !== "string") return null;
+  return {
+    roomId: record.roomId,
+    applied: record.applied === true,
+    ...typeof record.degraded === "string" ? { degraded: record.degraded } : {}
+  };
 }
 function isInboxMessage(value) {
   const record = asRecord(value);
@@ -122,9 +137,13 @@ function createPeopleUi(root, deps) {
     preview: null,
     sending: false,
     notice: null,
-    spoolRead: /* @__PURE__ */ new Set()
+    spoolRead: /* @__PURE__ */ new Set(),
+    focusRoomId: null,
+    focusError: null,
+    focusBusy: false
   };
   let destroyed = false;
+  let focusBootPending = true;
   let pendingFocusPeer = null;
   let focusFilter = false;
   let authFailed = false;
@@ -259,6 +278,18 @@ function createPeopleUi(root, deps) {
     state.roster = rosterResult.status === "fulfilled" ? asRosterSnapshot(rosterResult.value) : null;
     state.meta = metaResult.status === "fulfilled" ? asMeta(metaResult.value) : null;
     state.inbox = inboxResult.status === "fulfilled" ? asInboxSnapshot(inboxResult.value) : null;
+    if (focusBootPending) {
+      focusBootPending = false;
+      try {
+        const focus = asFocusState(await deps.fetchJson(ROUTE.focus));
+        state.focusRoomId = focus?.roomId ?? null;
+        state.focusError = null;
+      } catch {
+        state.focusRoomId = null;
+        state.focusError = "stream unavailable";
+      }
+      if (destroyed) return;
+    }
     state.fetchedAt = Date.now();
     state.loading = false;
     render();
@@ -315,6 +346,31 @@ function createPeopleUi(root, deps) {
     state.preview = null;
     render();
   };
+  const applyFocus = async (roomId) => {
+    if (roomId !== null && !FOCUS_ROOM_ID_PATTERN.test(roomId)) return;
+    if (state.focusBusy) return;
+    state.focusBusy = true;
+    try {
+      const request = { roomId };
+      const focus = asFocusState(await postJson(ROUTE.focus, request));
+      state.focusRoomId = focus !== null ? focus.roomId : roomId;
+      state.focusError = null;
+      if (roomId !== null) {
+        state.scope = { kind: "room", value: roomId };
+        state.selectedHandle = null;
+        state.preview = null;
+      }
+    } catch {
+      state.focusError = "stream unavailable";
+    } finally {
+      state.focusBusy = false;
+      if (!destroyed) render();
+    }
+  };
+  const toggleFocus = (roomId) => {
+    if (!FOCUS_ROOM_ID_PATTERN.test(roomId)) return;
+    void applyFocus(state.focusRoomId === roomId ? null : roomId);
+  };
   const joinRoom = async (roomId) => {
     if (mode() !== "online" && mode() !== "no-room") return;
     try {
@@ -366,9 +422,14 @@ function createPeopleUi(root, deps) {
       if (handle !== void 0) selectPeer(handle);
       return;
     }
-    if (act === "room" || act === "stream") {
+    if (act === "room") {
       const roomId = actionEl.dataset.room;
       if (roomId !== void 0) selectRoom(roomId);
+      return;
+    }
+    if (act === "stream") {
+      const roomId = actionEl.dataset.room;
+      if (roomId !== void 0) toggleFocus(roomId);
       return;
     }
     if (act === "join") {
@@ -479,10 +540,11 @@ function createPeopleUi(root, deps) {
       const unread = room.unread;
       const sync = cached ? "cached" : room.sync === "live" ? "synced" : room.sync;
       const selected = state.scope?.kind === "room" && state.scope.value === room.roomId;
+      const focused = state.focusRoomId === room.roomId;
       const unreadPill = unread > 0 ? `<span class="unread-badge">${unread}</span>` : "";
-      const stream = `<button class="stream" type="button" data-act="stream" data-room="${esc(room.roomId)}" title="Focus this stream">\u25B6 stream</button>`;
+      const stream = `<button class="stream${focused ? " streaming" : ""}" type="button" data-act="stream" data-room="${esc(room.roomId)}" aria-pressed="${focused}" title="${focused ? "Stop focusing this stream" : "Focus this stream"}">${focused ? "streaming" : "\u25B6 stream"}</button>`;
       const join = room.joined ? "" : `<button class="join" type="button" data-act="join" data-room="${esc(room.roomId)}"${current === "online" || current === "no-room" ? "" : ' disabled title="nothing joins while cached"'}>join</button>`;
-      return `<div class="room-row${selected ? " selected" : ""}" role="row" data-act="room" data-room="${esc(room.roomId)}">
+      return `<div class="room-row${selected ? " selected" : ""}${focused ? " streaming" : ""}" role="row" data-act="room" data-room="${esc(room.roomId)}">
           <span class="room-chev" aria-hidden="true">\u25B8</span>
           <span class="room-name">${esc(roomLabel(room.roomId))}</span>
           ${unreadPill}
@@ -493,7 +555,7 @@ function createPeopleUi(root, deps) {
     const hint = rooms.length === 0 ? `<p class="join-hint">/join #room to open your first stream</p>` : "";
     const selectedRoomId = state.scope?.kind === "room" ? state.scope.value : null;
     const streamLines = selectedRoomId === null ? [] : (state.rooms?.lines[selectedRoomId] ?? []).slice(-5);
-    const roomStream = selectedRoomId === null ? "" : `<div class="room-stream" aria-label="Room stream ${esc(roomLabel(selectedRoomId))}">${streamLines.length === 0 ? '<p class="spool-empty">No room lines in this stream.</p>' : streamLines.map(
+    const roomStream = selectedRoomId === null ? "" : `<div class="room-stream" aria-label="Room stream ${esc(roomLabel(selectedRoomId))}">${state.focusRoomId === selectedRoomId ? `<p class="room-focus-notice">now streaming ${esc(roomLabel(selectedRoomId))} \xB7 frames are shown above, never sent to the model</p>` : ""}${streamLines.length === 0 ? '<p class="spool-empty">No room lines in this stream.</p>' : streamLines.map(
       (line) => `<div class="room-line"><span class="room-line-from">@${esc(stableName(line.from))}</span><span class="room-line-text">${esc(line.text.replace(/\n/g, " \xB7 "))}</span></div>`
     ).join("")}</div>`;
     const networkNote = cached ? "cached tree \xB7 nothing sends offline" : `plane \xB7 nats \xB7 ${joined} joined`;
@@ -653,8 +715,10 @@ function createPeopleUi(root, deps) {
     const online = onlineCount();
     const refreshed = state.fetchedAt === 0 ? "refreshed \u2014" : `refreshed ${Math.max(0, Math.round((Date.now() - state.fetchedAt) / 1e3))}s ago`;
     const door = state.meta?.webDoorUrl ?? WEB_DOOR;
+    const focusStatus = state.focusError !== null ? `<span class="focus-status degraded">${esc(state.focusError)}</span>` : state.focusRoomId !== null ? `<span class="focus-status">streaming ${esc(roomLabel(state.focusRoomId))}</span>` : "";
     return `<footer class="pane-footer">
       <span class="roster-status">roster \xB7 ${current === "signed-out" || current === "degraded" || current === "offline" ? 0 : online} online \xB7 ${refreshed}</span>
+      ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client \u2197</a>
       <span class="web-door-note">web client at arc.vclawhub.com \xB7 not embedded</span>
     </footer>`;

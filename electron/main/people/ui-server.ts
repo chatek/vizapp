@@ -28,12 +28,16 @@ import {
 } from './loopback-server'
 import { createRoomsApiHandler, type RoomsBackend } from './rooms-routes'
 import { createInboxApiHandler, type InboxReader } from './inbox-routes'
+import { FOCUS_ROOM_ID_PATTERN, PEOPLE_FOCUS_ROUTE, type FocusRequest, type FocusState } from './focus-contract'
+import type { FocusBridge } from './focus-bridge'
 
 export type StartPeopleUiServerOptions = PeopleUiServerOptions & {
   /** The S1 seam; absent ⇒ rooms are `off` and only `/api/people/meta` answers. */
   rooms?: RoomsBackend
   /** The VClaw spool seam; absent ⇒ `/api/inbox*` falls through to 404. */
   inbox?: InboxReader
+  /** The S3 main↔extension channel; absent ⇒ `/api/focus` falls through to 404. */
+  focus?: FocusBridge
   /** Shown in the pane footer; `0.0.0` when the caller has nothing better. */
   version?: string
 }
@@ -48,6 +52,25 @@ async function readAsset(assetDir: string, file: string): Promise<string> {
     const reason = error instanceof Error ? error.message : 'read failed'
     throw new Error(`People UI asset missing: ${path} (${reason})`)
   }
+}
+
+/** Strict `{ roomId: string | null }`; anything else is a 400 at the route. */
+function parseFocusRequest(body: unknown): FocusRequest | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+  const record = body as Record<string, unknown>
+  if (Object.keys(record).length !== 1 || !('roomId' in record)) return null
+  const roomId = record.roomId
+  if (roomId === null) return { roomId: null }
+  if (typeof roomId !== 'string' || !FOCUS_ROOM_ID_PATTERN.test(roomId)) return null
+  return { roomId }
+}
+
+function focusResponse(focus: FocusBridge, request: { method: 'GET' | 'POST'; body: unknown }): { status: number; json: unknown } {
+  if (request.method === 'GET') return { status: 200, json: focus.state() }
+  const parsed = parseFocusRequest(request.body)
+  if (parsed === null) return { status: 400, json: { error: 'invalid_room' } }
+  const state: FocusState = focus.setFocus(parsed.roomId)
+  return { status: 200, json: state }
 }
 
 function metaFor(rooms: RoomsBackend | undefined, version: string): PeopleUiMeta {
@@ -88,6 +111,9 @@ export async function startPeopleUiServer(options: StartPeopleUiServerOptions): 
     const pathname = queryAt === -1 ? request.pathname : request.pathname.slice(0, queryAt)
     if (request.method === 'GET' && pathname === PEOPLE_UI_META_ROUTE) {
       return { status: 200, json: metaFor(options.rooms, version) }
+    }
+    if (options.focus !== undefined && pathname === PEOPLE_FOCUS_ROUTE) {
+      return focusResponse(options.focus, request)
     }
     // The spool routes own `/api/inbox` and everything below it. With no inbox
     // seam the fallback handler answers (404), so an absent spool never looks live.

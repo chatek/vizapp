@@ -17,6 +17,12 @@ import type {
   RosterSnapshot,
 } from '../../../electron/main/people/rooms-contract'
 import type { PeopleUiMeta } from '../../../electron/main/people/people-ui-contract'
+import {
+  FOCUS_ROOM_ID_PATTERN,
+  PEOPLE_FOCUS_ROUTE,
+  type FocusRequest,
+  type FocusState,
+} from '../../../electron/main/people/focus-contract'
 import type { VclawInboxMessage, VclawInboxSnapshot } from '../../../src/types/api'
 
 export interface PeopleUiDeps {
@@ -71,6 +77,12 @@ interface State {
   notice: string | null
   /** Local read overlay for spool rows (renderer-only; never persisted). */
   spoolRead: Set<number>
+  /** Room currently projected into the upper viewport (S3 focus contract). */
+  focusRoomId: string | null
+  /** Honest footer note when the focus route failed; never fabricate a focus. */
+  focusError: string | null
+  /** True while a focus POST is in flight (one transition at a time). */
+  focusBusy: boolean
 }
 
 const WEB_DOOR = 'https://arc.vclawhub.com'
@@ -81,6 +93,7 @@ const ROUTE = {
   inbox: '/api/inbox',
   join: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/join`,
   send: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/send`,
+  focus: PEOPLE_FOCUS_ROUTE,
 }
 
 function esc(value: unknown): string {
@@ -134,6 +147,18 @@ function asInboxSnapshot(value: unknown): VclawInboxSnapshot | null {
   if (inner.state !== 'live' && inner.state !== 'cached' && inner.state !== 'unavailable') return null
   if (!Array.isArray(inner.messages)) return null
   return inner as unknown as VclawInboxSnapshot
+}
+
+/** `GET/POST /api/focus` shape; anything else is not a trustworthy projection. */
+function asFocusState(value: unknown): FocusState | null {
+  const record = asRecord(value)
+  if (record === null || !('roomId' in record)) return null
+  if (record.roomId !== null && typeof record.roomId !== 'string') return null
+  return {
+    roomId: record.roomId as string | null,
+    applied: record.applied === true,
+    ...(typeof record.degraded === 'string' ? { degraded: record.degraded } : {}),
+  }
 }
 
 function isInboxMessage(value: unknown): value is VclawInboxMessage {
@@ -221,9 +246,13 @@ export function createPeopleUi(
     sending: false,
     notice: null,
     spoolRead: new Set<number>(),
+    focusRoomId: null,
+    focusError: null,
+    focusBusy: false,
   }
 
   let destroyed = false
+  let focusBootPending = true
   let pendingFocusPeer: string | null = null
   let focusFilter = false
   let authFailed = false
@@ -384,6 +413,20 @@ export function createPeopleUi(
     state.roster = rosterResult.status === 'fulfilled' ? asRosterSnapshot(rosterResult.value) : null
     state.meta = metaResult.status === 'fulfilled' ? asMeta(metaResult.value) : null
     state.inbox = inboxResult.status === 'fulfilled' ? asInboxSnapshot(inboxResult.value) : null
+    if (focusBootPending) {
+      focusBootPending = false
+      // Exactly one boot read, after the token exchange; a failure is reported
+      // honestly instead of guessing which room streams.
+      try {
+        const focus = asFocusState(await deps.fetchJson(ROUTE.focus))
+        state.focusRoomId = focus?.roomId ?? null
+        state.focusError = null
+      } catch {
+        state.focusRoomId = null
+        state.focusError = 'stream unavailable'
+      }
+      if (destroyed) return
+    }
     state.fetchedAt = Date.now()
     state.loading = false
     render()
@@ -457,6 +500,37 @@ export function createPeopleUi(
     render()
   }
 
+  /**
+   * One focus transition. Invalid ids never reach the server; a failed POST
+   * keeps the previous projection and reports `stream unavailable` in the footer.
+   */
+  const applyFocus = async (roomId: string | null): Promise<void> => {
+    if (roomId !== null && !FOCUS_ROOM_ID_PATTERN.test(roomId)) return
+    if (state.focusBusy) return
+    state.focusBusy = true
+    try {
+      const request: FocusRequest = { roomId }
+      const focus = asFocusState(await postJson(ROUTE.focus, request))
+      state.focusRoomId = focus !== null ? focus.roomId : roomId
+      state.focusError = null
+      if (roomId !== null) {
+        state.scope = { kind: 'room', value: roomId }
+        state.selectedHandle = null
+        state.preview = null
+      }
+    } catch {
+      state.focusError = 'stream unavailable'
+    } finally {
+      state.focusBusy = false
+      if (!destroyed) render()
+    }
+  }
+
+  const toggleFocus = (roomId: string): void => {
+    if (!FOCUS_ROOM_ID_PATTERN.test(roomId)) return
+    void applyFocus(state.focusRoomId === roomId ? null : roomId)
+  }
+
   const joinRoom = async (roomId: string): Promise<void> => {
     if (mode() !== 'online' && mode() !== 'no-room') return
     try {
@@ -511,9 +585,14 @@ export function createPeopleUi(
       if (handle !== undefined) selectPeer(handle)
       return
     }
-    if (act === 'room' || act === 'stream') {
+    if (act === 'room') {
       const roomId = actionEl.dataset.room
       if (roomId !== undefined) selectRoom(roomId)
+      return
+    }
+    if (act === 'stream') {
+      const roomId = actionEl.dataset.room
+      if (roomId !== undefined) toggleFocus(roomId)
       return
     }
     if (act === 'join') {
@@ -635,14 +714,17 @@ export function createPeopleUi(
         const unread = room.unread
         const sync = cached ? 'cached' : room.sync === 'live' ? 'synced' : room.sync
         const selected = state.scope?.kind === 'room' && state.scope.value === room.roomId
+        const focused = state.focusRoomId === room.roomId
         const unreadPill = unread > 0 ? `<span class="unread-badge">${unread}</span>` : ''
-        const stream = `<button class="stream" type="button" data-act="stream" data-room="${esc(room.roomId)}" title="Focus this stream">▶ stream</button>`
+        const stream = `<button class="stream${focused ? ' streaming' : ''}" type="button" data-act="stream" data-room="${esc(room.roomId)}" aria-pressed="${focused}" title="${
+          focused ? 'Stop focusing this stream' : 'Focus this stream'
+        }">${focused ? 'streaming' : '▶ stream'}</button>`
         const join = room.joined
           ? ''
           : `<button class="join" type="button" data-act="join" data-room="${esc(room.roomId)}"${
               current === 'online' || current === 'no-room' ? '' : ' disabled title="nothing joins while cached"'
             }>join</button>`
-        return `<div class="room-row${selected ? ' selected' : ''}" role="row" data-act="room" data-room="${esc(room.roomId)}">
+        return `<div class="room-row${selected ? ' selected' : ''}${focused ? ' streaming' : ''}" role="row" data-act="room" data-room="${esc(room.roomId)}">
           <span class="room-chev" aria-hidden="true">▸</span>
           <span class="room-name">${esc(roomLabel(room.roomId))}</span>
           ${unreadPill}
@@ -661,6 +743,10 @@ export function createPeopleUi(
     const roomStream = selectedRoomId === null
       ? ''
       : `<div class="room-stream" aria-label="Room stream ${esc(roomLabel(selectedRoomId))}">${
+          state.focusRoomId === selectedRoomId
+            ? `<p class="room-focus-notice">now streaming ${esc(roomLabel(selectedRoomId))} · frames are shown above, never sent to the model</p>`
+            : ''
+        }${
           streamLines.length === 0
             ? '<p class="spool-empty">No room lines in this stream.</p>'
             : streamLines
@@ -849,8 +935,15 @@ export function createPeopleUi(
     const refreshed =
       state.fetchedAt === 0 ? 'refreshed —' : `refreshed ${Math.max(0, Math.round((Date.now() - state.fetchedAt) / 1000))}s ago`
     const door = state.meta?.webDoorUrl ?? WEB_DOOR
+    const focusStatus =
+      state.focusError !== null
+        ? `<span class="focus-status degraded">${esc(state.focusError)}</span>`
+        : state.focusRoomId !== null
+          ? `<span class="focus-status">streaming ${esc(roomLabel(state.focusRoomId))}</span>`
+          : ''
     return `<footer class="pane-footer">
       <span class="roster-status">roster · ${current === 'signed-out' || current === 'degraded' || current === 'offline' ? 0 : online} online · ${refreshed}</span>
+      ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client ↗</a>
       <span class="web-door-note">web client at arc.vclawhub.com · not embedded</span>
     </footer>`

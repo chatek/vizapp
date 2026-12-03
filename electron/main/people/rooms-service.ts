@@ -93,6 +93,12 @@ export interface StartRoomsServiceOptions {
   homeDir?: string
   /** Injection point for the fake-fabric tests; defaults to a lazy dynamic import. */
   createClient?: RoomsClientFactory
+  /**
+   * Per-line tap for the live projection (the S3 focus bridge). Runs for every
+   * DISTINCT line ingested from either feed — both paths dedupe by `seq`, so a
+   * replay/fan-out duplicate reaches it exactly once.
+   */
+  onFrame?: (frame: RoomLineView) => void
 }
 
 export type RoomsClientFactory = (options: ArcClientOptions) => ArcClient
@@ -137,7 +143,7 @@ interface ResolvedIdentity {
 
 export async function startRoomsService(options: StartRoomsServiceOptions = {}): Promise<RoomsService> {
   const flag = options.flag ?? process.env[ROOMS_FLAG]
-  if (flag !== '1') return new ArcRoomsService(null, null, 'rooms flag is off')
+  if (flag !== '1') return new ArcRoomsService(null, null, 'rooms flag is off', options.onFrame)
 
   const home = options.homeDir ?? homedir()
   const resolved = await readIdentity(home)
@@ -145,7 +151,7 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
     const reason = resolved.problems.length > 0
       ? `no usable human identity (${resolved.problems.join('; ')})`
       : 'no usable human identity'
-    return new ArcRoomsService(null, null, reason)
+    return new ArcRoomsService(null, null, reason, options.onFrame)
   }
 
   let client: ArcClient
@@ -153,10 +159,10 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
     const factory = options.createClient ?? await loadClientFactory()
     client = factory(clientOptions(resolved.identity))
   } catch (error) {
-    return new ArcRoomsService(null, null, `rooms client could not start: ${boundedMessage(error)}`)
+    return new ArcRoomsService(null, null, `rooms client could not start: ${boundedMessage(error)}`, options.onFrame)
   }
 
-  const service = new ArcRoomsService(client, resolved.identity, resolved.degraded)
+  const service = new ArcRoomsService(client, resolved.identity, resolved.degraded, options.onFrame)
   await service.start()
   return service
 }
@@ -164,6 +170,7 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
 class ArcRoomsService implements RoomsService {
   private readonly client: ArcClient | null
   private readonly identity: HumanIdentity | null
+  private readonly onFrame?: (frame: RoomLineView) => void
   private readonly offReason?: string
   private readonly rooms = new Map<string, RoomState>()
   private readonly audit: RoomAuditLine[] = []
@@ -173,9 +180,15 @@ class ArcRoomsService implements RoomsService {
   private stopped = false
   private degraded?: string
 
-  constructor(client: ArcClient | null, identity: HumanIdentity | null, degraded?: string) {
+  constructor(
+    client: ArcClient | null,
+    identity: HumanIdentity | null,
+    degraded?: string,
+    onFrame?: (frame: RoomLineView) => void,
+  ) {
     this.client = client
     this.identity = identity
+    this.onFrame = onFrame
     this.degraded = degraded
     if (client === null) this.offReason = degraded ?? 'rooms service is off'
   }
@@ -467,7 +480,12 @@ class ArcRoomsService implements RoomsService {
     const line = projectFrame(room.roomId, frame)
     const existing = room.lines.findIndex((candidate) => candidate.seq === line.seq)
     if (existing >= 0) room.lines[existing] = line
-    else room.lines.push(line)
+    else {
+      room.lines.push(line)
+      // Both feeds share the SDK's dedupe cache, but overlap is still possible;
+      // a replacement is not a new line, so the tap fires only for the first.
+      this.onFrame?.(line)
+    }
     room.lines.sort((a, b) => a.seq - b.seq)
     if (room.lines.length > ROOM_LIMITS.linesPerRoom) {
       room.lines.splice(0, room.lines.length - ROOM_LIMITS.linesPerRoom)

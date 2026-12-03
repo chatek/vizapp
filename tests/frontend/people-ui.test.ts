@@ -114,12 +114,13 @@ interface Mounted {
 
 const roots: HTMLElement[] = []
 
-function mount(data: Fixture): Mounted {
+function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
   const fetchJson = vi.fn(async (path: string) => {
     if (path === '/api/rooms') return { snapshot: data.rooms }
     if (path === '/api/roster') return { roster: data.roster }
     if (path === '/api/people/meta') return data.meta
     if (path === '/api/inbox') return { snapshot: data.inbox }
+    if (path === '/api/focus') return focus !== undefined ? focus() : {}
     return {}
   })
   const openExternal = vi.fn()
@@ -132,10 +133,14 @@ function mount(data: Fixture): Mounted {
   return { root, ui, fetchJson, openExternal }
 }
 
-async function render(data: Fixture): Promise<Mounted> {
-  const mounted = mount(data)
+async function render(data: Fixture, focus?: () => Promise<unknown>): Promise<Mounted> {
+  const mounted = mount(data, focus)
   await mounted.ui.refresh()
   return mounted
+}
+
+function streamButton(root: HTMLElement, roomId: string): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(`[data-act="stream"][data-room="${roomId}"]`)
 }
 
 function text(el: Element | null | undefined): string {
@@ -447,6 +452,145 @@ describe('People & Rooms parity', () => {
     expect(html).not.toContain('nkey')
     expect(html).not.toContain('secret')
     expect(html).not.toContain('#token=')
+  })
+})
+
+describe('focus a room (S3)', () => {
+  function focusFetch(): Mock {
+    return vi.fn(async (_path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { roomId: string | null }
+      return { ok: true, status: 200, json: async () => ({ roomId: body.roomId, applied: true }) }
+    })
+  }
+
+  it('▶ posts exactly one /api/focus with {roomId}, then the row streams and the notice leads its lines', async () => {
+    const fetchMock = focusFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture())
+
+    click(streamButton(root, 'vcc-viz'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/focus')
+    expect(init.method).toBe('POST')
+    expect(init.credentials).toBe('same-origin')
+    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json')
+    expect(JSON.parse(String(init.body))).toEqual({ roomId: 'vcc-viz' })
+
+    await vi.waitFor(() => expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('true'))
+    const button = streamButton(root, 'vcc-viz')
+    expect(button?.tagName).toBe('BUTTON')
+    expect(text(button)).toBe('streaming')
+    expect(root.querySelector('.room-row[data-room="vcc-viz"]')?.classList.contains('streaming')).toBe(true)
+    expect(streamButton(root, 'salon-ai')?.getAttribute('aria-pressed')).toBe('false')
+    expect(text(root.querySelector('.room-focus-notice'))).toBe(
+      'now streaming #vcc-viz · frames are shown above, never sent to the model'
+    )
+    expect(root.querySelector('.room-stream')?.firstElementChild?.classList.contains('room-focus-notice')).toBe(true)
+    expect(text(root.querySelector('.focus-status'))).toBe('streaming #vcc-viz')
+  })
+
+  it('clicking another room moves the focus and clears the first', async () => {
+    const fetchMock = focusFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture())
+
+    click(streamButton(root, 'vcc-viz'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('true'))
+    click(streamButton(root, 'salon-ai'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    const last = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(last[1].body))).toEqual({ roomId: 'salon-ai' })
+    await vi.waitFor(() => expect(streamButton(root, 'salon-ai')?.getAttribute('aria-pressed')).toBe('true'))
+    expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('false')
+    expect(root.querySelector('.room-row[data-room="vcc-viz"]')?.classList.contains('streaming')).toBe(false)
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(1)
+    expect(text(root.querySelector('.room-focus-notice'))).toContain('now streaming #salon-ai')
+  })
+
+  it('clicking the streaming room again unfocuses with {roomId:null} and clears the notice', async () => {
+    const fetchMock = focusFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture())
+
+    click(streamButton(root, 'vcc-viz'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('true'))
+    click(streamButton(root, 'vcc-viz'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    const last = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(last[1].body))).toEqual({ roomId: null })
+    await vi.waitFor(() => expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('false'))
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(0)
+    expect(root.querySelector('.room-focus-notice')).toBeNull()
+    expect(root.querySelector('.focus-status')).toBeNull()
+  })
+
+  it('boot GET /api/focus renders the returned room as streaming', async () => {
+    const { root, fetchJson } = await render(
+      fixture(),
+      async () => ({ roomId: 'salon-ai', applied: true })
+    )
+    expect(fetchJson.mock.calls.filter((call) => call[0] === '/api/focus')).toHaveLength(1)
+    expect(streamButton(root, 'salon-ai')?.getAttribute('aria-pressed')).toBe('true')
+    expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('false')
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(1)
+    expect(text(root.querySelector('.focus-status'))).toBe('streaming #salon-ai')
+  })
+
+  it('a failed boot GET renders no streaming room and the footer degraded note', async () => {
+    const { root } = await render(fixture(), async () => {
+      throw new Error('focus route down')
+    })
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(0)
+    expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('false')
+    expect(text(root.querySelector('.focus-status'))).toBe('stream unavailable')
+  })
+
+  it('never posts an invalid room id', async () => {
+    const fetchMock = focusFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const rooms = roomsSnapshot({
+      rooms: [
+        { roomId: 'vcc-viz', joined: true, memberCount: 2, unread: 1, sync: 'live' },
+        { roomId: 'bad room!', joined: true, memberCount: 0, unread: 0, sync: 'live' },
+      ],
+      lines: {},
+    })
+    const { root } = await render(fixture({ rooms }))
+
+    click(streamButton(root, 'bad room!'))
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(0)
+    expect(root.querySelector('.focus-status')).toBeNull()
+  })
+
+  it('a failed POST keeps the previous focus and reports stream unavailable', async () => {
+    let fail = false
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      if (fail) return { ok: false, status: 500, json: async () => ({}) }
+      const body = JSON.parse(String(init.body)) as { roomId: string | null }
+      return { ok: true, status: 200, json: async () => ({ roomId: body.roomId, applied: true }) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture())
+
+    click(streamButton(root, 'vcc-viz'))
+    await vi.waitFor(() => expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('true'))
+
+    fail = true
+    click(streamButton(root, 'salon-ai'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    await vi.waitFor(() => expect(text(root.querySelector('.focus-status'))).toBe('stream unavailable'))
+    expect(streamButton(root, 'vcc-viz')?.getAttribute('aria-pressed')).toBe('true')
+    expect(streamButton(root, 'salon-ai')?.getAttribute('aria-pressed')).toBe('false')
+    expect(root.querySelectorAll('.room-row.streaming')).toHaveLength(1)
   })
 })
 

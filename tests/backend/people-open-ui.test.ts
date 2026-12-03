@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
+  closePeopleFocusBridge,
   closePeopleUiWindow,
   openPeopleUiWindow,
   type PeopleUiWindow,
@@ -76,6 +77,7 @@ function harness(deps: Partial<PeopleUiWindowDeps> = {}) {
 
 afterEach(async () => {
   await closePeopleUiWindow()
+  await closePeopleFocusBridge()
 })
 
 describe('openPeopleUiWindow', () => {
@@ -91,6 +93,7 @@ describe('openPeopleUiWindow', () => {
       version: '2.4.6',
       rooms: { rooms: true },
       inbox: h.inbox,
+      focus: expect.objectContaining({ socketPath: expect.any(String) }),
     })
     expect(h.createWindow).toHaveBeenCalledOnce()
     expect(h.createWindow).toHaveBeenCalledWith({

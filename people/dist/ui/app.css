@@ -184,6 +184,12 @@ button:disabled {
   color: var(--text, #20201e);
 }
 
+.room-row.streaming {
+  border-left-color: var(--success, #21754d);
+  background: var(--success-soft, #eaf6ef);
+  color: var(--text, #20201e);
+}
+
 .room-row .room-name {
   flex: 1 1 auto;
 }
@@ -270,6 +276,20 @@ button:disabled {
 .stream {
   border-color: var(--prime, #5f4bd3);
   color: var(--prime, #5f4bd3);
+}
+
+.stream[aria-pressed="true"],
+.stream.streaming {
+  border-color: var(--success, #21754d);
+  background: var(--success, #21754d);
+  color: var(--canvas, #ffffff);
+}
+
+.room-focus-notice {
+  margin: 1px 0 2px;
+  color: var(--success, #21754d);
+  font-size: 8px;
+  white-space: normal;
 }
 
 .join-hint {
@@ -781,6 +801,17 @@ button:disabled {
   flex: 1 1 auto;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.focus-status {
+  flex: 0 0 auto;
+  color: var(--success, #21754d);
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.focus-status.degraded {
+  color: var(--warning, #7a520b);
 }
 
 .web-door {
