@@ -1,0 +1,33 @@
+{
+  "standard": "vizapp-miniapp/1",
+  "name": "people",
+  "package": "@vclawhub/people",
+  "title": "People & Rooms",
+  "kind": "app",
+  "status": "shipped",
+  "entry": {
+    "extension": "./dist/pi-extension/index.bundled.js",
+    "library": "./src/index.ts",
+    "ui": "./dist/ui/index.html"
+  },
+  "commands": ["vclaw-people"],
+  "tools": [
+    "vclaw_room_crawl",
+    "vclaw_room_publish",
+    "vclaw_kb_search",
+    "vclaw_dom_to_kb"
+  ],
+  "flags": [
+    "VIZMASTER_ROOMS",
+    "VIZMASTER_SHARE",
+    "VIZMASTER_SCHEDULER",
+    "VIZMASTER_DELEGATION",
+    "VIZMASTER_SAG"
+  ],
+  "requires": {
+    "omp": ">=19",
+    "identity": false,
+    "network": false
+  },
+  "vendor": {}
+}

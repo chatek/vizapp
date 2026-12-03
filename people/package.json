@@ -1,14 +1,18 @@
 {
   "name": "@vclawhub/people",
-  "version": "0.0.1",
-  "description": "People & Rooms app for omp \u2014 S0 packaging seed (standalone, no SDK import)",
-  "private": true,
-  "pi": {
+  "version": "0.1.1",
+  "description": "People & Rooms app for omp \u2014 focus socket, Ask wrapper, scoped delegation tools, prebuilt pane",
+  "type": "module",
+  "omp": {
     "extensions": [
       "./dist/pi-extension/index.bundled.js"
     ]
   },
+  "scripts": {
+    "build": "node scripts/build-extension.mjs"
+  },
   "devDependencies": {
-    "@types/node": "^22.10.0"
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0"
   }
 }

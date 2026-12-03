@@ -3,8 +3,9 @@
  *
  * Standalone on purpose: this file is esbuild-bundled to
  * `people/dist/pi-extension/index.bundled.js` and imported by omp, so it must
- * not import from `electron/` (nor from the package's `src/index.ts`). The
- * contract constants below are therefore duplicated byte-for-byte from
+ * not import from `electron/`. The version comes from the package's library
+ * entry, which esbuild bundles alongside this file. The contract constants
+ * below are duplicated byte-for-byte from
  * `electron/main/people/focus-contract.ts`; keep the two in sync by hand.
  *
  * The extension owns two seams:
@@ -13,6 +14,7 @@
  */
 
 import { createConnection, type Socket } from "node:net";
+import { VERSION as PACKAGE_VERSION } from "./index";
 import {
 	DELEGATION_FLAG,
 	isDelegationMode,
@@ -22,9 +24,6 @@ import {
 	type DelegationToolDefinition,
 	type DelegationToolsApi,
 } from "./tools";
-
-/** Version of this package; mirrors src/index.ts. */
-const PACKAGE_VERSION = "0.0.1";
 
 // ---------------------------------------------------------------------------
 // Contract (duplicated from electron/main/people/focus-contract.ts)
@@ -197,7 +196,7 @@ function isFocusFrame(value: unknown): value is FocusFramePayload {
 }
 
 /**
- * Extension factory loaded by omp (via `--extension`, the `pi.extensions`
+ * Extension factory loaded by omp (via `--extension`, the `omp.extensions`
  * manifest entry, or a linked plugin).
  */
 export default function peopleExtension(pi: ExtensionAPI): void {
@@ -435,10 +434,11 @@ export default function peopleExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("vclaw-people", {
-		description: "Report the People package version and loopback UI server status",
+		description: "Report the People extension version and focus-socket status",
 		handler: async (_args: string, ctx: ExtensionContext): Promise<void> => {
+			const focusState = socket && !socket.destroyed ? "connected" : "not connected";
 			ctx.ui.notify(
-				`vclaw-people v${PACKAGE_VERSION}: no loopback UI server is configured in this seed — the UI server ships in S2. This command reports status only.`,
+				`vclaw-people v${PACKAGE_VERSION}: the UI server runs in the Electron main process; focus socket ${focusState}.`,
 			);
 		},
 	});

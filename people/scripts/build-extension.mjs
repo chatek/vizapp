@@ -3,7 +3,7 @@
 //
 // The bundle stays standalone ESM: only Node builtins may remain as runtime
 // imports, and the module keeps its `export default peopleExtension` shape so
-// omp's `pi.extensions` loader can call the factory.
+// omp's `omp.extensions` loader can call the factory.
 import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

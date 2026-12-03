@@ -1,9 +1,12 @@
 // @vclawhub/people — omp extension bundle (standalone ESM; default export is the factory)
 
-// src/extension.ts
+// people/src/extension.ts
 import { createConnection } from "node:net";
 
-// src/tools.ts
+// people/src/index.ts
+var VERSION = "0.1.1";
+
+// people/src/tools.ts
 var DELEGATION_FLAG = "VIZMASTER_DELEGATION";
 var DELEGATION_TOOLS = {
   crawl: "vclaw_room_crawl",
@@ -243,8 +246,7 @@ function registerDelegationTools(pi, send, modeForRoom) {
   };
 }
 
-// src/extension.ts
-var PACKAGE_VERSION = "0.0.1";
+// people/src/extension.ts
 var PEOPLE_FOCUS_SOCKET_ENV = "VIZMASTER_PEOPLE_FOCUS_SOCKET";
 var PEOPLE_ASK_PREFIX = "/vclaw-people ask ";
 var UNTRUSTED_PEER_CONTEXT_OPEN = "<untrusted_peer_context>";
@@ -449,7 +451,7 @@ function peopleExtension(pi) {
   };
   pi.on("session_start", async (_event, ctx) => {
     console.log(
-      `[vclaw-people] extension loaded (v${PACKAGE_VERSION})${ctx.hasUI ? "" : " [headless]"}`
+      `[vclaw-people] extension loaded (v${VERSION})${ctx.hasUI ? "" : " [headless]"}`
     );
     if (process.env[DELEGATION_FLAG] === "1" && delegation === null) {
       delegation = registerDelegationTools(pi, sendDelegation, () => roomModes);
@@ -474,10 +476,11 @@ ${question}`
     };
   });
   pi.registerCommand("vclaw-people", {
-    description: "Report the People package version and loopback UI server status",
+    description: "Report the People extension version and focus-socket status",
     handler: async (_args, ctx) => {
+      const focusState = socket && !socket.destroyed ? "connected" : "not connected";
       ctx.ui.notify(
-        `vclaw-people v${PACKAGE_VERSION}: no loopback UI server is configured in this seed \u2014 the UI server ships in S2. This command reports status only.`
+        `vclaw-people v${VERSION}: the UI server runs in the Electron main process; focus socket ${focusState}.`
       );
     }
   });
