@@ -77,6 +77,7 @@ const DEFAULT_BOOTSTRAP_HTML = `<!doctype html>
 
 export interface PeopleApiRequest {
   method: 'GET' | 'POST'
+  /** Path plus query string (e.g. `/api/room/x/replay?sinceSeq=7`). */
   pathname: string
   /** Parsed JSON body for POSTs; undefined for GETs. */
   body: unknown
@@ -196,7 +197,13 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
     res.end()
   }
 
-  const handleApi = (res: ServerResponse, method: 'GET' | 'POST', pathname: string, body: unknown): void => {
+  const handleApi = (
+    res: ServerResponse,
+    method: 'GET' | 'POST',
+    pathname: string,
+    search: string,
+    body: unknown
+  ): void => {
     if (method === 'GET' && pathname === SESSION_PATH) {
       statusResponse(res, 200, { ok: true })
       return
@@ -206,7 +213,11 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
       statusResponse(res, 404, { error: 'not found' })
       return
     }
-    const request: PeopleApiRequest = method === 'POST' ? { method, pathname, body } : { method, pathname, body: undefined }
+    // The seam receives path + query (`/api/room/x/replay?sinceSeq=7`); the
+    // built-in session route above still matches on the bare pathname.
+    const requestPath = `${pathname}${search}`
+    const request: PeopleApiRequest =
+      method === 'POST' ? { method, pathname: requestPath, body } : { method, pathname: requestPath, body: undefined }
     try {
       const result = handler(request)
       if (result instanceof Promise) {
@@ -229,8 +240,11 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
       return
     }
     let pathname = '/'
+    let search = ''
     try {
-      pathname = new URL(url, `http://${HOSTNAME}:${port}`).pathname
+      const parsed = new URL(url, `http://${HOSTNAME}:${port}`)
+      pathname = parsed.pathname
+      search = parsed.search
     } catch {
       statusResponse(res, 400, { error: 'bad request target' })
       return
@@ -309,7 +323,7 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
           return
         }
         if (hasValidCookie(req)) {
-          handleApi(res, 'POST', pathname, body)
+          handleApi(res, 'POST', pathname, search, body)
         } else {
           statusResponse(res, 401, { error: 'unauthorized' })
         }
@@ -319,7 +333,7 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
 
     // GET, past the Origin gate.
     if (hasValidCookie(req)) {
-      handleApi(res, 'GET', pathname, undefined)
+      handleApi(res, 'GET', pathname, search, undefined)
     } else {
       statusResponse(res, 401, { error: 'unauthorized' })
     }
