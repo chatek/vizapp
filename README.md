@@ -66,6 +66,17 @@ On macOS, Vizmaster can also bundle a validated OMP binary into the app, so it a
 - Manage Prime heartbeats alongside Vizmaster schedules when Prime Agent exposes them.
 - On macOS, opt in under **Settings → General** to keep scheduled work running from the menu bar after closing the window, and optionally launch Vizmaster in the background at login. The packaged app also accepts `--background` to start without opening its window.
 
+### Talk in shared rooms (opt-in)
+People & Rooms lets several people share one project room: live focus (who is looking at
+what, with a one-writer rule), a roster and board, a sharing view, schedules that run on the
+active harness, and scoped delegation to agents. Delegation is deliberately narrow — only
+four named tools (`crawl`, `search`, `publish`, `dom`), approvals via a native dialog that
+defaults to Deny, hourly caps for autonomous runs, and one audit line per run. The whole
+layer is **off by default** and does not change the existing People pane yet; enable it with
+the `VIZMASTER_ROOMS` / `VIZMASTER_SHARE` / `VIZMASTER_SCHEDULER` / `VIZMASTER_DELEGATION`
+environment switches. The agent-facing half ships as the [`@vclawhub/people`](https://jsr.io/@vclawhub/people)
+omp extension.
+
 ### Add capabilities
 
 The Capabilities page brings together packages, plugins, extensions, skills, prompts, and MCP servers. Vizmaster can manage local stdio MCP definitions for OMP and adapter-enabled Pi. Network MCP and authentication stay under the selected harness's direct control; those entries are visible but read-only in Vizmaster, with bounded definition-only removal available for cleanup. MCP discovery has an independent 2,500-definition-per-settings-file limit and reports an explicit warning when that limit is exceeded, so unrelated capabilities cannot hide supported MCP rows.
