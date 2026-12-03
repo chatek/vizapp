@@ -1,11 +1,14 @@
 # @vclawhub/people — People & Rooms app for omp
 
-**Status (2026-12-03):** the package is not self-contained yet. The extension (S3 focus +
-Ask) and the prebuilt People & Rooms UI (S2 pane, S4 sharing, S5 scheduler view) are in
-this tree. The S1–S5 backend is FLAG-OFF in Electron main (`VIZMASTER_ROOMS` /
-`VIZMASTER_SCHEDULER`); the S5 scheduler engine has landed. S6 delegation is TARGET. The loopback server still lives in
-Electron main; moving it here is an open decision (PRD §8.5). Prompt shares are refused
-until the SDK ships `sig2`; show-reference shares ship pointer-only.
+**Status (2026-12-03, v0.1.0):** the app is feature-complete for the ratified scope in the
+VizApp tree (S0–S6). This package ships the **omp extension** — focus-socket room
+projection, the Ask wrapper, and the four scoped delegation tools — plus the **prebuilt
+People & Rooms pane** (`dist/ui`). The ARC client, loopback server, scheduler engine and
+policy store live in the VizApp Electron main process (the single mesh holder) and are
+**FLAG-OFF** by default: `VIZMASTER_ROOMS`, `VIZMASTER_SHARE`, `VIZMASTER_SCHEDULER`,
+`VIZMASTER_DELEGATION`, `VIZMASTER_SAG`. Moving the server into this package is an open
+decision (PRD §8.5). Prompt shares are refused until the SDK ships `sig2`; show-reference
+shares ship pointer-only (`+arc.tikoly.com/ref`).
 
 ## What this seed does
 
@@ -18,13 +21,15 @@ until the SDK ships `sig2`; show-reference shares ship pointer-only.
   `<untrusted_peer_context>`.
 - Registers the `vclaw-people` command (version/status) and logs load and socket state
   on `session_start`.
+- With `VIZMASTER_DELEGATION=1`: registers the four scoped tools (`vclaw_room_crawl`,
+  `vclaw_room_publish`, `vclaw_kb_search`, `vclaw_dom_to_kb`), activates only what the
+  room's grant allows, and shrinks `bash`/`write` for the rest of a delegated crawl turn.
 - Exports `describe()` from the library entry — typed package facts for callers.
 - Ships the prebuilt People & Rooms UI (`dist/ui`) for the Electron loopback server; the
   package does not start a server itself.
 
-## What it does not do yet
+## What it does not do
 
-- No S6 delegation (policy store, scoped tools, native approvals).
 - No loopback UI server in the package; the server lives at
   `electron/main/people/ui-server.ts` (hosting migration open, PRD §8.5).
 - No `@vclawhub/agent` import: the pinned SDK 2.5.0 has no JSR release. `@vclawhub/agent`
@@ -59,7 +64,7 @@ package-local test script.
 ## Layout
 
 ```
-jsr.json                       JSR manifest (name, version, exports, publish include)
+deno.json                      JSR manifest (name, version, exports, publish include)
 package.json                   extension manifest (omp.extensions / legacy pi.extensions)
 src/index.ts                   library entry (VERSION, PACKAGE_NAME, describe())
 src/extension.ts               omp extension entry (focus socket, room projection, Ask)

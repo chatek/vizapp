@@ -1,13 +1,16 @@
 /**
- * Library entry for the People & Rooms app — S0 packaging seed.
+ * Library entry for the People & Rooms app.
  *
- * Standalone on purpose: this seed does NOT import `@vclawhub/agent`
- * (the vclaw SDK 2.5.0 is unpublished on JSR). When the SDK ships to JSR,
- * this module will grow the typed room/roster seams it wraps.
+ * Standalone on purpose: this package does NOT import `@vclawhub/agent`.
+ * The app's ARC client + loopback server live in the VizApp Electron main
+ * process (the single mesh holder); this package ships the omp extension
+ * (focus socket client, Ask wrapper, scoped delegation tools) and the
+ * prebuilt pane bundle. Adopting the JSR-published SDK (3.0.5) is a pin
+ * decision, not an availability one.
  */
 
-/** Version of this package (single source of truth for the seed). */
-export const VERSION = "0.0.1";
+/** Version of this package (single source of truth). */
+export const VERSION = "0.1.0";
 
 /** Name of the JSR package. */
 export const PACKAGE_NAME = "@vclawhub/people";
@@ -18,12 +21,14 @@ export interface PeoplePackageInfo {
 	name: string;
 	/** Semver of this package. */
 	version: string;
-	/** Sprint this seed belongs to. */
-	sprint: "S0";
-	/** Whether the package imports the (unpublished) vclaw SDK. */
+	/** Sprint range this package implements (S0–S6 landed in the app tree). */
+	sprints: string;
+	/** Whether the package imports `@vclawhub/agent` (it deliberately does not). */
 	importsSdk: boolean;
-	/** Whether the seed ships a loopback UI server. */
+	/** Whether the package starts a loopback UI server (it does not; Electron main does). */
 	hasUiServer: boolean;
+	/** Whether the package ships the prebuilt People & Rooms pane bundle. */
+	shipsUiBundle: boolean;
 }
 
 /**
@@ -34,8 +39,9 @@ export function describe(): PeoplePackageInfo {
 	return {
 		name: PACKAGE_NAME,
 		version: VERSION,
-		sprint: "S0",
+		sprints: "S0-S6",
 		importsSdk: false,
 		hasUiServer: false,
+		shipsUiBundle: true,
 	};
 }

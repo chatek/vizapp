@@ -1,19 +1,20 @@
 {
 	"name": "@vclawhub/people",
-	"version": "0.0.1",
+	"version": "0.1.0",
 	"exports": {
 		".": "./src/index.ts",
 		"./omp-extension": "./src/extension.ts"
 	},
+	"license": "MIT",
 	"publish": {
 		"include": [
 			"README.md",
-			"jsr.json",
 			"package.json",
 			"src",
 			"dist",
-			"LICENSE"
+			"LICENSE",
+			"deno.json"
 		]
 	},
-	"license": "MIT"
+	"nodeModulesDir": "auto"
 }

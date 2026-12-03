@@ -1,9 +1,9 @@
 // @vclawhub/people — omp extension bundle (standalone ESM; default export is the factory)
 
-// people/src/extension.ts
+// src/extension.ts
 import { createConnection } from "node:net";
 
-// people/src/tools.ts
+// src/tools.ts
 var DELEGATION_FLAG = "VIZMASTER_DELEGATION";
 var DELEGATION_TOOLS = {
   crawl: "vclaw_room_crawl",
@@ -243,7 +243,7 @@ function registerDelegationTools(pi, send, modeForRoom) {
   };
 }
 
-// people/src/extension.ts
+// src/extension.ts
 var PACKAGE_VERSION = "0.0.1";
 var PEOPLE_FOCUS_SOCKET_ENV = "VIZMASTER_PEOPLE_FOCUS_SOCKET";
 var PEOPLE_ASK_PREFIX = "/vclaw-people ask ";
