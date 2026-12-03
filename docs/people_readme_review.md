@@ -30,6 +30,9 @@ README line 28: `omp install jsr:@vclawhub/people   # once the omp install verb 
 - `https://jsr.io/@vclawhub/people/meta.json` returns **200** (v0.0.1), so the package is
   published; the **install route is missing**, not the package.
 
+Corroborated 2026-12-03: a peer-lane attempt printed `✘ Failed to install
+jsr:@vclawhub/people: Error: Invalid package name: jsr:@vclawhub/people`.
+
 **Action:** remove the `jsr:` command as the primary install; document the verified local
 path (`omp --extension ./dist/pi-extension/index.bundled.js`) and mark JSR install as
 **blocked on an upstream `omp install` feature** (S0-C is not just "unconfirmed" — it has
@@ -225,7 +228,8 @@ what the package does *not* do, which is now the least interesting fact about it
   `tests/backend/people-scheduler-*`). The scheduler backend was untracked at review time;
   re-check before quoting it as shipped.
 - JSR facts measured 2026-12-03T10:11Z: `@vclawhub/agent` 200 (latest 3.0.5, no 2.5.0);
-  `@vclawhub/people` 200 (0.0.1).
+  `@vclawhub/people` 200 (0.0.1). A peer-lane `omp install jsr:@vclawhub/people` attempt
+  failed with `Invalid package name` (2026-12-03).
 - omp facts: `omp install` classifier and docs; `--extension` parser; extension-loading
   manifest key. Paths as cited.
 - Not verified: an end-to-end JSR fetch→`--extension` install; runtime behaviour of the
