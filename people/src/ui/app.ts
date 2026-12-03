@@ -18,6 +18,12 @@ import type {
 } from '../../../electron/main/people/rooms-contract'
 import type { PeopleUiMeta } from '../../../electron/main/people/people-ui-contract'
 import {
+  SCHEDULER_ROUTES,
+  type SchedulerRuleView,
+  type SchedulerSnapshot,
+  type Trigger,
+} from '../../../electron/main/people/scheduler/contract'
+import {
   FOCUS_ROOM_ID_PATTERN,
   PEOPLE_FOCUS_ROUTE,
   type FocusRequest,
@@ -65,6 +71,10 @@ interface State {
   meta: PeopleUiMeta | null
   /** The REAL VClaw spool; null ⇒ UNAVAILABLE (never a fabricated empty LIVE). */
   inbox: VclawInboxSnapshot | null
+  /** The scheduler snapshot; null until a successful `/api/scheduler` read. */
+  scheduler: SchedulerSnapshot | null
+  /** True when the scheduler route exists but its fetch failed (footer note). */
+  schedulerUnavailable: boolean
   fetchedAt: number
   loading: boolean
   kind: KindFilter
@@ -163,6 +173,59 @@ function asFocusState(value: unknown): FocusState | null {
   }
 }
 
+/** Fetch failures carry the HTTP status when the transport knows it (404 = flag off). */
+function httpStatus(error: unknown): number | null {
+  if (error === null || typeof error !== 'object' || !('status' in error)) return null
+  const status = error.status
+  return typeof status === 'number' ? status : null
+}
+
+/** `/api/scheduler` shape; accepts the bare snapshot (the route's contract). */
+function asSchedulerSnapshot(value: unknown): SchedulerSnapshot | null {
+  const record = asRecord(value)
+  if (record === null) return null
+  const inner = asRecord(record.snapshot)
+  const snapshot = inner ?? record
+  if (snapshot.state !== 'live' && snapshot.state !== 'degraded' && snapshot.state !== 'off') return null
+  if (typeof snapshot.paused !== 'boolean' || !Array.isArray(snapshot.rules)) return null
+  const index = asRecord(snapshot.index)
+  if (index === null || typeof index.documents !== 'number') return null
+
+  const rules: SchedulerRuleView[] = []
+  for (const raw of snapshot.rules) {
+    const rule = asRecord(raw)
+    if (rule === null) return null
+    if (typeof rule.id !== 'string' || typeof rule.name !== 'string') return null
+    if (typeof rule.targetRoom !== 'string' || typeof rule.visibility !== 'string') return null
+    if (typeof rule.enabled !== 'boolean' || typeof rule.dryRunCompleted !== 'boolean') return null
+    if (!Array.isArray(rule.globs)) return null
+    const trigger = asRecord(rule.trigger)
+    if (trigger === null) return null
+    if (trigger.kind === 'interval') {
+      if (typeof trigger.ms !== 'number') return null
+    } else if (trigger.kind === 'cron') {
+      if (typeof trigger.expr !== 'string') return null
+    } else if (trigger.kind !== 'watch') {
+      return null
+    }
+    rules.push(raw as SchedulerRuleView)
+  }
+  return { ...(snapshot as unknown as SchedulerSnapshot), rules }
+}
+
+function formatInterval(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`
+  if (ms % 1_000 === 0) return `${ms / 1_000}s`
+  return `${ms}ms`
+}
+
+function triggerLabel(trigger: Trigger): string {
+  if (trigger.kind === 'interval') return `every ${formatInterval(trigger.ms)}`
+  if (trigger.kind === 'cron') return `cron ${trigger.expr}`
+  return 'watch'
+}
+
 function isInboxMessage(value: unknown): value is VclawInboxMessage {
   const record = asRecord(value)
   return record !== null && typeof record.seq === 'number' && typeof record.kind === 'string'
@@ -237,6 +300,8 @@ export function createPeopleUi(
     roster: null,
     meta: null,
     inbox: null,
+    scheduler: null,
+    schedulerUnavailable: false,
     fetchedAt: 0,
     loading: false,
     kind: 'all',
@@ -412,17 +477,28 @@ export function createPeopleUi(
       render()
       return
     }
-    const [roomsResult, rosterResult, metaResult, inboxResult] = await Promise.allSettled([
+    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult] = await Promise.allSettled([
       deps.fetchJson(ROUTE.rooms),
       deps.fetchJson(ROUTE.roster),
       deps.fetchJson(ROUTE.meta),
       deps.fetchJson(ROUTE.inbox),
+      deps.fetchJson(SCHEDULER_ROUTES.state),
     ])
     if (destroyed) return
     state.rooms = roomsResult.status === 'fulfilled' ? asRoomSnapshot(roomsResult.value) : null
     state.roster = rosterResult.status === 'fulfilled' ? asRosterSnapshot(rosterResult.value) : null
     state.meta = metaResult.status === 'fulfilled' ? asMeta(metaResult.value) : null
     state.inbox = inboxResult.status === 'fulfilled' ? asInboxSnapshot(inboxResult.value) : null
+    if (schedulerResult.status === 'fulfilled') {
+      const scheduler = asSchedulerSnapshot(schedulerResult.value)
+      state.scheduler = scheduler
+      // A malformed payload is no more trustworthy than a failed read.
+      state.schedulerUnavailable = scheduler === null
+    } else {
+      state.scheduler = null
+      // 404 means the flag is off: keep today's pane, no footer note.
+      state.schedulerUnavailable = httpStatus(schedulerResult.reason) !== 404
+    }
     if (focusBootPending) {
       focusBootPending = false
       // Exactly one boot read, after the token exchange; a failure is reported
@@ -588,6 +664,41 @@ export function createPeopleUi(
     }
   }
 
+  /** Pause-all/resume-all. The response is the new snapshot; never invent a paused flag. */
+  const toggleSchedulerPause = async (): Promise<void> => {
+    const current = state.scheduler
+    if (current === null || current.state === 'off') return
+    const paused = !current.paused
+    try {
+      const next = asSchedulerSnapshot(await postJson(SCHEDULER_ROUTES.pause, { paused }))
+      if (next !== null) {
+        state.scheduler = next
+        state.schedulerUnavailable = false
+      } else {
+        await refresh()
+      }
+    } catch {
+      await refresh()
+    }
+    if (!destroyed) render()
+  }
+
+  /** One rule run; publish is refused until a dry run has completed. */
+  const runSchedulerRule = async (id: string, mode: 'dry-run' | 'publish'): Promise<void> => {
+    const rule = state.scheduler?.rules.find((candidate) => candidate.id === id)
+    if (rule === undefined) return
+    if (mode === 'publish' && !rule.dryRunCompleted) return
+    try {
+      const path = mode === 'dry-run' ? SCHEDULER_ROUTES.dryRun(id) : SCHEDULER_ROUTES.run(id)
+      await postJson(path, {})
+    } catch {
+      state.notice = 'scheduler run failed'
+      if (!destroyed) render()
+      return
+    }
+    await refresh()
+  }
+
   const openClient = (): void => {
     deps.openExternal(state.meta?.webDoorUrl ?? WEB_DOOR)
   }
@@ -646,6 +757,20 @@ export function createPeopleUi(
     }
     if (act === 'refresh') {
       void refresh()
+      return
+    }
+    if (act === 'sched-pause') {
+      void toggleSchedulerPause()
+      return
+    }
+    if (act === 'sched-dry') {
+      const id = actionEl.dataset.rule
+      if (id !== undefined) void runSchedulerRule(id, 'dry-run')
+      return
+    }
+    if (act === 'sched-run') {
+      const id = actionEl.dataset.rule
+      if (id !== undefined) void runSchedulerRule(id, 'publish')
       return
     }
     if (act === 'send') {
@@ -788,6 +913,57 @@ export function createPeopleUi(
         <span class="badge">${rooms.length} rooms</span>
       </div>
       ${roomRows}${hint}${roomStream}
+    </section>`
+  }
+
+  const renderSchedulerRow = (rule: SchedulerRuleView): string => {
+    const last = rule.lastRun
+    const status = last?.status
+    const statusClass = status === undefined ? 'none' : status === 'failed' ? 'failed danger' : status
+    const error =
+      status === 'failed' && typeof last?.error === 'string' && last.error !== ''
+        ? `<span class="sched-error">${esc(last.error)}</span>`
+        : ''
+    const runAttrs = rule.dryRunCompleted ? '' : ' disabled title="dry-run required"'
+    return `<div class="sched-row${rule.enabled ? '' : ' disabled'}" data-rule-row="${esc(rule.id)}">
+      <div class="sched-line sched-line-main">
+        <span class="sched-name">${esc(rule.name)}</span>
+        <span class="sched-pill ${rule.enabled ? 'enabled' : 'off'}">${rule.enabled ? 'enabled' : 'disabled'}</span>
+      </div>
+      <div class="sched-line sched-line-meta">
+        <span class="sched-trigger">${esc(triggerLabel(rule.trigger))}</span>
+        <span class="sched-room">${esc(roomLabel(rule.targetRoom))}</span>
+        <span class="sched-run ${statusClass}" title="${esc(status ?? 'never run')}">${esc(status ?? '—')}</span>
+        <span class="sched-actions">
+          <button class="sched-btn" type="button" data-act="sched-dry" data-rule="${esc(rule.id)}">dry-run</button>
+          <button class="sched-btn run" type="button" data-act="sched-run" data-rule="${esc(rule.id)}"${runAttrs}>run</button>
+        </span>
+      </div>
+      ${error}
+    </div>`
+  }
+
+  /**
+   * The scheduler section, directly under Rooms. A 404 is the flag-off pane:
+   * `state.scheduler` stays null and this renders nothing at all.
+   */
+  const renderScheduler = (): string => {
+    const scheduler = state.scheduler
+    if (scheduler === null || scheduler.state === 'off') return ''
+    const indexedAt = scheduler.index.lastIndexedAt
+    const indexedMs = indexedAt === undefined ? Number.NaN : Date.parse(indexedAt)
+    const lastIndexed = Number.isNaN(indexedMs) ? 'never' : `${relative(indexedMs)} ago`
+    const rows =
+      scheduler.rules.length === 0
+        ? '<div class="sched-empty">no rules configured</div>'
+        : scheduler.rules.map(renderSchedulerRow).join('')
+    return `<section class="scheduler" aria-label="Scheduler">
+      <div class="section-title">Scheduler · ${scheduler.rules.length} rules</div>
+      <div class="sched-head">
+        <span class="sched-index">index · ${scheduler.index.documents} documents · last ${esc(lastIndexed)}</span>
+        <button class="sched-pause" type="button" data-act="sched-pause" aria-pressed="${scheduler.paused}">${scheduler.paused ? 'resume all' : 'pause all'}</button>
+      </div>
+      <div class="sched-table">${rows}</div>
     </section>`
   }
 
@@ -974,8 +1150,12 @@ export function createPeopleUi(
         : state.focusRoomId !== null
           ? `<span class="focus-status">streaming ${esc(roomLabel(state.focusRoomId))}</span>`
           : ''
+    const schedulerStatus = state.schedulerUnavailable
+      ? '<span class="scheduler-note degraded">scheduler unavailable</span>'
+      : ''
     return `<footer class="pane-footer">
       <span class="roster-status">roster · ${current === 'signed-out' || current === 'degraded' || current === 'offline' ? 0 : online} online · ${refreshed}</span>
+      ${schedulerStatus}
       ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client ↗</a>
       <span class="web-door-note">web client at arc.vclawhub.com · not embedded</span>
@@ -999,7 +1179,7 @@ export function createPeopleUi(
           ? '<div class="banner" role="status">Roster unavailable — connect /vclaw</div>'
           : ''
       const people = peopleVisible() ? renderPeople() : ''
-      body = `${renderHeader(current)}${banner}${renderRooms(current)}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`
+      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`
     }
     root.innerHTML = `<div class="people-pane mode-${current}">${body}</div>`
     root.dataset.mode = current
@@ -1054,7 +1234,11 @@ async function readSameOrigin(path: string): Promise<unknown> {
     credentials: 'same-origin',
     headers: { accept: 'application/json' },
   })
-  if (!response.ok) throw new Error(`${path} → ${response.status}`)
+  if (!response.ok) {
+    const error: Error & { status?: number } = new Error(`${path} → ${response.status}`)
+    error.status = response.status
+    throw error
+  }
   if (response.status === 204) return undefined
   return response.json()
 }

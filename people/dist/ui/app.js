@@ -1,3 +1,18 @@
+// electron/main/people/scheduler/contract.ts
+var SCHEDULER_CAPS = {
+  maxRules: 32,
+  maxFilesPerRun: 500,
+  maxFileBytes: 1024 * 1024,
+  minIntervalMs: 6e4
+};
+var SCHEDULER_ROUTES = {
+  state: "/api/scheduler",
+  rules: "/api/scheduler/rules",
+  run: (id) => `/api/scheduler/rules/${encodeURIComponent(id)}/run`,
+  dryRun: (id) => `/api/scheduler/rules/${encodeURIComponent(id)}/dry-run`,
+  pause: "/api/scheduler/pause"
+};
+
 // electron/main/people/focus-contract.ts
 var PEOPLE_FOCUS_ROUTE = "/api/focus";
 var FOCUS_ROOM_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -68,6 +83,52 @@ function asFocusState(value) {
     ...typeof record.degraded === "string" ? { degraded: record.degraded } : {}
   };
 }
+function httpStatus(error) {
+  if (error === null || typeof error !== "object" || !("status" in error)) return null;
+  const status = error.status;
+  return typeof status === "number" ? status : null;
+}
+function asSchedulerSnapshot(value) {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const inner = asRecord(record.snapshot);
+  const snapshot = inner ?? record;
+  if (snapshot.state !== "live" && snapshot.state !== "degraded" && snapshot.state !== "off") return null;
+  if (typeof snapshot.paused !== "boolean" || !Array.isArray(snapshot.rules)) return null;
+  const index = asRecord(snapshot.index);
+  if (index === null || typeof index.documents !== "number") return null;
+  const rules = [];
+  for (const raw of snapshot.rules) {
+    const rule = asRecord(raw);
+    if (rule === null) return null;
+    if (typeof rule.id !== "string" || typeof rule.name !== "string") return null;
+    if (typeof rule.targetRoom !== "string" || typeof rule.visibility !== "string") return null;
+    if (typeof rule.enabled !== "boolean" || typeof rule.dryRunCompleted !== "boolean") return null;
+    if (!Array.isArray(rule.globs)) return null;
+    const trigger = asRecord(rule.trigger);
+    if (trigger === null) return null;
+    if (trigger.kind === "interval") {
+      if (typeof trigger.ms !== "number") return null;
+    } else if (trigger.kind === "cron") {
+      if (typeof trigger.expr !== "string") return null;
+    } else if (trigger.kind !== "watch") {
+      return null;
+    }
+    rules.push(raw);
+  }
+  return { ...snapshot, rules };
+}
+function formatInterval(ms) {
+  if (ms % 36e5 === 0) return `${ms / 36e5}h`;
+  if (ms % 6e4 === 0) return `${ms / 6e4}m`;
+  if (ms % 1e3 === 0) return `${ms / 1e3}s`;
+  return `${ms}ms`;
+}
+function triggerLabel(trigger) {
+  if (trigger.kind === "interval") return `every ${formatInterval(trigger.ms)}`;
+  if (trigger.kind === "cron") return `cron ${trigger.expr}`;
+  return "watch";
+}
 function isInboxMessage(value) {
   const record = asRecord(value);
   return record !== null && typeof record.seq === "number" && typeof record.kind === "string";
@@ -127,6 +188,8 @@ function createPeopleUi(root, deps) {
     roster: null,
     meta: null,
     inbox: null,
+    scheduler: null,
+    schedulerUnavailable: false,
     fetchedAt: 0,
     loading: false,
     kind: "all",
@@ -275,17 +338,26 @@ function createPeopleUi(root, deps) {
       render();
       return;
     }
-    const [roomsResult, rosterResult, metaResult, inboxResult] = await Promise.allSettled([
+    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult] = await Promise.allSettled([
       deps.fetchJson(ROUTE.rooms),
       deps.fetchJson(ROUTE.roster),
       deps.fetchJson(ROUTE.meta),
-      deps.fetchJson(ROUTE.inbox)
+      deps.fetchJson(ROUTE.inbox),
+      deps.fetchJson(SCHEDULER_ROUTES.state)
     ]);
     if (destroyed) return;
     state.rooms = roomsResult.status === "fulfilled" ? asRoomSnapshot(roomsResult.value) : null;
     state.roster = rosterResult.status === "fulfilled" ? asRosterSnapshot(rosterResult.value) : null;
     state.meta = metaResult.status === "fulfilled" ? asMeta(metaResult.value) : null;
     state.inbox = inboxResult.status === "fulfilled" ? asInboxSnapshot(inboxResult.value) : null;
+    if (schedulerResult.status === "fulfilled") {
+      const scheduler = asSchedulerSnapshot(schedulerResult.value);
+      state.scheduler = scheduler;
+      state.schedulerUnavailable = scheduler === null;
+    } else {
+      state.scheduler = null;
+      state.schedulerUnavailable = httpStatus(schedulerResult.reason) !== 404;
+    }
     if (focusBootPending) {
       focusBootPending = false;
       try {
@@ -418,6 +490,37 @@ function createPeopleUi(root, deps) {
       if (!destroyed) render();
     }
   };
+  const toggleSchedulerPause = async () => {
+    const current = state.scheduler;
+    if (current === null || current.state === "off") return;
+    const paused = !current.paused;
+    try {
+      const next = asSchedulerSnapshot(await postJson(SCHEDULER_ROUTES.pause, { paused }));
+      if (next !== null) {
+        state.scheduler = next;
+        state.schedulerUnavailable = false;
+      } else {
+        await refresh();
+      }
+    } catch {
+      await refresh();
+    }
+    if (!destroyed) render();
+  };
+  const runSchedulerRule = async (id, mode2) => {
+    const rule = state.scheduler?.rules.find((candidate) => candidate.id === id);
+    if (rule === void 0) return;
+    if (mode2 === "publish" && !rule.dryRunCompleted) return;
+    try {
+      const path = mode2 === "dry-run" ? SCHEDULER_ROUTES.dryRun(id) : SCHEDULER_ROUTES.run(id);
+      await postJson(path, {});
+    } catch {
+      state.notice = "scheduler run failed";
+      if (!destroyed) render();
+      return;
+    }
+    await refresh();
+  };
   const openClient = () => {
     deps.openExternal(state.meta?.webDoorUrl ?? WEB_DOOR);
   };
@@ -475,6 +578,20 @@ function createPeopleUi(root, deps) {
     }
     if (act === "refresh") {
       void refresh();
+      return;
+    }
+    if (act === "sched-pause") {
+      void toggleSchedulerPause();
+      return;
+    }
+    if (act === "sched-dry") {
+      const id = actionEl.dataset.rule;
+      if (id !== void 0) void runSchedulerRule(id, "dry-run");
+      return;
+    }
+    if (act === "sched-run") {
+      const id = actionEl.dataset.rule;
+      if (id !== void 0) void runSchedulerRule(id, "publish");
       return;
     }
     if (act === "send") {
@@ -583,6 +700,45 @@ function createPeopleUi(root, deps) {
         <span class="badge">${rooms.length} rooms</span>
       </div>
       ${roomRows}${hint}${roomStream}
+    </section>`;
+  };
+  const renderSchedulerRow = (rule) => {
+    const last = rule.lastRun;
+    const status = last?.status;
+    const statusClass = status === void 0 ? "none" : status === "failed" ? "failed danger" : status;
+    const error = status === "failed" && typeof last?.error === "string" && last.error !== "" ? `<span class="sched-error">${esc(last.error)}</span>` : "";
+    const runAttrs = rule.dryRunCompleted ? "" : ' disabled title="dry-run required"';
+    return `<div class="sched-row${rule.enabled ? "" : " disabled"}" data-rule-row="${esc(rule.id)}">
+      <div class="sched-line sched-line-main">
+        <span class="sched-name">${esc(rule.name)}</span>
+        <span class="sched-pill ${rule.enabled ? "enabled" : "off"}">${rule.enabled ? "enabled" : "disabled"}</span>
+      </div>
+      <div class="sched-line sched-line-meta">
+        <span class="sched-trigger">${esc(triggerLabel(rule.trigger))}</span>
+        <span class="sched-room">${esc(roomLabel(rule.targetRoom))}</span>
+        <span class="sched-run ${statusClass}" title="${esc(status ?? "never run")}">${esc(status ?? "\u2014")}</span>
+        <span class="sched-actions">
+          <button class="sched-btn" type="button" data-act="sched-dry" data-rule="${esc(rule.id)}">dry-run</button>
+          <button class="sched-btn run" type="button" data-act="sched-run" data-rule="${esc(rule.id)}"${runAttrs}>run</button>
+        </span>
+      </div>
+      ${error}
+    </div>`;
+  };
+  const renderScheduler = () => {
+    const scheduler = state.scheduler;
+    if (scheduler === null || scheduler.state === "off") return "";
+    const indexedAt = scheduler.index.lastIndexedAt;
+    const indexedMs = indexedAt === void 0 ? Number.NaN : Date.parse(indexedAt);
+    const lastIndexed = Number.isNaN(indexedMs) ? "never" : `${relative(indexedMs)} ago`;
+    const rows = scheduler.rules.length === 0 ? '<div class="sched-empty">no rules configured</div>' : scheduler.rules.map(renderSchedulerRow).join("");
+    return `<section class="scheduler" aria-label="Scheduler">
+      <div class="section-title">Scheduler \xB7 ${scheduler.rules.length} rules</div>
+      <div class="sched-head">
+        <span class="sched-index">index \xB7 ${scheduler.index.documents} documents \xB7 last ${esc(lastIndexed)}</span>
+        <button class="sched-pause" type="button" data-act="sched-pause" aria-pressed="${scheduler.paused}">${scheduler.paused ? "resume all" : "pause all"}</button>
+      </div>
+      <div class="sched-table">${rows}</div>
     </section>`;
   };
   const peerContext = (peer) => {
@@ -735,8 +891,10 @@ function createPeopleUi(root, deps) {
     const refreshed = state.fetchedAt === 0 ? "refreshed \u2014" : `refreshed ${Math.max(0, Math.round((Date.now() - state.fetchedAt) / 1e3))}s ago`;
     const door = state.meta?.webDoorUrl ?? WEB_DOOR;
     const focusStatus = state.focusError !== null ? `<span class="focus-status degraded">${esc(state.focusError)}</span>` : state.focusRoomId !== null ? `<span class="focus-status">streaming ${esc(roomLabel(state.focusRoomId))}</span>` : "";
+    const schedulerStatus = state.schedulerUnavailable ? '<span class="scheduler-note degraded">scheduler unavailable</span>' : "";
     return `<footer class="pane-footer">
       <span class="roster-status">roster \xB7 ${current === "signed-out" || current === "degraded" || current === "offline" ? 0 : online} online \xB7 ${refreshed}</span>
+      ${schedulerStatus}
       ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client \u2197</a>
       <span class="web-door-note">web client at arc.vclawhub.com \xB7 not embedded</span>
@@ -754,7 +912,7 @@ function createPeopleUi(root, deps) {
     } else {
       const banner = current === "degraded" ? '<div class="banner" role="status">Roster unavailable \u2014 connect /vclaw</div>' : "";
       const people = peopleVisible() ? renderPeople() : "";
-      body = `${renderHeader(current)}${banner}${renderRooms(current)}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`;
+      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`;
     }
     root.innerHTML = `<div class="people-pane mode-${current}">${body}</div>`;
     root.dataset.mode = current;
@@ -801,7 +959,11 @@ async function readSameOrigin(path) {
     credentials: "same-origin",
     headers: { accept: "application/json" }
   });
-  if (!response.ok) throw new Error(`${path} \u2192 ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(`${path} \u2192 ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   if (response.status === 204) return void 0;
   return response.json();
 }

@@ -95,11 +95,13 @@ export interface StartRoomsServiceOptions {
   /** Injection point for the fake-fabric tests; defaults to a lazy dynamic import. */
   createClient?: RoomsClientFactory
   /**
-   * Per-line tap for the live projection (the S3 focus bridge). Runs for every
-   * DISTINCT line ingested from either feed — both paths dedupe by `seq`, so a
-   * replay/fan-out duplicate reaches it exactly once.
+   * Per-line tap for the live projection (the S3 focus bridge and the S5
+   * scheduler subscriber). Runs for every DISTINCT line ingested from either
+   * feed — both paths dedupe by `seq`, so a replay/fan-out duplicate reaches
+   * it exactly once. `tags` is the bounded frame tag table (announcements);
+   * omitted when the frame carries none.
    */
-  onFrame?: (frame: RoomLineView) => void
+  onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void
 }
 
 export type RoomsClientFactory = (options: ArcClientOptions) => ArcClient
@@ -171,7 +173,7 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
 class ArcRoomsService implements RoomsService {
   private readonly client: ArcClient | null
   private readonly identity: HumanIdentity | null
-  private readonly onFrame?: (frame: RoomLineView) => void
+  private readonly onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void
   private readonly offReason?: string
   private readonly rooms = new Map<string, RoomState>()
   private readonly audit: RoomAuditLine[] = []
@@ -185,7 +187,7 @@ class ArcRoomsService implements RoomsService {
     client: ArcClient | null,
     identity: HumanIdentity | null,
     degraded?: string,
-    onFrame?: (frame: RoomLineView) => void,
+    onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void,
   ) {
     this.client = client
     this.identity = identity
@@ -500,7 +502,7 @@ class ArcRoomsService implements RoomsService {
       room.lines.push(line)
       // Both feeds share the SDK's dedupe cache, but overlap is still possible;
       // a replacement is not a new line, so the tap fires only for the first.
-      this.onFrame?.(line)
+      this.onFrame?.(line, projectFrameTags(frame))
     }
     room.lines.sort((a, b) => a.seq - b.seq)
     if (room.lines.length > ROOM_LIMITS.linesPerRoom) {
@@ -661,6 +663,22 @@ function projectShare(frame: FrameWithSig2): RoomLineView['share'] {
   const ref = frame.tags?.[REF_TAG]
   if (ref === undefined) return undefined
   return { hasPrompt: false, promptBytes: 0, registryId: ref, hasSig2: false }
+}
+
+/** A bounded copy of the frame tag table; oversized values are dropped. */
+function projectFrameTags(frame: FrameWithSig2): Record<string, string> | undefined {
+  const tags = frame.tags
+  if (tags === undefined) return undefined
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(tags)) {
+    if (typeof value !== 'string') continue
+    if (key.length === 0 || key.length > 128 || value.length > 1024) continue
+    out[key] = value
+    count += 1
+    if (count >= 16) break
+  }
+  return count === 0 ? undefined : out
 }
 
 function projectFrame(roomId: string, frame: FrameWithSig2): RoomLineView {

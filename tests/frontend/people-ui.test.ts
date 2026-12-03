@@ -8,6 +8,11 @@ import type {
 } from '../../electron/main/people/rooms-contract'
 import type { PeopleUiMeta } from '../../electron/main/people/people-ui-contract'
 import type { VclawInboxSnapshot } from '../../src/types/api'
+import type {
+  RuleRunResult,
+  SchedulerRuleView,
+  SchedulerSnapshot,
+} from '../../electron/main/people/scheduler/contract'
 import { createPeopleUi, type PeopleUiDeps } from '../../people/src/ui/app'
 
 type TestPeer = PeerView & { consent?: string; context?: string }
@@ -93,6 +98,8 @@ interface Fixture {
   roster: RosterSnapshot
   meta: PeopleUiMeta
   inbox: VclawInboxSnapshot
+  /** Omitted ⇒ the `/api/scheduler` route 404s (flag-off parity). */
+  scheduler?: SchedulerSnapshot
 }
 
 function fixture(overrides: Partial<Fixture> = {}): Fixture {
@@ -120,6 +127,10 @@ function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
     if (path === '/api/roster') return { roster: data.roster }
     if (path === '/api/people/meta') return data.meta
     if (path === '/api/inbox') return { snapshot: data.inbox }
+    if (path === '/api/scheduler') {
+      if (data.scheduler === undefined) throw Object.assign(new Error(`${path} → 404`), { status: 404 })
+      return data.scheduler
+    }
     if (path === '/api/focus') return focus !== undefined ? focus() : {}
     return {}
   })
@@ -695,5 +706,198 @@ describe('boot token exchange', () => {
     expect(root.querySelectorAll('.peer-row')).toHaveLength(0)
     expect(root.querySelectorAll('button')).toHaveLength(0)
     expect(document.body.innerHTML).not.toContain('abc')
+  })
+})
+
+describe('scheduler (S5)', () => {
+  const published: RuleRunResult = {
+    ruleId: 'weekly-notes',
+    at: '2026-12-03T12:00:00.000Z',
+    status: 'published',
+    changed: 2,
+    published: 2,
+  }
+
+  const failed: RuleRunResult = {
+    ruleId: 'watch-docs',
+    at: '2026-12-03T12:05:00.000Z',
+    status: 'failed',
+    changed: 1,
+    published: 0,
+    error: 'permission denied: state/kb/notes.md',
+  }
+
+  function rules(): SchedulerRuleView[] {
+    return [
+      {
+        id: 'weekly-notes',
+        name: 'Weekly notes',
+        globs: ['docs/**/*.md'],
+        trigger: { kind: 'interval', ms: 300_000 },
+        targetRoom: 'vcc-viz',
+        visibility: 'room_members',
+        enabled: true,
+        dryRunCompleted: true,
+        lastRun: published,
+      },
+      {
+        id: 'morning-cron',
+        name: 'Morning digest',
+        globs: ['kb/*.md'],
+        trigger: { kind: 'cron', expr: '0 9 * * *' },
+        targetRoom: 'salon-ai',
+        visibility: 'consent_only',
+        enabled: true,
+        dryRunCompleted: true,
+      },
+      {
+        id: 'watch-docs',
+        name: 'Watch docs',
+        globs: ['docs/*.md'],
+        trigger: { kind: 'watch' },
+        targetRoom: 'vcc-viz',
+        visibility: 'room_members',
+        enabled: true,
+        dryRunCompleted: false,
+        lastRun: failed,
+      },
+    ]
+  }
+
+  function snap(overrides: Partial<SchedulerSnapshot> = {}): SchedulerSnapshot {
+    return {
+      state: 'live',
+      paused: false,
+      rules: rules(),
+      index: { documents: 42, lastIndexedAt: new Date(NOW - 120_000).toISOString() },
+      ...overrides,
+    }
+  }
+
+  function row(root: HTMLElement, id: string): HTMLElement | null {
+    return root.querySelector<HTMLElement>(`[data-rule-row="${id}"]`)
+  }
+
+  it('renders the caption, rule rows, all trigger labels, the failed pill + error and the index line', async () => {
+    const { root } = await render(fixture({ scheduler: snap() }))
+    const section = root.querySelector('.scheduler')
+    expect(section).not.toBeNull()
+    expect(text(section?.querySelector('.section-title'))).toBe('Scheduler · 3 rules')
+    expect(root.querySelectorAll('.sched-row')).toHaveLength(3)
+
+    expect(text(row(root, 'weekly-notes')?.querySelector('.sched-name'))).toBe('Weekly notes')
+    expect(text(row(root, 'weekly-notes')?.querySelector('.sched-trigger'))).toBe('every 5m')
+    expect(text(row(root, 'morning-cron')?.querySelector('.sched-trigger'))).toBe('cron 0 9 * * *')
+    expect(text(row(root, 'watch-docs')?.querySelector('.sched-trigger'))).toBe('watch')
+    expect(text(row(root, 'weekly-notes')?.querySelector('.sched-room'))).toBe('#vcc-viz')
+    expect(text(row(root, 'weekly-notes')?.querySelector('.sched-pill'))).toBe('enabled')
+
+    const failedPill = row(root, 'watch-docs')?.querySelector('.sched-run')
+    expect(failedPill?.classList.contains('failed')).toBe(true)
+    expect(failedPill?.classList.contains('danger')).toBe(true)
+    expect(text(failedPill)).toBe('failed')
+    expect(text(row(root, 'watch-docs')?.querySelector('.sched-error'))).toBe(
+      'permission denied: state/kb/notes.md'
+    )
+    expect(text(root.querySelector('.sched-index'))).toMatch(/^index · 42 documents · last \d+[smhd] ago$/)
+  })
+
+  it('disables run with "dry-run required" until a dry run has completed', async () => {
+    const { root } = await render(fixture({ scheduler: snap() }))
+    const pending = row(root, 'watch-docs')?.querySelector<HTMLButtonElement>('[data-act="sched-run"]')
+    expect(pending?.disabled).toBe(true)
+    expect(pending?.getAttribute('title')).toBe('dry-run required')
+    const ready = row(root, 'weekly-notes')?.querySelector<HTMLButtonElement>('[data-act="sched-run"]')
+    expect(ready?.disabled).toBe(false)
+    expect(ready?.getAttribute('title')).toBeNull()
+  })
+
+  it('dry-run POSTs the rule dry-run route and refreshes the scheduler read', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ result: failed }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { root, fetchJson } = await render(fixture({ scheduler: snap() }))
+    const reads = fetchJson.mock.calls.filter((call) => call[0] === '/api/scheduler').length
+
+    click(root.querySelector('[data-act="sched-dry"][data-rule="watch-docs"]'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/scheduler/rules/watch-docs/dry-run')
+    expect(init.method).toBe('POST')
+    await vi.waitFor(() =>
+      expect(fetchJson.mock.calls.filter((call) => call[0] === '/api/scheduler').length).toBe(reads + 1)
+    )
+  })
+
+  it('run POSTs only for a rule whose dry run completed', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ result: published }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture({ scheduler: snap() }))
+
+    click(root.querySelector('[data-act="sched-run"][data-rule="watch-docs"]'))
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    click(root.querySelector('[data-act="sched-run"][data-rule="weekly-notes"]'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/scheduler/rules/weekly-notes/run')
+    expect(init.method).toBe('POST')
+  })
+
+  it('pause all posts the toggle and flips to resume all', async () => {
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { paused: boolean }
+      return { ok: true, status: 200, json: async () => snap({ paused: body.paused }) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture({ scheduler: snap() }))
+
+    const toggle = root.querySelector('.sched-pause')
+    expect(text(toggle)).toBe('pause all')
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false')
+
+    click(toggle)
+    await vi.waitFor(() => expect(text(root.querySelector('.sched-pause'))).toBe('resume all'))
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/scheduler/pause')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ paused: true })
+    expect(root.querySelector('.sched-pause')?.getAttribute('aria-pressed')).toBe('true')
+
+    click(root.querySelector('.sched-pause'))
+    await vi.waitFor(() => expect(text(root.querySelector('.sched-pause'))).toBe('pause all'))
+    const second = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(second[1].body))).toEqual({ paused: false })
+  })
+
+  it('a 404 from /api/scheduler renders no scheduler section (flag-off parity)', async () => {
+    const { root } = await render(fixture())
+    expect(root.querySelector('.scheduler')).toBeNull()
+    expect(root.querySelectorAll('.sched-row')).toHaveLength(0)
+    expect(root.querySelector('.scheduler-note')).toBeNull()
+    expect(text(root)).not.toContain('Scheduler ·')
+  })
+
+  it('a failed scheduler fetch shows the footer note and zero scheduler rows', async () => {
+    const data = fixture()
+    const failing = vi.fn(async (path: string) => {
+      if (path === '/api/scheduler') throw new Error('scheduler down')
+      if (path === '/api/rooms') return { snapshot: data.rooms }
+      if (path === '/api/roster') return { roster: data.roster }
+      if (path === '/api/people/meta') return data.meta
+      if (path === '/api/inbox') return { snapshot: data.inbox }
+      if (path === '/api/focus') return {}
+      return {}
+    })
+    const root = document.createElement('main')
+    root.id = 'root'
+    document.body.appendChild(root)
+    roots.push(root)
+    const ui = createPeopleUi(root, { fetchJson: failing, openExternal: vi.fn() })
+    await ui.refresh()
+
+    expect(text(root.querySelector('.scheduler-note'))).toBe('scheduler unavailable')
+    expect(root.querySelector('.scheduler')).toBeNull()
+    expect(root.querySelectorAll('.sched-row')).toHaveLength(0)
   })
 })

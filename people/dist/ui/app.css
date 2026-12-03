@@ -102,6 +102,7 @@ button:disabled {
 /* ---------- sections ---------- */
 
 .rooms,
+.scheduler,
 .people,
 .inbox {
   padding: 6px 12px;
@@ -297,6 +298,200 @@ button:disabled {
   color: var(--text-tertiary, #6f6f69);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 8px;
+}
+
+/* ---------- scheduler ---------- */
+
+.sched-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+
+.sched-index {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  color: var(--text-tertiary, #6f6f69);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-pause {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--prime, #5f4bd3);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--prime, #5f4bd3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+}
+
+.sched-pause[aria-pressed="true"] {
+  border-color: var(--warning, #7a520b);
+  background: var(--warning-soft, #f7efdc);
+  color: var(--warning, #7a520b);
+}
+
+.sched-table {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+}
+
+.sched-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 2px;
+  border-top: 1px solid var(--border, #e3e3df);
+}
+
+.sched-row:first-child {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+/* Line 1: name + state. Line 2: trigger · room · last run · actions. */
+.sched-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sched-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--text, #20201e);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sched-line-main .sched-pill {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.sched-trigger,
+.sched-room {
+  min-width: 0;
+  color: var(--text-secondary, #686863);
+  overflow-wrap: anywhere;
+}
+
+.sched-pill,
+.sched-run {
+  display: inline-block;
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--border, #e3e3df);
+  border-radius: 3px;
+  color: var(--text-tertiary, #6f6f69);
+  font-size: 7px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+
+.sched-pill.enabled {
+  border-color: var(--success, #21754d);
+  color: var(--success, #21754d);
+}
+
+.sched-pill.off {
+  color: var(--text-tertiary, #6f6f69);
+  opacity: 0.8;
+}
+
+.sched-run.published {
+  border-color: var(--success, #21754d);
+  color: var(--success, #21754d);
+}
+
+.sched-run.dry-run {
+  border-color: var(--prime, #5f4bd3);
+  color: var(--prime, #5f4bd3);
+}
+
+.sched-run.failed,
+.sched-run.danger {
+  border-color: var(--danger, #a93b34);
+  background: var(--danger-soft, #fbeceb);
+  color: var(--danger, #a93b34);
+  font-weight: 700;
+}
+
+.sched-run.none {
+  border-style: dashed;
+}
+
+.sched-error {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: var(--danger, #a93b34);
+  font-size: 8px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.sched-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.sched-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border, #e3e3df);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary, #686863);
+  font-family: inherit;
+  font-size: 8px;
+}
+
+.sched-btn.run {
+  border-color: var(--prime, #5f4bd3);
+  color: var(--prime, #5f4bd3);
+}
+
+.sched-btn:disabled {
+  border-color: var(--border, #e3e3df);
+  color: var(--text-tertiary, #6f6f69);
+  opacity: 0.7;
+}
+
+.sched-empty {
+  padding: 4px 2px;
+  color: var(--text-tertiary, #6f6f69);
+}
+
+.scheduler-note {
+  flex: 0 0 auto;
+  color: var(--warning, #7a520b);
+  font-size: 8px;
+  white-space: nowrap;
 }
 
 /* ---------- people ---------- */
@@ -784,6 +979,7 @@ button:disabled {
 
 .pane-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
@@ -822,6 +1018,8 @@ button:disabled {
 }
 
 .web-door-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex: 0 0 auto;
   color: var(--text-tertiary, #6f6f69);
   font-size: 7.5px;

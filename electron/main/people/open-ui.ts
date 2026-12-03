@@ -11,6 +11,7 @@
  * through a lazy `app` default, and every test injects its own deps.
  */
 
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BROWSER_PARTITION } from '../../../src/types/api'
 import { VclawInboxService } from '../inbox-service'
@@ -19,6 +20,8 @@ import type { RoomsBackend } from './rooms-routes'
 import type { InboxReader } from './inbox-routes'
 import { startRoomsService } from './rooms-service'
 import { startFocusBridge, type FocusBridge } from './focus-bridge'
+import { SCHEDULER_FLAG } from './scheduler/contract'
+import { startPeopleScheduler, type SchedulerService } from './scheduler/service'
 import { startPeopleUiServer } from './ui-server'
 
 /** The hardened window surface the chrome needs; structurally `BrowserWindow`. */
@@ -84,6 +87,9 @@ let openWindow: PeopleUiWindow | undefined
 /** The S3 main↔extension socket, one per app run (the extension connects to it). */
 let focusBridgeMemo: Promise<FocusBridge | undefined> | undefined
 let focusBridge: FocusBridge | undefined
+/** The S5 scheduler, one per app run while the flag is the literal `1`. */
+let schedulerMemo: Promise<SchedulerService | undefined> | undefined
+let schedulerService: SchedulerService | undefined
 
 /**
  * Starts the focus socket once. A failure degrades focus only: the pane, the
@@ -187,6 +193,29 @@ async function resolveInbox(
   }
 }
 
+/**
+ * The S5 scheduler starts only while the flag is the literal `1`; the server
+ * then serves `/api/scheduler*`. A failed start degrades to absent (404),
+ * exactly like a failed rooms/inbox seam.
+ */
+async function resolveScheduler(rooms: RoomsBackend | undefined): Promise<SchedulerService | undefined> {
+  if (process.env[SCHEDULER_FLAG] !== '1') return undefined
+  schedulerMemo ??= startPeopleScheduler({
+    homeDir: homedir(),
+    flag: process.env[SCHEDULER_FLAG],
+    ...(rooms === undefined ? {} : { send: (room, frame) => rooms.send(room, frame) }),
+  })
+    .then((service) => {
+      schedulerService = service
+      return service
+    })
+    .catch(() => {
+      schedulerMemo = undefined
+      return undefined
+    })
+  return schedulerMemo
+}
+
 function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
   serverMemo ??= (async () => {
     const assetDir = deps.resolveAssetDir === undefined
@@ -200,16 +229,31 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
     const focus = await ensurePeopleFocusBridge()
     const [rooms, inbox] = await Promise.all([
       resolveRooms(
-        deps.roomsServiceFactory ?? (() => startRoomsService({ onFrame: (frame) => focus?.pushFrame(frame) })),
+        deps.roomsServiceFactory ?? (() => startRoomsService({
+          onFrame: (frame, tags) => {
+            focus?.pushFrame(frame)
+            // KB announcements arrive on ANY joined room, not only the focused
+            // one: the scheduler sees every distinct ingested line.
+            const scheduler = schedulerService
+            if (scheduler === undefined) return
+            void scheduler.onRoomLine({
+              roomId: frame.roomId,
+              text: frame.text,
+              ...(tags === undefined ? {} : { tags }),
+            })
+          },
+        })),
       ),
       inboxMemo,
     ])
+    const scheduler = await resolveScheduler(rooms)
     return (deps.startServer ?? startPeopleUiServer)({
       assetDir,
       version: deps.version,
       rooms,
       inbox,
       ...(focus === undefined ? {} : { focus }),
+      ...(scheduler === undefined ? {} : { scheduler }),
     })
   })()
   // A failed boot must not poison the memo: the next call retries.
@@ -274,6 +318,18 @@ export async function closePeopleUiWindow(): Promise<void> {
       ;(win as PeopleUiWindow & { close?: () => void }).close?.()
     } catch {
       // The window never finished opening; nothing to close.
+    }
+  }
+
+  // Kill switch: stop scheduled timers before the server/window teardown.
+  const pendingScheduler = schedulerMemo
+  schedulerMemo = undefined
+  schedulerService = undefined
+  if (pendingScheduler !== undefined) {
+    try {
+      await (await pendingScheduler)?.stop()
+    } catch {
+      // Never started / already stopped; shutdown stays idempotent.
     }
   }
 

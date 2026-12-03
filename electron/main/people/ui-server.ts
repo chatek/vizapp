@@ -27,6 +27,7 @@ import {
   type PeopleLoopbackServer,
 } from './loopback-server'
 import { createRoomsApiHandler, type RoomsBackend } from './rooms-routes'
+import { createSchedulerApiHandler, type SchedulerBackend } from './scheduler/routes'
 import { createInboxApiHandler, type InboxReader } from './inbox-routes'
 import { FOCUS_ROOM_ID_PATTERN, PEOPLE_FOCUS_ROUTE, type FocusRequest, type FocusState } from './focus-contract'
 import type { FocusBridge } from './focus-bridge'
@@ -38,6 +39,8 @@ export type StartPeopleUiServerOptions = PeopleUiServerOptions & {
   inbox?: InboxReader
   /** The S3 main↔extension channel; absent ⇒ `/api/focus` falls through to 404. */
   focus?: FocusBridge
+  /** The S5 scheduler seam; absent ⇒ `/api/scheduler*` falls through to 404. */
+  scheduler?: SchedulerBackend
   /** Shown in the pane footer; `0.0.0` when the caller has nothing better. */
   version?: string
 }
@@ -107,6 +110,7 @@ export async function startPeopleUiServer(options: StartPeopleUiServerOptions): 
 
   const roomsHandler = options.rooms === undefined ? undefined : createRoomsApiHandler(options.rooms)
   const inboxHandler = options.inbox === undefined ? undefined : createInboxApiHandler(options.inbox)
+  const schedulerHandler = options.scheduler === undefined ? undefined : createSchedulerApiHandler(options.scheduler)
   const fallbackHandler = options.apiHandler ?? roomsHandler
 
   const onApiRequest = async (request: PeopleApiRequest): Promise<PeopleApiResponse> => {
@@ -117,6 +121,11 @@ export async function startPeopleUiServer(options: StartPeopleUiServerOptions): 
     }
     if (options.focus !== undefined && pathname === PEOPLE_FOCUS_ROUTE) {
       return focusResponse(options.focus, request)
+    }
+    // The scheduler owns `/api/scheduler` and everything below it; composed
+    // ahead of the rooms fallback so a malformed path there still 404s.
+    if (schedulerHandler !== undefined && (pathname === '/api/scheduler' || pathname.startsWith('/api/scheduler/'))) {
+      return schedulerHandler({ method: request.method, pathname: request.pathname, body: request.body })
     }
     // The spool routes own `/api/inbox` and everything below it. With no inbox
     // seam the fallback handler answers (404), so an absent spool never looks live.
