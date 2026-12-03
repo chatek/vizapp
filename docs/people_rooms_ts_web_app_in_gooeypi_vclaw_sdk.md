@@ -251,7 +251,8 @@ The Ergo bridge is a later phase after S6; it adds `PRIVMSG`/`TAGMSG` projection
 cross-device `MARKREAD` without changing the canonical plane.
 
 **Implementation status (measured 2026-12-03).** S1–S4 have landed in the VizApp submodule
-behind `VIZMASTER_ROOMS` (default off), with backend tests:
+behind feature flags (`VIZMASTER_ROOMS`; S3's focus seam is
+`VIZMASTER_PEOPLE_FOCUS_SOCKET`), default off, with backend tests:
 
 | Phase | State | Where |
 |---|---|---|
@@ -312,6 +313,7 @@ versioned with the SDK. Do not claim installability before the loader test passe
   `:330-365`).
 - Current implementation (FLAG-OFF): `VizApp/electron/main/people/*` (seam, routes,
   share gate, UI server), `VizApp/people/src/ui` + `people/dist/ui` (pane), and the backend
-  tests `tests/backend/people-*.test.ts` (`VIZMASTER_ROOMS=1` required).
+  tests `tests/backend/people-*.test.ts` (`VIZMASTER_ROOMS=1`; S3 focus tests set the focus
+  socket env).
 - Native People contract: nine-state CTA map, identity gate, binary presence, spool state
   machine (`VizApp/src/components/inspector/PeoplePanel.tsx`; ruling 2026-11-30).
