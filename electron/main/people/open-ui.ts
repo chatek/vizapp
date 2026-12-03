@@ -17,11 +17,21 @@ import { BROWSER_PARTITION } from '../../../src/types/api'
 import { VclawInboxService } from '../inbox-service'
 import { PEOPLE_UI_DIST_DIR, type PeopleUiServer } from './people-ui-contract'
 import type { RoomsBackend } from './rooms-routes'
+import { utf8Bytes } from './rooms-contract'
 import type { InboxReader } from './inbox-routes'
 import { startRoomsService } from './rooms-service'
 import { startFocusBridge, type FocusBridge } from './focus-bridge'
 import { SCHEDULER_FLAG } from './scheduler/contract'
 import { startPeopleScheduler, type SchedulerService } from './scheduler/service'
+import { tokenize } from './scheduler/index'
+import { DELEGATION_FLAG, type DelegationMode } from './delegation/contract'
+import { openDelegationStore } from './delegation/policy'
+import {
+  createDelegationExecutor,
+  createDialogApprover,
+  type DelegationExecutor,
+  type DelegationToolImplementations,
+} from './delegation/executor'
 import { startPeopleUiServer } from './ui-server'
 
 /** The hardened window surface the chrome needs; structurally `BrowserWindow`. */
@@ -90,13 +100,33 @@ let focusBridge: FocusBridge | undefined
 /** The S5 scheduler, one per app run while the flag is the literal `1`. */
 let schedulerMemo: Promise<SchedulerService | undefined> | undefined
 let schedulerService: SchedulerService | undefined
+/** The S6 delegation executor, one per app run while the flag is the literal `1`. */
+let delegationMemo: Promise<DelegationExecutor | undefined> | undefined
+let delegationExecutor: DelegationExecutor | undefined
+
+/** The grants as the extension's registry needs them; empty while inert. */
+function delegationPolicyRooms(): Array<{ roomId: string; mode: DelegationMode }> {
+  const snapshot = delegationExecutor?.snapshot()
+  return snapshot === undefined
+    ? []
+    : snapshot.policies.map((policy) => ({ roomId: policy.roomId, mode: policy.mode }))
+}
 
 /**
  * Starts the focus socket once. A failure degrades focus only: the pane, the
  * harness and the rooms seam keep working, and `setFocus` reports the absence.
  */
 export function ensurePeopleFocusBridge(): Promise<FocusBridge | undefined> {
-  focusBridgeMemo ??= startFocusBridge()
+  focusBridgeMemo ??= startFocusBridge({
+    // The executor is composed later (rooms + scheduler first); the closures
+    // read the module binding so a connect before that still answers honestly.
+    onToolRequest: async (message) =>
+      delegationExecutor === undefined
+        ? { op: 'tool-result', id: message.id, ok: false, error: 'failed', detail: 'delegation_unavailable' }
+        : delegationExecutor.execute(message),
+    /** Empty while the flag is off: the extension must drop every tool. */
+    policyRooms: delegationPolicyRooms,
+  })
     .then((bridge) => {
       focusBridge = bridge
       return bridge
@@ -216,6 +246,92 @@ async function resolveScheduler(rooms: RoomsBackend | undefined): Promise<Schedu
   return schedulerMemo
 }
 
+/** Bounds for the tool implementations the executor injects. */
+const DELEGATION_SEARCH_LIMIT = 20
+const DOM_EXCERPT_MAX_BYTES = 4096
+
+/** UTF-8-safe prefix (the DOM excerpt is trimmed before it reaches a frame). */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ''
+  if (utf8Bytes(text) <= maxBytes) return text
+  let bytes = 0
+  let out = ''
+  for (const char of text) {
+    const size = utf8Bytes(char)
+    if (bytes + size > maxBytes) break
+    bytes += size
+    out += char
+  }
+  return out
+}
+
+/**
+ * The real tool implementations: the rooms seam for crawl/publish and the S5
+ * lexical index for search. `dom` is selection-only — the page text is wrapped
+ * in the untrusted marker and bounded before it ever becomes a frame.
+ */
+function createDelegationToolImpl(rooms: RoomsBackend | undefined): DelegationToolImplementations {
+  return {
+    crawl(roomId, { sinceSeq, limit }) {
+      if (rooms === undefined) throw new Error('rooms_off')
+      return (rooms.snapshot().lines[roomId] ?? [])
+        .filter((line) => line.seq > sinceSeq)
+        .slice(0, limit)
+    },
+    search(_roomId, { query }) {
+      const index = schedulerService?.index()
+      if (index === undefined) throw new Error('index_unavailable')
+      const terms = tokenize(query)
+      if (terms.length === 0) return []
+      return index.query(terms, DELEGATION_SEARCH_LIMIT)
+    },
+    async publish(roomId, { text, tags }) {
+      if (rooms === undefined) throw new Error('rooms_off')
+      const { frameId } = await rooms.send(roomId, {
+        class: 'msg',
+        text,
+        ...(tags === undefined ? {} : { tags }),
+      })
+      return { frameId }
+    },
+    async dom(roomId, { summary }) {
+      if (rooms === undefined) throw new Error('rooms_off')
+      const excerpt = truncateUtf8(summary, DOM_EXCERPT_MAX_BYTES)
+      const text = `External page excerpt (untrusted, selection only):\n<untrusted_web_excerpt>\n${excerpt}\n</untrusted_web_excerpt>`
+      await rooms.send(roomId, { class: 'notice', text })
+      return { captured: true, bytes: utf8Bytes(excerpt) }
+    },
+  }
+}
+
+/**
+ * S6: the policy store + executor, composed only while the flag is the literal
+ * `1`. A failed open leaves the seam absent (fail-closed), never a half store.
+ */
+async function resolveDelegation(rooms: RoomsBackend | undefined): Promise<DelegationExecutor | undefined> {
+  if (process.env[DELEGATION_FLAG] !== '1') return undefined
+  delegationMemo ??= (async () => {
+    const store = openDelegationStore({ homeDir: homedir() })
+    const executor = createDelegationExecutor({
+      store,
+      approve: createDialogApprover(),
+      toolImpl: createDelegationToolImpl(rooms),
+      // Instant revocation: every grant change wakes the extension's registry.
+      onPolicyChange: (policies) => focusBridge?.pushPolicy(policies),
+    })
+    delegationExecutor = executor
+    // A long-lived extension connected before composition: give it the grants
+    // now rather than waiting for the first policy change.
+    focusBridge?.pushPolicy(delegationPolicyRooms())
+    return executor
+  })().catch(() => {
+    delegationMemo = undefined
+    delegationExecutor = undefined
+    return undefined
+  })
+  return delegationMemo
+}
+
 function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
   serverMemo ??= (async () => {
     const assetDir = deps.resolveAssetDir === undefined
@@ -247,6 +363,8 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
       inboxMemo,
     ])
     const scheduler = await resolveScheduler(rooms)
+    // Compose delegation after the scheduler so `search` can reach its index.
+    const delegation = await resolveDelegation(rooms)
     return (deps.startServer ?? startPeopleUiServer)({
       assetDir,
       version: deps.version,
@@ -254,6 +372,7 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
       inbox,
       ...(focus === undefined ? {} : { focus }),
       ...(scheduler === undefined ? {} : { scheduler }),
+      ...(delegation === undefined ? {} : { delegation }),
     })
   })()
   // A failed boot must not poison the memo: the next call retries.
@@ -332,6 +451,10 @@ export async function closePeopleUiWindow(): Promise<void> {
       // Never started / already stopped; shutdown stays idempotent.
     }
   }
+
+  // The executor holds no timer: dropping the module binding stops tool runs.
+  delegationMemo = undefined
+  delegationExecutor = undefined
 
   const pendingServer = serverMemo
   serverMemo = undefined

@@ -13,6 +13,10 @@ import type {
   SchedulerRuleView,
   SchedulerSnapshot,
 } from '../../electron/main/people/scheduler/contract'
+import type {
+  DelegationAuditLine,
+  DelegationSnapshot,
+} from '../../electron/main/people/delegation/contract'
 import { createPeopleUi, type PeopleUiDeps } from '../../people/src/ui/app'
 
 type TestPeer = PeerView & { consent?: string; context?: string }
@@ -100,6 +104,8 @@ interface Fixture {
   inbox: VclawInboxSnapshot
   /** Omitted ⇒ the `/api/scheduler` route 404s (flag-off parity). */
   scheduler?: SchedulerSnapshot
+  /** Omitted ⇒ the `/api/delegation` route 404s (flag-off parity). */
+  delegation?: DelegationSnapshot
 }
 
 function fixture(overrides: Partial<Fixture> = {}): Fixture {
@@ -130,6 +136,10 @@ function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
     if (path === '/api/scheduler') {
       if (data.scheduler === undefined) throw Object.assign(new Error(`${path} → 404`), { status: 404 })
       return data.scheduler
+    }
+    if (path === '/api/delegation') {
+      if (data.delegation === undefined) throw Object.assign(new Error(`${path} → 404`), { status: 404 })
+      return data.delegation
     }
     if (path === '/api/focus') return focus !== undefined ? focus() : {}
     return {}
@@ -899,5 +909,177 @@ describe('scheduler (S5)', () => {
     expect(text(root.querySelector('.scheduler-note'))).toBe('scheduler unavailable')
     expect(root.querySelector('.scheduler')).toBeNull()
     expect(root.querySelectorAll('.sched-row')).toHaveLength(0)
+  })
+})
+
+describe('delegation (S6)', () => {
+  function auditLine(
+    at: string,
+    roomId: string,
+    tool: DelegationAuditLine['tool'],
+    outcome: DelegationAuditLine['outcome'],
+    detail?: string
+  ): DelegationAuditLine {
+    return { at, roomId, tool, outcome, ...(detail === undefined ? {} : { detail }) }
+  }
+
+  const AUDIT: DelegationAuditLine[] = [
+    auditLine('2026-12-03T12:05:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'denied', 'approval declined'),
+    auditLine('2026-12-03T12:00:00.000Z', 'vcc-viz', 'vclaw_room_crawl', 'ok', '12 frames'),
+    auditLine('2026-12-03T12:10:00.000Z', 'docs-room', 'vclaw_kb_search', 'capped'),
+    auditLine('2026-12-03T11:55:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'refused'),
+  ]
+
+  function snap(overrides: Partial<DelegationSnapshot> = {}): DelegationSnapshot {
+    return {
+      state: 'live',
+      policies: [
+        { roomId: 'salon-ai', mode: 'off', caps: { turnsPerHour: 30, publishesPerHour: 5 } },
+        { roomId: 'vcc-viz', mode: 'copilot', caps: { turnsPerHour: 30, publishesPerHour: 5 } },
+        { roomId: 'docs-room', mode: 'autonomous', caps: { turnsPerHour: 12, publishesPerHour: 2 } },
+      ],
+      audit: AUDIT,
+      usage: [{ roomId: 'vcc-viz', turns: 2, publishes: 1 }],
+      ...overrides,
+    }
+  }
+
+  function delegRow(root: HTMLElement, roomId: string): HTMLElement | null {
+    return root.querySelector<HTMLElement>(`[data-deleg-row="${roomId}"]`)
+  }
+
+  function delegSelect(root: HTMLElement, roomId: string): HTMLSelectElement | null {
+    return root.querySelector<HTMLSelectElement>(`[data-act="deleg-mode"][data-room="${roomId}"]`)
+  }
+
+  it('renders per-room policy selects, the mode tools vocabulary and newest-first audit', async () => {
+    const { root } = await render(fixture({ delegation: snap() }))
+    const section = root.querySelector('.delegation')
+    expect(section).not.toBeNull()
+    expect(text(section?.querySelector('.section-title'))).toBe('Delegation · 3 rooms')
+    expect(text(root.querySelector('.deleg-state'))).toBe('live')
+    expect(root.querySelectorAll('.deleg-row')).toHaveLength(3)
+
+    expect(delegSelect(root, 'vcc-viz')?.value).toBe('copilot')
+    expect(text(delegRow(root, 'vcc-viz')?.querySelector('.deleg-tools'))).toBe(
+      'crawl · search · + publish · dom'
+    )
+    expect(delegSelect(root, 'docs-room')?.value).toBe('autonomous')
+
+    const auditRows = [...root.querySelectorAll('.deleg-audit-row')].map((el) => text(el))
+    expect(auditRows).toHaveLength(4)
+    expect(auditRows[0]).toContain('search')
+    expect(auditRows[0]).toContain('#docs-room')
+    expect(auditRows[0]).toContain('capped')
+    expect(auditRows[1]).toContain('publish')
+    expect(auditRows[1]).toContain('denied')
+    expect(auditRows[1]).toContain('approval declined')
+    expect(auditRows[2]).toContain('crawl')
+    expect(auditRows[2]).toContain('12 frames')
+    expect(auditRows[3]).toContain('refused')
+    expect(root.querySelectorAll('.deleg-time')).toHaveLength(4)
+    for (const time of root.querySelectorAll('.deleg-time')) {
+      expect(text(time)).toMatch(/^\d{2}:\d{2}$/)
+    }
+  })
+
+  it('Off mounts no tools and Autonomous carries the caps note', async () => {
+    const { root } = await render(fixture({ delegation: snap() }))
+    expect(text(delegRow(root, 'salon-ai')?.querySelector('.deleg-tools'))).toBe('no tools')
+    expect(delegRow(root, 'salon-ai')?.querySelector('.deleg-caps')).toBeNull()
+
+    expect(text(delegRow(root, 'docs-room')?.querySelector('.deleg-caps'))).toBe(
+      '≤ 12/h turns · ≤ 2/h publishes'
+    )
+    expect(delegRow(root, 'vcc-viz')?.querySelector('.deleg-caps')).toBeNull()
+  })
+
+  it('select POSTs the chosen mode once and reflects the returned snapshot', async () => {
+    const updated = snap({
+      policies: [
+        { roomId: 'salon-ai', mode: 'off', caps: { turnsPerHour: 30, publishesPerHour: 5 } },
+        { roomId: 'vcc-viz', mode: 'observer', caps: { turnsPerHour: 30, publishesPerHour: 5 } },
+        { roomId: 'docs-room', mode: 'autonomous', caps: { turnsPerHour: 12, publishesPerHour: 2 } },
+      ],
+    })
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => updated,
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { root, fetchJson } = await render(fixture({ delegation: snap() }))
+    const reads = fetchJson.mock.calls.filter((call) => call[0] === '/api/delegation').length
+
+    const select = delegSelect(root, 'vcc-viz')
+    expect(select).not.toBeNull()
+    if (select !== null) {
+      select.value = 'observer'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/delegation/rooms/vcc-viz/policy')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ mode: 'observer' })
+
+    await vi.waitFor(() =>
+      expect(text(delegRow(root, 'vcc-viz')?.querySelector('.deleg-tools'))).toBe('crawl · search')
+    )
+    expect(delegSelect(root, 'vcc-viz')?.value).toBe('observer')
+    expect(fetchJson.mock.calls.filter((call) => call[0] === '/api/delegation').length).toBe(reads)
+  })
+
+  it('maps audit outcomes to the failed/denied/capped pill classes', async () => {
+    const outcomes: DelegationAuditLine[] = [
+      auditLine('2026-12-03T12:00:00.000Z', 'vcc-viz', 'vclaw_room_crawl', 'ok'),
+      auditLine('2026-12-03T12:01:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'approved'),
+      auditLine('2026-12-03T12:02:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'denied'),
+      auditLine('2026-12-03T12:03:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'capped'),
+      auditLine('2026-12-03T12:04:00.000Z', 'vcc-viz', 'vclaw_room_publish', 'refused'),
+    ]
+    const { root } = await render(fixture({ delegation: snap({ audit: outcomes }) }))
+
+    const pill = (outcome: string): Element | null =>
+      [...root.querySelectorAll('.deleg-pill')].find((el) => text(el) === outcome) ?? null
+    expect(pill('ok')?.classList.contains('ok')).toBe(true)
+    expect(pill('approved')?.classList.contains('approved')).toBe(true)
+    expect(pill('denied')?.classList.contains('denied')).toBe(true)
+    expect(pill('capped')?.classList.contains('capped')).toBe(true)
+    expect(pill('refused')?.classList.contains('failed')).toBe(true)
+  })
+
+  it('a 404 from /api/delegation renders no delegation section (flag-off parity)', async () => {
+    const { root } = await render(fixture())
+    expect(root.querySelector('.delegation')).toBeNull()
+    expect(root.querySelectorAll('.deleg-row')).toHaveLength(0)
+    expect(root.querySelector('.delegation-note')).toBeNull()
+    expect(text(root)).not.toContain('Delegation ·')
+  })
+
+  it('a failed delegation fetch shows the footer note and zero rows', async () => {
+    const data = fixture({ delegation: snap() })
+    const failing = vi.fn(async (path: string) => {
+      if (path === '/api/delegation') throw new Error('delegation down')
+      if (path === '/api/rooms') return { snapshot: data.rooms }
+      if (path === '/api/roster') return { roster: data.roster }
+      if (path === '/api/people/meta') return data.meta
+      if (path === '/api/inbox') return { snapshot: data.inbox }
+      if (path === '/api/scheduler') throw Object.assign(new Error(`${path} → 404`), { status: 404 })
+      if (path === '/api/focus') return {}
+      return {}
+    })
+    const root = document.createElement('main')
+    root.id = 'root'
+    document.body.appendChild(root)
+    roots.push(root)
+    const ui = createPeopleUi(root, { fetchJson: failing, openExternal: vi.fn() })
+    await ui.refresh()
+
+    expect(text(root.querySelector('.delegation-note'))).toBe('delegation unavailable')
+    expect(root.querySelector('.delegation')).toBeNull()
+    expect(root.querySelectorAll('.deleg-row')).toHaveLength(0)
+    expect(root.querySelectorAll('.deleg-audit-row')).toHaveLength(0)
   })
 })

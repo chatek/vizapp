@@ -29,6 +29,15 @@ import {
   type FocusRequest,
   type FocusState,
 } from '../../../electron/main/people/focus-contract'
+import {
+  DELEGATION_ROUTES,
+  DELEGATION_TOOLS,
+  TOOLS_BY_MODE,
+  type DelegationAuditLine,
+  type DelegationMode,
+  type DelegationPolicy,
+  type DelegationSnapshot,
+} from '../../../electron/main/people/delegation/contract'
 import type { VclawInboxMessage, VclawInboxSnapshot } from '../../../src/types/api'
 
 export interface PeopleUiDeps {
@@ -75,6 +84,10 @@ interface State {
   scheduler: SchedulerSnapshot | null
   /** True when the scheduler route exists but its fetch failed (footer note). */
   schedulerUnavailable: boolean
+  /** The delegation snapshot; null while off/absent/failed. */
+  delegation: DelegationSnapshot | null
+  /** True when `/api/delegation` failed for a reason other than 404 (footer note). */
+  delegationUnavailable: boolean
   fetchedAt: number
   loading: boolean
   kind: KindFilter
@@ -213,6 +226,107 @@ function asSchedulerSnapshot(value: unknown): SchedulerSnapshot | null {
   return { ...(snapshot as unknown as SchedulerSnapshot), rules }
 }
 
+const DELEGATION_MODES: readonly DelegationMode[] = ['off', 'observer', 'copilot', 'autonomous']
+const DELEGATION_TOOL_NAMES: readonly string[] = Object.values(DELEGATION_TOOLS)
+const DELEGATION_OUTCOMES: readonly DelegationAuditLine['outcome'][] = [
+  'ok',
+  'refused',
+  'approved',
+  'denied',
+  'capped',
+]
+
+function isDelegationMode(value: unknown): value is DelegationMode {
+  return typeof value === 'string' && (DELEGATION_MODES as readonly string[]).includes(value)
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+/** `/api/delegation` shape; the bare snapshot is the route's contract. */
+function asDelegationSnapshot(value: unknown): DelegationSnapshot | null {
+  const record = asRecord(value)
+  if (record === null) return null
+  if (record.state !== 'live' && record.state !== 'degraded' && record.state !== 'off') return null
+  if (!Array.isArray(record.policies) || !Array.isArray(record.audit) || !Array.isArray(record.usage)) {
+    return null
+  }
+
+  const policies: DelegationPolicy[] = []
+  for (const raw of record.policies) {
+    const policy = asRecord(raw)
+    if (policy === null || typeof policy.roomId !== 'string') return null
+    if (!isDelegationMode(policy.mode)) return null
+    const caps = asRecord(policy.caps)
+    if (caps === null) return null
+    if (!isNonNegativeInteger(caps.turnsPerHour) || !isNonNegativeInteger(caps.publishesPerHour)) {
+      return null
+    }
+    policies.push({
+      roomId: policy.roomId,
+      mode: policy.mode,
+      caps: { turnsPerHour: caps.turnsPerHour, publishesPerHour: caps.publishesPerHour },
+    })
+  }
+
+  const audit: DelegationAuditLine[] = []
+  for (const raw of record.audit) {
+    const entry = asRecord(raw)
+    if (entry === null || typeof entry.at !== 'string' || typeof entry.roomId !== 'string') return null
+    if (typeof entry.tool !== 'string' || !DELEGATION_TOOL_NAMES.includes(entry.tool)) return null
+    if (typeof entry.outcome !== 'string') return null
+    if (!(DELEGATION_OUTCOMES as readonly string[]).includes(entry.outcome)) return null
+    if ('detail' in entry && typeof entry.detail !== 'string') return null
+    audit.push({
+      at: entry.at,
+      roomId: entry.roomId,
+      tool: entry.tool as DelegationAuditLine['tool'],
+      outcome: entry.outcome as DelegationAuditLine['outcome'],
+      ...(typeof entry.detail === 'string' ? { detail: entry.detail } : {}),
+    })
+  }
+
+  const usage: DelegationSnapshot['usage'] = []
+  for (const raw of record.usage) {
+    const entry = asRecord(raw)
+    if (entry === null || typeof entry.roomId !== 'string') return null
+    if (!isNonNegativeInteger(entry.turns) || !isNonNegativeInteger(entry.publishes)) return null
+    usage.push({ roomId: entry.roomId, turns: entry.turns, publishes: entry.publishes })
+  }
+
+  return {
+    state: record.state,
+    policies,
+    audit,
+    usage,
+    ...(typeof record.degraded === 'string' ? { degraded: record.degraded } : {}),
+  }
+}
+
+/** The pane's tool vocabulary, derived from the contract's per-mode grant. */
+function delegationToolsLabel(mode: DelegationMode): string {
+  const tools = TOOLS_BY_MODE[mode]
+  if (tools.length === 0) return 'no tools'
+  if (mode === 'observer') return 'crawl · search'
+  return 'crawl · search · + publish · dom'
+}
+
+const DELEGATION_TOOL_SHORT: Record<DelegationAuditLine['tool'], string> = {
+  [DELEGATION_TOOLS.crawl]: 'crawl',
+  [DELEGATION_TOOLS.publish]: 'publish',
+  [DELEGATION_TOOLS.search]: 'search',
+  [DELEGATION_TOOLS.dom]: 'dom',
+}
+
+/** `HH:MM` in the viewer's local clock; an unparseable timestamp is explicit. */
+function clockTime(iso: string): string {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return '--:--'
+  const at = new Date(ms)
+  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+}
+
 function formatInterval(ms: number): string {
   if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`
   if (ms % 60_000 === 0) return `${ms / 60_000}m`
@@ -302,6 +416,8 @@ export function createPeopleUi(
     inbox: null,
     scheduler: null,
     schedulerUnavailable: false,
+    delegation: null,
+    delegationUnavailable: false,
     fetchedAt: 0,
     loading: false,
     kind: 'all',
@@ -477,13 +593,15 @@ export function createPeopleUi(
       render()
       return
     }
-    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult] = await Promise.allSettled([
-      deps.fetchJson(ROUTE.rooms),
-      deps.fetchJson(ROUTE.roster),
-      deps.fetchJson(ROUTE.meta),
-      deps.fetchJson(ROUTE.inbox),
-      deps.fetchJson(SCHEDULER_ROUTES.state),
-    ])
+    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult, delegationResult] =
+      await Promise.allSettled([
+        deps.fetchJson(ROUTE.rooms),
+        deps.fetchJson(ROUTE.roster),
+        deps.fetchJson(ROUTE.meta),
+        deps.fetchJson(ROUTE.inbox),
+        deps.fetchJson(SCHEDULER_ROUTES.state),
+        deps.fetchJson(DELEGATION_ROUTES.state),
+      ])
     if (destroyed) return
     state.rooms = roomsResult.status === 'fulfilled' ? asRoomSnapshot(roomsResult.value) : null
     state.roster = rosterResult.status === 'fulfilled' ? asRosterSnapshot(rosterResult.value) : null
@@ -498,6 +616,16 @@ export function createPeopleUi(
       state.scheduler = null
       // 404 means the flag is off: keep today's pane, no footer note.
       state.schedulerUnavailable = httpStatus(schedulerResult.reason) !== 404
+    }
+    if (delegationResult.status === 'fulfilled') {
+      const delegation = asDelegationSnapshot(delegationResult.value)
+      state.delegation = delegation
+      // A malformed payload is no more trustworthy than a failed read.
+      state.delegationUnavailable = delegation === null
+    } else {
+      state.delegation = null
+      // 404 means the flag is off: hide the section, no footer note.
+      state.delegationUnavailable = httpStatus(delegationResult.reason) !== 404
     }
     if (focusBootPending) {
       focusBootPending = false
@@ -699,6 +827,22 @@ export function createPeopleUi(
     await refresh()
   }
 
+  /** One policy write; the route returns the new snapshot, never a guess. */
+  const updateDelegationPolicy = async (roomId: string, mode: DelegationMode): Promise<void> => {
+    try {
+      const next = asDelegationSnapshot(await postJson(DELEGATION_ROUTES.policy(roomId), { mode }))
+      if (next !== null) {
+        state.delegation = next
+        state.delegationUnavailable = false
+        if (!destroyed) render()
+        return
+      }
+    } catch {
+      // Fall through to the honest re-read.
+    }
+    await refresh()
+  }
+
   const openClient = (): void => {
     deps.openExternal(state.meta?.webDoorUrl ?? WEB_DOOR)
   }
@@ -786,6 +930,14 @@ export function createPeopleUi(
       event.preventDefault()
       openClient()
     }
+  }
+
+  const onChange = (event: Event): void => {
+    const target = event.target as HTMLSelectElement | null
+    if (target === null || target.dataset.act !== 'deleg-mode') return
+    const roomId = target.dataset.room
+    if (roomId === undefined || !isDelegationMode(target.value)) return
+    void updateDelegationPolicy(roomId, target.value)
   }
 
   const onInput = (event: Event): void => {
@@ -964,6 +1116,92 @@ export function createPeopleUi(
         <button class="sched-pause" type="button" data-act="sched-pause" aria-pressed="${scheduler.paused}">${scheduler.paused ? 'resume all' : 'pause all'}</button>
       </div>
       <div class="sched-table">${rows}</div>
+    </section>`
+  }
+
+  /**
+   * Delegation section, under Scheduler. A 404 or `state: 'off'` is the
+   * flag-off pane: the section renders nothing at all.
+   */
+  const renderDelegation = (): string => {
+    const delegation = state.delegation
+    if (delegation === null || delegation.state === 'off') return ''
+
+    const policies = delegation.policies
+      .slice()
+      .sort((a, b) => a.roomId.localeCompare(b.roomId))
+    const modeOptions = (selected: DelegationMode): string =>
+      ([
+        ['off', 'Off'],
+        ['observer', 'Observer'],
+        ['copilot', 'Co-Pilot'],
+        ['autonomous', 'Autonomous'],
+      ] as const)
+        .map(
+          ([value, label]) =>
+            `<option value="${value}"${selected === value ? ' selected' : ''}>${label}</option>`
+        )
+        .join('')
+
+    const rows =
+      policies.length === 0
+        ? '<div class="deleg-empty">no room policies</div>'
+        : policies
+            .map((policy) => {
+              const caps =
+                policy.mode === 'autonomous'
+                  ? `<span class="deleg-caps">≤ ${policy.caps.turnsPerHour}/h turns · ≤ ${policy.caps.publishesPerHour}/h publishes</span>`
+                  : ''
+              return `<div class="deleg-row" data-deleg-row="${esc(policy.roomId)}">
+                <span class="deleg-room">${esc(roomLabel(policy.roomId))}</span>
+                <select class="deleg-select" data-act="deleg-mode" data-room="${esc(policy.roomId)}" aria-label="Delegation policy for ${esc(roomLabel(policy.roomId))}">${modeOptions(policy.mode)}</select>
+                <span class="deleg-tools">${esc(delegationToolsLabel(policy.mode))}</span>
+                ${caps}
+              </div>`
+            })
+            .join('')
+
+    // Newest first, capped at ten lines; never reorder or invent entries.
+    const auditRows = delegation.audit
+      .slice()
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      .slice(0, 10)
+    const audit =
+      auditRows.length === 0
+        ? '<div class="deleg-empty">no audit lines</div>'
+        : auditRows
+            .map((entry) => {
+              // Refused is the honest "failed" verdict; the pill carries that class.
+              const pillClass = entry.outcome === 'refused' ? 'failed' : entry.outcome
+              const detail =
+                entry.detail === undefined ? '' : `<span class="deleg-detail">${esc(entry.detail)}</span>`
+              return `<div class="deleg-audit-row">
+                <span class="deleg-time">${esc(clockTime(entry.at))}</span>
+                <span class="deleg-tool">${esc(DELEGATION_TOOL_SHORT[entry.tool])}</span>
+                <span class="deleg-sep" aria-hidden="true">·</span>
+                <span class="deleg-room">${esc(roomLabel(entry.roomId))}</span>
+                <span class="deleg-sep" aria-hidden="true">·</span>
+                <span class="deleg-pill ${esc(pillClass)}">${esc(entry.outcome)}</span>
+                ${detail}
+              </div>`
+            })
+            .join('')
+
+    const degraded =
+      delegation.degraded === undefined
+        ? ''
+        : `<span class="deleg-degraded">${esc(delegation.degraded)}</span>`
+    return `<section class="delegation" aria-label="Delegation">
+      <div class="section-title">Delegation · ${policies.length} rooms</div>
+      <div class="deleg-head">
+        <span class="deleg-state ${esc(delegation.state)}">${esc(delegation.state)}</span>
+        ${degraded}
+      </div>
+      <div class="deleg-rows">${rows}</div>
+      <div class="deleg-audit">
+        <div class="deleg-audit-title">audit · last ${auditRows.length}</div>
+        ${audit}
+      </div>
     </section>`
   }
 
@@ -1153,9 +1391,13 @@ export function createPeopleUi(
     const schedulerStatus = state.schedulerUnavailable
       ? '<span class="scheduler-note degraded">scheduler unavailable</span>'
       : ''
+    const delegationStatus = state.delegationUnavailable
+      ? '<span class="delegation-note degraded">delegation unavailable</span>'
+      : ''
     return `<footer class="pane-footer">
       <span class="roster-status">roster · ${current === 'signed-out' || current === 'degraded' || current === 'offline' ? 0 : online} online · ${refreshed}</span>
       ${schedulerStatus}
+      ${delegationStatus}
       ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client ↗</a>
       <span class="web-door-note">web client at arc.vclawhub.com · not embedded</span>
@@ -1179,7 +1421,7 @@ export function createPeopleUi(
           ? '<div class="banner" role="status">Roster unavailable — connect /vclaw</div>'
           : ''
       const people = peopleVisible() ? renderPeople() : ''
-      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`
+      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${renderDelegation()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`
     }
     root.innerHTML = `<div class="people-pane mode-${current}">${body}</div>`
     root.dataset.mode = current
@@ -1204,6 +1446,7 @@ export function createPeopleUi(
   }
 
   root.addEventListener('click', onClick)
+  root.addEventListener('change', onChange)
   root.addEventListener('input', onInput)
   document.addEventListener('keydown', onKeyDown)
 
@@ -1214,6 +1457,7 @@ export function createPeopleUi(
     destroy(): void {
       destroyed = true
       root.removeEventListener('click', onClick)
+      root.removeEventListener('change', onChange)
       root.removeEventListener('input', onInput)
       document.removeEventListener('keydown', onKeyDown)
       root.innerHTML = ''

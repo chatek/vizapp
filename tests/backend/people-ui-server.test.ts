@@ -9,6 +9,8 @@ import { PEOPLE_WEB_DOOR_URL } from '../../electron/main/people/people-ui-contra
 import type { RoomsBackend } from '../../electron/main/people/rooms-routes'
 import type { RoomSnapshot } from '../../electron/main/people/rooms-contract'
 import type { InboxReader } from '../../electron/main/people/inbox-routes'
+import type { DelegationBackend } from '../../electron/main/people/delegation/routes'
+import type { DelegationSnapshot } from '../../electron/main/people/delegation/contract'
 import type { VclawInboxSnapshot } from '../../src/types/api'
 
 // S2 composition matrix: the real S0 listener + S1 fake seam, exercised over
@@ -353,6 +355,52 @@ describe('people ui server', () => {
       expect(response.body).not.toContain(ui.token)
       expect(response.body).not.toContain(cookieSecret)
     }
+  })
+
+  it('serves delegation behind cookie + Origin, reports the policy push, and 404s when absent', async () => {
+    let snapshot: DelegationSnapshot = { state: 'live', policies: [], audit: [], usage: [] }
+    const pushed: Array<Array<{ roomId: string; mode: string }>> = []
+    const backend: DelegationBackend = {
+      snapshot: () => snapshot,
+      async setPolicy(roomId, mode, caps) {
+        snapshot = {
+          ...snapshot,
+          policies: [{ roomId, mode, caps: { turnsPerHour: 30, publishesPerHour: 5, ...caps } }],
+          usage: [{ roomId, turns: 0, publishes: 0 }],
+        }
+        // The real backend pushes `{op:'policy', rooms}` to the extension here.
+        pushed.push([{ roomId, mode }])
+        return snapshot
+      },
+    }
+
+    const ui = await boot({ delegation: backend })
+    await bootstrap(ui)
+
+    expect((await call(ui, '/api/delegation')).status).toBe(401)
+    const state = await call(ui, '/api/delegation', { headers: authed(ui) })
+    expect(state.status).toBe(200)
+    expect(JSON.parse(state.body)).toEqual({ state: 'live', policies: [], audit: [], usage: [] })
+
+    const policy = await call(ui, '/api/delegation/rooms/r1/policy', {
+      method: 'POST',
+      headers: authed(ui, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ mode: 'observer' }),
+    })
+    expect(policy.status).toBe(200)
+    expect(JSON.parse(policy.body).policies).toEqual([
+      { roomId: 'r1', mode: 'observer', caps: { turnsPerHour: 30, publishesPerHour: 5 } },
+    ])
+    expect(pushed).toEqual([[{ roomId: 'r1', mode: 'observer' }]])
+
+    const foreign = await call(ui, '/api/delegation', {
+      headers: { origin: 'http://evil.example', cookie: ui.cookie },
+    })
+    expect(foreign.status).toBe(403)
+
+    const bare = await boot()
+    await bootstrap(bare)
+    expect((await call(bare, '/api/delegation', { headers: authed(bare) })).status).toBe(404)
   })
 
   it('close() is idempotent', async () => {

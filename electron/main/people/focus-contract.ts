@@ -14,7 +14,12 @@
  * The local channel between main and the extension is defined once here so the
  * two units cannot drift: a newline-delimited JSON protocol over a Unix domain
  * socket whose path is passed to the extension through the environment.
+ *
+ * S6 adds the delegation ops (`policy`/`tool`/`approval`) to the same channel;
+ * their shapes live once in `delegation/contract.ts` and are composed here.
  */
+
+import type { DelegationSocketMessage, DelegationSocketReply } from './delegation/contract'
 
 /** Environment variable carrying the extension's focus-socket path. */
 export const PEOPLE_FOCUS_SOCKET_ENV = 'VIZMASTER_PEOPLE_FOCUS_SOCKET'
@@ -70,12 +75,17 @@ export interface FocusFramePayload {
 export type FocusSocketMessage =
   | { op: 'focus'; roomId: string | null; ts: string }
   | { op: 'frame'; frame: FocusFramePayload; ts: string }
+  | DelegationSocketMessage
 
 /** Extension's reply to `focus` (frames are fire-and-forget, bounded). */
 export type FocusSocketReply =
   | { ok: true; found: true; roomId: string | null }
   | { ok: true; found: false }
   | { ok: false; error: 'invalid_room' | 'extension_unavailable' | 'append_failed' }
+  | DelegationSocketReply
+
+/** Which socket ops belong to the S6 delegation seam (extension→main). */
+export type DelegationToolSocketMessage = Extract<DelegationSocketMessage, { op: 'tool' }>
 
 /** Control text main sends through the `prompt` RPC for the Ask path. */
 export const PEOPLE_ASK_PREFIX = '/vclaw-people ask '

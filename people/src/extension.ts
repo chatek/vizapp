@@ -13,6 +13,15 @@
  */
 
 import { createConnection, type Socket } from "node:net";
+import {
+	DELEGATION_FLAG,
+	isDelegationMode,
+	registerDelegationTools,
+	type DelegationMode,
+	type DelegationSocketMessage,
+	type DelegationToolDefinition,
+	type DelegationToolsApi,
+} from "./tools";
 
 /** Version of this package; mirrors src/index.ts. */
 const PACKAGE_VERSION = "0.0.1";
@@ -121,7 +130,12 @@ interface ExtensionAPI {
 			ctx: ExtensionContext,
 		) => Promise<InputEventResult | undefined> | InputEventResult | undefined,
 	): void;
+	on(event: "turn_end", handler: () => void): void;
 	registerCommand(name: string, options: CommandOptions): void;
+	/** S6 delegation: tool registration and activation (types in ./tools). */
+	registerTool(tool: DelegationToolDefinition): void;
+	getActiveTools(): string[];
+	setActiveTools(toolNames: string[]): void;
 	sendMessage<T = unknown>(
 		message: CustomMessagePayload<T>,
 		options?: { triggerTurn?: boolean },
@@ -193,6 +207,10 @@ export default function peopleExtension(pi: ExtensionAPI): void {
 	let focusedRoomId: string | null = null;
 	/** Live focus-socket connection, when the main process provided one. */
 	let socket: Socket | null = null;
+	/** Per-room delegation modes last pushed by main (empty = nothing granted). */
+	let roomModes = new Map<string, DelegationMode>();
+	/** Delegation tool layer, present only with the flag on in a live session. */
+	let delegation: DelegationToolsApi | null = null;
 	/** Partial NDJSON line carried between `data` chunks. */
 	let pending = "";
 	/** Incremented to cancel an in-flight connect/retry loop. */
@@ -207,6 +225,17 @@ export default function peopleExtension(pi: ExtensionAPI): void {
 		}
 	};
 
+	/**
+	 * Writes one delegation message to main. Throws when no socket is live so
+	 * the tool layer resolves the call as `failed` instead of hanging.
+	 */
+	const sendDelegation = (message: DelegationSocketMessage): void => {
+		if (!socket || socket.destroyed) {
+			throw new Error("delegation socket is not connected");
+		}
+		socket.write(`${JSON.stringify(message)}\n`);
+	};
+
 	const handleMessage = (raw: string): void => {
 		let parsed: unknown;
 		try {
@@ -218,6 +247,25 @@ export default function peopleExtension(pi: ExtensionAPI): void {
 		// Parsed JSON is unvalidated: read it through a property bag and narrow
 		// each field with `typeof` before trusting it.
 		const message = parsed as Record<string, unknown>;
+
+		if (message.op === "policy") {
+			if (!Array.isArray(message.rooms)) return;
+			const next = new Map<string, DelegationMode>();
+			for (const entry of message.rooms as unknown[]) {
+				if (!entry || typeof entry !== "object") continue;
+				const room = entry as Record<string, unknown>;
+				if (typeof room.roomId !== "string" || !isDelegationMode(room.mode)) continue;
+				next.set(room.roomId, room.mode);
+			}
+			roomModes = next;
+			delegation?.refreshPolicy(roomModes);
+			return;
+		}
+
+		if (message.op === "tool-result" || message.op === "approval-result") {
+			delegation?.handleReply(message);
+			return;
+		}
 
 		if (message.op === "focus") {
 			const roomId = message.roomId;
@@ -362,6 +410,9 @@ export default function peopleExtension(pi: ExtensionAPI): void {
 		console.log(
 			`[vclaw-people] extension loaded (v${PACKAGE_VERSION})${ctx.hasUI ? "" : " [headless]"}`,
 		);
+		if (process.env[DELEGATION_FLAG] === "1" && delegation === null) {
+			delegation = registerDelegationTools(pi, sendDelegation, () => roomModes);
+		}
 		closeSocket();
 		await connectFocusSocket();
 	});

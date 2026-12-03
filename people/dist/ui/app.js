@@ -17,6 +17,26 @@ var SCHEDULER_ROUTES = {
 var PEOPLE_FOCUS_ROUTE = "/api/focus";
 var FOCUS_ROOM_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
+// electron/main/people/delegation/contract.ts
+var DELEGATION_TOOLS = {
+  crawl: "vclaw_room_crawl",
+  publish: "vclaw_room_publish",
+  search: "vclaw_kb_search",
+  dom: "vclaw_dom_to_kb"
+};
+var TOOLS_BY_MODE = {
+  off: [],
+  observer: [DELEGATION_TOOLS.crawl, DELEGATION_TOOLS.search],
+  copilot: [DELEGATION_TOOLS.crawl, DELEGATION_TOOLS.search, DELEGATION_TOOLS.publish, DELEGATION_TOOLS.dom],
+  autonomous: [DELEGATION_TOOLS.crawl, DELEGATION_TOOLS.search, DELEGATION_TOOLS.publish, DELEGATION_TOOLS.dom]
+};
+var DELEGATION_ROUTES = {
+  state: "/api/delegation",
+  policy: (roomId) => `/api/delegation/rooms/${encodeURIComponent(roomId)}/policy`,
+  audit: "/api/delegation/audit"
+};
+var DELEGATION_LIMITS = { maxArgsBytes: 8 * 1024, maxResultBytes: 64 * 1024, auditLines: 200 };
+
 // people/src/ui/app.ts
 var WEB_DOOR = "https://arc.vclawhub.com";
 var ROUTE = {
@@ -118,6 +138,93 @@ function asSchedulerSnapshot(value) {
   }
   return { ...snapshot, rules };
 }
+var DELEGATION_MODES = ["off", "observer", "copilot", "autonomous"];
+var DELEGATION_TOOL_NAMES = Object.values(DELEGATION_TOOLS);
+var DELEGATION_OUTCOMES = [
+  "ok",
+  "refused",
+  "approved",
+  "denied",
+  "capped"
+];
+function isDelegationMode(value) {
+  return typeof value === "string" && DELEGATION_MODES.includes(value);
+}
+function isNonNegativeInteger(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+function asDelegationSnapshot(value) {
+  const record = asRecord(value);
+  if (record === null) return null;
+  if (record.state !== "live" && record.state !== "degraded" && record.state !== "off") return null;
+  if (!Array.isArray(record.policies) || !Array.isArray(record.audit) || !Array.isArray(record.usage)) {
+    return null;
+  }
+  const policies = [];
+  for (const raw of record.policies) {
+    const policy = asRecord(raw);
+    if (policy === null || typeof policy.roomId !== "string") return null;
+    if (!isDelegationMode(policy.mode)) return null;
+    const caps = asRecord(policy.caps);
+    if (caps === null) return null;
+    if (!isNonNegativeInteger(caps.turnsPerHour) || !isNonNegativeInteger(caps.publishesPerHour)) {
+      return null;
+    }
+    policies.push({
+      roomId: policy.roomId,
+      mode: policy.mode,
+      caps: { turnsPerHour: caps.turnsPerHour, publishesPerHour: caps.publishesPerHour }
+    });
+  }
+  const audit = [];
+  for (const raw of record.audit) {
+    const entry = asRecord(raw);
+    if (entry === null || typeof entry.at !== "string" || typeof entry.roomId !== "string") return null;
+    if (typeof entry.tool !== "string" || !DELEGATION_TOOL_NAMES.includes(entry.tool)) return null;
+    if (typeof entry.outcome !== "string") return null;
+    if (!DELEGATION_OUTCOMES.includes(entry.outcome)) return null;
+    if ("detail" in entry && typeof entry.detail !== "string") return null;
+    audit.push({
+      at: entry.at,
+      roomId: entry.roomId,
+      tool: entry.tool,
+      outcome: entry.outcome,
+      ...typeof entry.detail === "string" ? { detail: entry.detail } : {}
+    });
+  }
+  const usage = [];
+  for (const raw of record.usage) {
+    const entry = asRecord(raw);
+    if (entry === null || typeof entry.roomId !== "string") return null;
+    if (!isNonNegativeInteger(entry.turns) || !isNonNegativeInteger(entry.publishes)) return null;
+    usage.push({ roomId: entry.roomId, turns: entry.turns, publishes: entry.publishes });
+  }
+  return {
+    state: record.state,
+    policies,
+    audit,
+    usage,
+    ...typeof record.degraded === "string" ? { degraded: record.degraded } : {}
+  };
+}
+function delegationToolsLabel(mode) {
+  const tools = TOOLS_BY_MODE[mode];
+  if (tools.length === 0) return "no tools";
+  if (mode === "observer") return "crawl \xB7 search";
+  return "crawl \xB7 search \xB7 + publish \xB7 dom";
+}
+var DELEGATION_TOOL_SHORT = {
+  [DELEGATION_TOOLS.crawl]: "crawl",
+  [DELEGATION_TOOLS.publish]: "publish",
+  [DELEGATION_TOOLS.search]: "search",
+  [DELEGATION_TOOLS.dom]: "dom"
+};
+function clockTime(iso) {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "--:--";
+  const at = new Date(ms);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
 function formatInterval(ms) {
   if (ms % 36e5 === 0) return `${ms / 36e5}h`;
   if (ms % 6e4 === 0) return `${ms / 6e4}m`;
@@ -190,6 +297,8 @@ function createPeopleUi(root, deps) {
     inbox: null,
     scheduler: null,
     schedulerUnavailable: false,
+    delegation: null,
+    delegationUnavailable: false,
     fetchedAt: 0,
     loading: false,
     kind: "all",
@@ -338,12 +447,13 @@ function createPeopleUi(root, deps) {
       render();
       return;
     }
-    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult] = await Promise.allSettled([
+    const [roomsResult, rosterResult, metaResult, inboxResult, schedulerResult, delegationResult] = await Promise.allSettled([
       deps.fetchJson(ROUTE.rooms),
       deps.fetchJson(ROUTE.roster),
       deps.fetchJson(ROUTE.meta),
       deps.fetchJson(ROUTE.inbox),
-      deps.fetchJson(SCHEDULER_ROUTES.state)
+      deps.fetchJson(SCHEDULER_ROUTES.state),
+      deps.fetchJson(DELEGATION_ROUTES.state)
     ]);
     if (destroyed) return;
     state.rooms = roomsResult.status === "fulfilled" ? asRoomSnapshot(roomsResult.value) : null;
@@ -357,6 +467,14 @@ function createPeopleUi(root, deps) {
     } else {
       state.scheduler = null;
       state.schedulerUnavailable = httpStatus(schedulerResult.reason) !== 404;
+    }
+    if (delegationResult.status === "fulfilled") {
+      const delegation = asDelegationSnapshot(delegationResult.value);
+      state.delegation = delegation;
+      state.delegationUnavailable = delegation === null;
+    } else {
+      state.delegation = null;
+      state.delegationUnavailable = httpStatus(delegationResult.reason) !== 404;
     }
     if (focusBootPending) {
       focusBootPending = false;
@@ -521,6 +639,19 @@ function createPeopleUi(root, deps) {
     }
     await refresh();
   };
+  const updateDelegationPolicy = async (roomId, mode2) => {
+    try {
+      const next = asDelegationSnapshot(await postJson(DELEGATION_ROUTES.policy(roomId), { mode: mode2 }));
+      if (next !== null) {
+        state.delegation = next;
+        state.delegationUnavailable = false;
+        if (!destroyed) render();
+        return;
+      }
+    } catch {
+    }
+    await refresh();
+  };
   const openClient = () => {
     deps.openExternal(state.meta?.webDoorUrl ?? WEB_DOOR);
   };
@@ -607,6 +738,13 @@ function createPeopleUi(root, deps) {
       event.preventDefault();
       openClient();
     }
+  };
+  const onChange = (event) => {
+    const target = event.target;
+    if (target === null || target.dataset.act !== "deleg-mode") return;
+    const roomId = target.dataset.room;
+    if (roomId === void 0 || !isDelegationMode(target.value)) return;
+    void updateDelegationPolicy(roomId, target.value);
   };
   const onInput = (event) => {
     const target = event.target;
@@ -739,6 +877,55 @@ function createPeopleUi(root, deps) {
         <button class="sched-pause" type="button" data-act="sched-pause" aria-pressed="${scheduler.paused}">${scheduler.paused ? "resume all" : "pause all"}</button>
       </div>
       <div class="sched-table">${rows}</div>
+    </section>`;
+  };
+  const renderDelegation = () => {
+    const delegation = state.delegation;
+    if (delegation === null || delegation.state === "off") return "";
+    const policies = delegation.policies.slice().sort((a, b) => a.roomId.localeCompare(b.roomId));
+    const modeOptions = (selected) => [
+      ["off", "Off"],
+      ["observer", "Observer"],
+      ["copilot", "Co-Pilot"],
+      ["autonomous", "Autonomous"]
+    ].map(
+      ([value, label]) => `<option value="${value}"${selected === value ? " selected" : ""}>${label}</option>`
+    ).join("");
+    const rows = policies.length === 0 ? '<div class="deleg-empty">no room policies</div>' : policies.map((policy) => {
+      const caps = policy.mode === "autonomous" ? `<span class="deleg-caps">\u2264 ${policy.caps.turnsPerHour}/h turns \xB7 \u2264 ${policy.caps.publishesPerHour}/h publishes</span>` : "";
+      return `<div class="deleg-row" data-deleg-row="${esc(policy.roomId)}">
+                <span class="deleg-room">${esc(roomLabel(policy.roomId))}</span>
+                <select class="deleg-select" data-act="deleg-mode" data-room="${esc(policy.roomId)}" aria-label="Delegation policy for ${esc(roomLabel(policy.roomId))}">${modeOptions(policy.mode)}</select>
+                <span class="deleg-tools">${esc(delegationToolsLabel(policy.mode))}</span>
+                ${caps}
+              </div>`;
+    }).join("");
+    const auditRows = delegation.audit.slice().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 10);
+    const audit = auditRows.length === 0 ? '<div class="deleg-empty">no audit lines</div>' : auditRows.map((entry) => {
+      const pillClass = entry.outcome === "refused" ? "failed" : entry.outcome;
+      const detail = entry.detail === void 0 ? "" : `<span class="deleg-detail">${esc(entry.detail)}</span>`;
+      return `<div class="deleg-audit-row">
+                <span class="deleg-time">${esc(clockTime(entry.at))}</span>
+                <span class="deleg-tool">${esc(DELEGATION_TOOL_SHORT[entry.tool])}</span>
+                <span class="deleg-sep" aria-hidden="true">\xB7</span>
+                <span class="deleg-room">${esc(roomLabel(entry.roomId))}</span>
+                <span class="deleg-sep" aria-hidden="true">\xB7</span>
+                <span class="deleg-pill ${esc(pillClass)}">${esc(entry.outcome)}</span>
+                ${detail}
+              </div>`;
+    }).join("");
+    const degraded = delegation.degraded === void 0 ? "" : `<span class="deleg-degraded">${esc(delegation.degraded)}</span>`;
+    return `<section class="delegation" aria-label="Delegation">
+      <div class="section-title">Delegation \xB7 ${policies.length} rooms</div>
+      <div class="deleg-head">
+        <span class="deleg-state ${esc(delegation.state)}">${esc(delegation.state)}</span>
+        ${degraded}
+      </div>
+      <div class="deleg-rows">${rows}</div>
+      <div class="deleg-audit">
+        <div class="deleg-audit-title">audit \xB7 last ${auditRows.length}</div>
+        ${audit}
+      </div>
     </section>`;
   };
   const peerContext = (peer) => {
@@ -892,9 +1079,11 @@ function createPeopleUi(root, deps) {
     const door = state.meta?.webDoorUrl ?? WEB_DOOR;
     const focusStatus = state.focusError !== null ? `<span class="focus-status degraded">${esc(state.focusError)}</span>` : state.focusRoomId !== null ? `<span class="focus-status">streaming ${esc(roomLabel(state.focusRoomId))}</span>` : "";
     const schedulerStatus = state.schedulerUnavailable ? '<span class="scheduler-note degraded">scheduler unavailable</span>' : "";
+    const delegationStatus = state.delegationUnavailable ? '<span class="delegation-note degraded">delegation unavailable</span>' : "";
     return `<footer class="pane-footer">
       <span class="roster-status">roster \xB7 ${current === "signed-out" || current === "degraded" || current === "offline" ? 0 : online} online \xB7 ${refreshed}</span>
       ${schedulerStatus}
+      ${delegationStatus}
       ${focusStatus}
       <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client \u2197</a>
       <span class="web-door-note">web client at arc.vclawhub.com \xB7 not embedded</span>
@@ -912,7 +1101,7 @@ function createPeopleUi(root, deps) {
     } else {
       const banner = current === "degraded" ? '<div class="banner" role="status">Roster unavailable \u2014 connect /vclaw</div>' : "";
       const people = peopleVisible() ? renderPeople() : "";
-      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`;
+      body = `${renderHeader(current)}${banner}${renderRooms(current)}${renderScheduler()}${renderDelegation()}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`;
     }
     root.innerHTML = `<div class="people-pane mode-${current}">${body}</div>`;
     root.dataset.mode = current;
@@ -936,6 +1125,7 @@ function createPeopleUi(root, deps) {
     }
   };
   root.addEventListener("click", onClick);
+  root.addEventListener("change", onChange);
   root.addEventListener("input", onInput);
   document.addEventListener("keydown", onKeyDown);
   render();
@@ -944,6 +1134,7 @@ function createPeopleUi(root, deps) {
     destroy() {
       destroyed = true;
       root.removeEventListener("click", onClick);
+      root.removeEventListener("change", onChange);
       root.removeEventListener("input", onInput);
       document.removeEventListener("keydown", onKeyDown);
       root.innerHTML = "";

@@ -21,10 +21,12 @@ import { join } from 'node:path'
 import {
   FOCUS_ROOM_ID_PATTERN,
   PEOPLE_FOCUS_SOCKET_ENV,
+  type DelegationToolSocketMessage,
   type FocusFramePayload,
   type FocusSocketMessage,
   type FocusState,
 } from './focus-contract'
+import type { DelegationMode, DelegationSocketReply } from './delegation/contract'
 
 /** Reply lines are small; anything larger is a broken client, not data. */
 const MAX_REPLY_BUFFER = 64 * 1024
@@ -39,6 +41,8 @@ export interface FocusBridge {
   state(): FocusState
   /** Stream one projected line; a mismatch with the focus is dropped. */
   pushFrame(frame: FocusFramePayload): void
+  /** Tell the extension which rooms expose which tools (S6 instant revocation). */
+  pushPolicy(rooms: Array<{ roomId: string; mode: DelegationMode }>): void
   /** Idempotent: destroys sockets, stops the listener, unlinks the path. */
   close(): Promise<void>
   /** True while a client (the extension) is attached. */
@@ -50,12 +54,19 @@ export interface StartFocusBridgeOptions {
   socketDir?: string
   /** Called after every accepted `setFocus` (including a degraded one). */
   onFocusChange?: (roomId: string | null) => void
+  /**
+   * S6 seam: one `{op:'tool'}` line from the extension. Absent ⇒ every tool
+   * request is answered `failed` (the executor is not composed).
+   */
+  onToolRequest?: (message: DelegationToolSocketMessage) => Promise<DelegationSocketReply>
+  /** S6 seam: the current grants, sent once on connect and on every change. */
+  policyRooms?: () => Array<{ roomId: string; mode: DelegationMode }>
 }
 
 export async function startFocusBridge(options: StartFocusBridgeOptions = {}): Promise<FocusBridge> {
   const socketDir = options.socketDir ?? tmpdir()
   const socketPath = join(socketDir, `vizmaster-people-${randomBytes(4).toString('hex')}.sock`)
-  const bridge = new UnixFocusBridge(socketPath, options.onFocusChange)
+  const bridge = new UnixFocusBridge(socketPath, options)
   await bridge.listen()
   return bridge
 }
@@ -67,6 +78,8 @@ class UnixFocusBridge implements FocusBridge {
   readonly env: Record<string, string>
   private readonly server: Server
   private readonly onFocusChange?: (roomId: string | null) => void
+  private readonly onToolRequest?: (message: DelegationToolSocketMessage) => Promise<DelegationSocketReply>
+  private readonly policyRooms?: () => Array<{ roomId: string; mode: DelegationMode }>
   private socket: Socket | null = null
   private focusRoomId: string | null = null
   private lastApplied = false
@@ -77,10 +90,12 @@ class UnixFocusBridge implements FocusBridge {
   private closed = false
   private closePromise?: Promise<void>
 
-  constructor(socketPath: string, onFocusChange?: (roomId: string | null) => void) {
+  constructor(socketPath: string, options: StartFocusBridgeOptions) {
     this.socketPath = socketPath
     this.env = { [PEOPLE_FOCUS_SOCKET_ENV]: socketPath }
-    this.onFocusChange = onFocusChange
+    this.onFocusChange = options.onFocusChange
+    this.onToolRequest = options.onToolRequest
+    this.policyRooms = options.policyRooms
     this.server = createServer((socket) => this.accept(socket))
   }
 
@@ -136,6 +151,10 @@ class UnixFocusBridge implements FocusBridge {
     return this.state()
   }
 
+  pushPolicy(rooms: Array<{ roomId: string; mode: DelegationMode }>): void {
+    this.writeLine({ op: 'policy', rooms, ts: new Date().toISOString() })
+  }
+
   pushFrame(frame: FocusFramePayload): void {
     // Room switch: frames for any room but the focused one never reach the
     // extension, so the previous projection leaks nothing after a switch.
@@ -182,6 +201,10 @@ class UnixFocusBridge implements FocusBridge {
     this.blocked = false
     previous?.destroy()
 
+    // The extension's tool registry follows the grants: send the current set on
+    // every (re)connect so a restarted extension cannot carry stale tools.
+    if (this.policyRooms !== undefined) this.pushPolicy(this.policyRooms())
+
     socket.setEncoding('utf8')
     let buffer = ''
     socket.on('data', (chunk: string) => {
@@ -190,7 +213,7 @@ class UnixFocusBridge implements FocusBridge {
       while (newline !== -1) {
         const line = buffer.slice(0, newline)
         buffer = buffer.slice(newline + 1)
-        if (line.length > 0) this.readReply(line)
+        if (line.length > 0) this.handleLine(line, socket)
         newline = buffer.indexOf('\n')
       }
       if (buffer.length > MAX_REPLY_BUFFER) buffer = ''
@@ -203,14 +226,41 @@ class UnixFocusBridge implements FocusBridge {
   }
 
   /**
-   * Replies are acknowledgements, not state: the UI's truth is the recorded
-   * focus. Parse them only so a half-written line never poisons the buffer.
+   * Inbound lines are either acknowledgements (ignored: the UI's truth is the
+   * recorded focus) or S6 tool requests, which the executor answers. A
+   * malformed line never poisons the buffer.
    */
-  private readReply(line: string): void {
+  private handleLine(line: string, socket: Socket): void {
+    let parsed: unknown
     try {
-      JSON.parse(line)
+      parsed = JSON.parse(line)
     } catch {
-      // Malformed reply: ignored by design.
+      return
+    }
+    if (typeof parsed !== 'object' || parsed === null) return
+    if (!('op' in parsed) || parsed.op !== 'tool') return
+    void this.answerTool(parsed as DelegationToolSocketMessage, socket)
+  }
+
+  private async answerTool(message: DelegationToolSocketMessage, socket: Socket): Promise<void> {
+    const id = typeof message.id === 'string' ? message.id : ''
+    let reply: DelegationSocketReply
+    if (this.onToolRequest === undefined) {
+      reply = { op: 'tool-result', id, ok: false, error: 'failed', detail: 'executor_unavailable' }
+    } else {
+      try {
+        reply = await this.onToolRequest(message)
+      } catch {
+        reply = { op: 'tool-result', id, ok: false, error: 'failed', detail: 'executor_failed' }
+      }
+    }
+    // The extension reconnected while the run was in flight: never answer a
+    // stale socket (the live one just got a policy push instead).
+    if (this.socket !== socket || socket.destroyed) return
+    try {
+      socket.write(`${JSON.stringify(reply)}\n`)
+    } catch {
+      this.detach(socket)
     }
   }
 
