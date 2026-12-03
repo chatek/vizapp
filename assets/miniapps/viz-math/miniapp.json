@@ -1,0 +1,18 @@
+{
+  "standard": "vizapp-miniapp/1",
+  "name": "viz-math",
+  "package": "@vizmaster/viz-math",
+  "title": "Default Math",
+  "kind": "design",
+  "status": "shipped",
+  "entry": {
+    "extension": null,
+    "library": null,
+    "ui": null
+  },
+  "commands": [],
+  "tools": [],
+  "flags": [],
+  "requires": {},
+  "vendor": {}
+}

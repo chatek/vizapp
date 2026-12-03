@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none" role="img" aria-label="VClaw">
+  <rect width="200" height="200" rx="40" fill="#22695f"/>
+  <text x="68" y="155"
+        font-family="'Big Caslon', 'Big Caslon FB', 'Adobe Caslon Pro', Georgia, 'Times New Roman', serif"
+        font-size="96" font-weight="500" text-anchor="middle"
+        fill="#f3ede0">C</text>
+  <text x="132" y="155"
+        font-family="'Big Caslon', 'Big Caslon FB', 'Adobe Caslon Pro', Georgia, 'Times New Roman', serif"
+        font-size="96" font-weight="500" text-anchor="middle"
+        fill="#f3ede0">C</text>
+  <text x="100" y="110"
+        font-family="'Big Caslon', 'Big Caslon FB', 'Adobe Caslon Pro', Georgia, 'Times New Roman', serif"
+        font-size="96" font-weight="500" text-anchor="middle"
+        fill="#d6bd93">V</text>
+</svg>

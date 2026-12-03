@@ -3,6 +3,7 @@ import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, 
 import { homedir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import type { VizshowBuild, VizshowSnapshot } from '../../src/types/api'
+import { listMiniApps, MINIAPP_NAME, miniappRoots, resolveMiniApp, type MiniAppRoot } from './miniapps'
 import { vclawIdentityState } from './vclaw-identity'
 import { escapeShell, renderShellPage, SHELL_ASSETS, SHELL_ASSET_PREFIX, type VizshowIdentity } from './vizshow/shell'
 
@@ -163,6 +164,71 @@ const SHELL_DOCUMENT_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'
 
 /** The status page wears the same chrome but gets no inline-style exception. */
 const STATUS_DOCUMENT_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+/** Untrusted page content: it may frame only itself and may not reach out. */
+const ARTEFACT_CSP = "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'"
+
+/** Where the packages shipped inside the app live, packaged or in development. */
+async function bundledMiniAppsRoot(): Promise<string> {
+  try {
+    // Electron has no ESM `app` export on the plain-Node path (the tests import this file
+    // without an Electron runtime), so the platform module is loaded at request time.
+    const { app } = await import('electron')
+    return app.isPackaged
+      ? join(process.resourcesPath, 'miniapps')
+      : join(app.getAppPath(), 'assets', 'miniapps')
+  } catch {
+    // No Electron runtime (or no app): the development layout still applies.
+  }
+  return join(process.cwd(), 'assets', 'miniapps')
+}
+
+/** The real path of `candidate`, or null when it is not a real path inside `rootReal`. */
+function realPathInside(rootReal: string, candidate: string): string | null {
+  let targetReal: string
+  try {
+    targetReal = realpathSync(candidate)
+  } catch {
+    return null
+  }
+  if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}${sep}`)) return null
+  return targetReal
+}
+
+/** The runnable root inside a package: `payload/`, `deck/`, or the package root itself. */
+function miniAppContentRoot(appRoot: string): string | null {
+  for (const sub of ['payload', 'deck']) {
+    const dir = join(appRoot, sub)
+    try {
+      if (statSync(join(dir, 'index.html')).isFile()) return dir
+    } catch {
+      /* try the next layout */
+    }
+  }
+  try {
+    return statSync(join(appRoot, 'index.html')).isFile() ? appRoot : null
+  } catch {
+    return null
+  }
+}
+
+/** The file `relative` names inside `appRoot`, mapping a directory to its `index.html`. */
+function miniAppFile(appRoot: string, relative: string): string | null {
+  const candidate = realPathInside(appRoot, resolve(appRoot, relative))
+  if (candidate === null) return null
+  try {
+    if (!statSync(candidate).isDirectory()) return statSync(candidate).isFile() ? candidate : null
+  } catch {
+    return null
+  }
+  const index = realPathInside(appRoot, join(candidate, 'index.html'))
+  if (index === null) return null
+  try {
+    return statSync(index).isFile() ? index : null
+  } catch {
+    return null
+  }
+}
 
 export interface VizshowServiceOptions {
   root?: string
@@ -471,6 +537,35 @@ export class VizshowService {
       return
     }
 
+    // Installed MiniApps: a listing, the slash redirects, and a traversal-proof static
+    // server scoped to one package root. None of these wear the VizShow shell.
+    if (pathname === '/miniapps') {
+      response.writeHead(301, { location: '/miniapps/' }).end()
+      return
+    }
+    if (pathname === '/miniapps/') {
+      const body = JSON.stringify({ miniapps: listMiniApps(await this.#miniAppRoots()) })
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': Buffer.byteLength(body),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      })
+      if (request.method === 'HEAD') { response.end(); return }
+      response.end(body)
+      return
+    }
+    const miniAppDirRedirect = /^\/miniapps\/([^/]+)$/.exec(pathname)
+    if (miniAppDirRedirect) {
+      response.writeHead(301, { location: `/miniapps/${encodeURIComponent(miniAppDirRedirect[1])}/` }).end()
+      return
+    }
+    const miniAppMatch = /^\/miniapps\/([^/]+)\/(.*)$/.exec(pathname)
+    if (miniAppMatch) {
+      await this.#serveMiniApp(request, response, miniAppMatch[1], miniAppMatch[2])
+      return
+    }
+
     // `/<build-id>/` is the SHELL (topbar + drawer + framed scene), not the artefact.
     // Every artefact URL keeps its old shape and bytes (`/<id>/<entry>`, assets, data);
     // only the bare directory now answers with chrome around the build.
@@ -511,7 +606,7 @@ export class VizshowService {
         'cache-control': 'no-store',
         // A build is untrusted content: no scripts may reach out. It may be framed by
         // its own origin only — that is how the shell wraps it; nothing else may frame it.
-        'content-security-policy': "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'",
+        'content-security-policy': ARTEFACT_CSP,
         'x-content-type-options': 'nosniff',
       })
       if (request.method === 'HEAD') { response.end(); return }
@@ -615,6 +710,49 @@ export class VizshowService {
     }
     if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}${sep}`)) return { ok: false, status: 403 }
     return { ok: true, path: targetReal }
+  }
+
+  /** Package roots, user installs first, then the copy shipped with the app. */
+  async #miniAppRoots(): Promise<MiniAppRoot[]> {
+    return miniappRoots({ bundled: await bundledMiniAppsRoot() })
+  }
+
+  /**
+   * Serves one file from a resolved MiniApp. The name and manifest are validated first, then
+   * the requested path is realpath-resolved and proven to sit inside THAT package's root —
+   * `..`, encoded separators and symlinks cannot reach a sibling package or the home directory.
+   */
+  async #serveMiniApp(request: IncomingMessage, response: ServerResponse, name: string, rest: string): Promise<void> {
+    if (!MINIAPP_NAME.test(name)) { response.writeHead(404).end(); return }
+    const record = resolveMiniApp(name, await this.#miniAppRoots())
+    if (record === null) { response.writeHead(404).end(); return }
+    let rootReal: string
+    try {
+      rootReal = realpathSync(record.root)
+    } catch {
+      response.writeHead(404).end()
+      return
+    }
+    const appRoot = realPathInside(rootReal, join(rootReal, name))
+    const contentRoot = appRoot === null ? null : miniAppContentRoot(appRoot)
+    const target = contentRoot === null ? null : miniAppFile(contentRoot, rest === '' ? 'index.html' : rest)
+    if (target === null) { response.writeHead(404).end(); return }
+    let size: number
+    try {
+      size = statSync(target).size
+    } catch {
+      response.writeHead(404).end()
+      return
+    }
+    response.writeHead(200, {
+      'content-type': mimeTypeFor(target),
+      'content-length': size,
+      'cache-control': 'no-store',
+      'content-security-policy': ARTEFACT_CSP,
+      'x-content-type-options': 'nosniff',
+    })
+    if (request.method === 'HEAD') { response.end(); return }
+    createReadStream(target).on('error', () => { response.destroy() }).pipe(response)
   }
 
   async stop(): Promise<void> {

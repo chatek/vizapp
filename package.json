@@ -259,6 +259,10 @@
         "to": "splash"
       },
       {
+        "from": "assets/miniapps",
+        "to": "miniapps"
+      },
+      {
         "from": "product/payload",
         "to": "product/payload"
       },
