@@ -86,7 +86,9 @@ export function aws(options, argv, runner = /** @type {SyncRunner} */ (spawnSync
   if (r.status !== 0) throw new Error(`aws ${argv[0]} failed: ${(r.stderr || '').trim().slice(0, 400)}`)
 }
 
-/** @param {{ bucket: string, endpoint: string, feedPrefix: string, releasePrefix: string }} options */
+/** @param {{ bucket: string, endpoint: string, feedPrefix: string, releasePrefix?: string }} options
+ *  @param {string} name
+ *  @param {SyncRunner} runner */
 export function copyArtefact(options, name, runner) {
   aws(
     options,
@@ -106,7 +108,12 @@ export function copyArtefact(options, name, runner) {
   )
 }
 
-/** Writes one feed file to a temp dir via the injected writer, then uploads it via the runner. */
+/** Writes one feed file to a temp dir via the injected writer, then uploads it via the runner.
+ *  @param {{ bucket: string, endpoint: string, feedPrefix: string }} options
+ *  @param {string} name
+ *  @param {string} body
+ *  @param {SyncRunner} [runner]
+ *  @param {() => { dir: string, cleanup: () => void }} [tempFactory] */
 export function uploadFeed(
   options,
   name,
@@ -130,10 +137,14 @@ export function uploadFeed(
 /**
  * @param {string[]} argv
  * @param {{ runner?: SyncRunner, digestOf?: (url: string) => Promise<{ sha512: string, size: number }>, fetchImpl?: (url: string) => Promise<{ ok: boolean, status: number, text: () => Promise<string> }>, tempFactory?: () => { dir: string, cleanup: () => void } }} [deps]
- * @returns {Promise<{ feeds: string[], macFiles: Array<{ url: string, sha512: string, size: number }>, winFile: { url: string, sha512: string, size: number }> }}
+ * @returns {Promise<{ feeds: string[], macFiles: Array<{ url: string, sha512: string, size: number }>, winFile: { url: string, sha512: string, size: number } }> }}
  */
 export async function runPublish(argv, deps = {}) {
-  const options = parseArgs(argv)
+  // parseArgs throws for every missing required field; the cast tells TS what
+  // the validation already guarantees (JS has no type narrowing across calls).
+  const options = /** @type {{ version: string, publicBase: string, bucket: string, endpoint: string, mac: string[], winExe: string, releasePrefix: string, feedPrefix: string }} */ (
+    parseArgs(argv)
+  )
   const digestOfImpl = deps.digestOf ?? digestOf
   const runner = deps.runner ?? spawnSync
   const fetchImpl = deps.fetchImpl ?? fetch

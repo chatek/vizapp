@@ -1,0 +1,11 @@
+{
+	"name": "@vclawhub/people",
+	"version": "0.0.1",
+	"description": "People & Rooms app for omp — S0 packaging seed (standalone, no SDK import)",
+	"private": true,
+	"pi": {
+		"extensions": [
+			"./dist/pi-extension/index.bundled.js"
+		]
+	}
+}

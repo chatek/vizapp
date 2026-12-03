@@ -23,6 +23,12 @@
 .message--steer-read { display: flex; align-items: center; gap: 10px; margin: -5px 0 21px; color: var(--text-tertiary); font-size: 10.5px; }
 .message--steer-read::before, .message--steer-read::after { height: 1px; flex: 1; background: var(--border); content: ''; }
 .message--steer-read span { flex: 0 0 auto; }
+/* Display-only room-stream rows (People & Rooms S3): a projection line, not a
+   turn — muted, monospace meta, never a prompt. */
+.message--room-stream { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin: -6px 0 18px; padding: 4px 9px; border-left: 2px solid var(--border); color: var(--text-secondary); font-size: 12.5px; line-height: 1.5; }
+.message--room-stream__meta { flex: 0 0 auto; color: var(--text-tertiary); font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10.5px; }
+.message--room-stream__who { color: var(--text-secondary); }
+.message--room-stream__text { min-width: 0; overflow-wrap: anywhere; }
 /* Bubbles keep the reading measure they had before the column grew, so a wide
    pane widens assistant prose without stretching user messages. */
 .user-bubble { max-width: min(88%, 668.8px); padding: 9px 13px; border-radius: 15px; border-bottom-right-radius: 5px; background: var(--surface-subtle); color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }

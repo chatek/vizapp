@@ -432,7 +432,9 @@ export interface TranscriptMessage {
   /** Renderer-local steering lifecycle. Persisted transcripts remain harness-owned. */
   steerState?: 'accepted' | 'read'
   /** Lightweight renderer-only boundary showing where an accepted steer was consumed. */
-  kind?: 'steer-read-marker'
+  kind?: 'steer-read-marker' | 'vclaw_room'
+  /** Display-only room-stream row metadata (`vclaw_room` entries, never a prompt). */
+  room?: { roomId?: string; from?: string; kind?: 'human' | 'agent' | 'unknown'; seq?: number }
   timestamp?: string | number
   agentName?: string
   startedAt?: string | number

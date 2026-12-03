@@ -274,6 +274,23 @@ export const SteerReadMarker = memo(function SteerReadMarker({ message }: { mess
   return <div className="message message--steer-read" role="status"><span>{messageText(message)}</span></div>
 })
 
+/** Display-only room-stream row (People & Rooms S3): never a prompt, never sent. */
+export const RoomStreamRow = memo(function RoomStreamRow({ message }: { message: TranscriptMessage }) {
+  const room = message.room
+  const kindLabel = room?.kind === 'agent' ? 'agent' : room?.kind === 'human' ? 'human' : 'peer'
+  const who = room?.from ? `@${room.from}` : 'unknown sender'
+  const where = room?.roomId ? `#${room.roomId}` : '#room'
+  const seq = room?.seq === undefined ? '' : ` · #${room.seq}`
+  return (
+    <div className="message message--room-stream" role="note" aria-label={`${where} ${who} ${kindLabel}`}>
+      <span className="message--room-stream__meta">
+        {where} · <span className="message--room-stream__who">{who}</span> ({kindLabel}){seq}
+      </span>
+      <span className="message--room-stream__text">{messageText(message)}</span>
+    </div>
+  )
+})
+
 export const ActivityMessage = memo(function ActivityMessage({ message, harness = 'prime' }: { message: TranscriptMessage; harness?: HarnessId }) {
   const activityLabel = `${HARNESS_SHORT_NAMES[harness]} message`
   const sourceParts: MessagePart[] =

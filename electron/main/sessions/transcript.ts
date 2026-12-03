@@ -328,6 +328,27 @@ async function readTranscriptWithDialect(dialect: TranscriptDialect, filePath: s
       const details = isRecord(entry.details) ? entry.details : undefined
       const from = isRecord(details?.from) ? details.from : undefined
       const customType = typeof entry.customType === 'string' ? boundedString(entry.customType, 200) : 'activity'
+      // Room-stream projection rows (People & Rooms S3): a display-only entry the
+      // extension appends with `display: true` and `excludeFromContext: true` — it
+      // renders in the transcript and never reaches the model. Both flags are
+      // required; anything else falls through to the existing activity paths.
+      if (customType === 'vclaw_room' && entry.display === true && entry.excludeFromContext === true) {
+        const roomId = typeof details?.room === 'string' ? boundedString(details.room, 200) : undefined
+        const sender = typeof details?.from === 'string' ? boundedString(details.from, 200) : undefined
+        const roomKind = details?.kind === 'human' || details?.kind === 'agent' ? details.kind : 'unknown'
+        const seq = typeof details?.seq === 'number' && Number.isFinite(details.seq) ? details.seq : undefined
+        const roomTimestamp = typeof entry.timestamp === 'string' ? boundedString(entry.timestamp, 128) : undefined
+        transcript.push({
+          id: safeId,
+          role: 'system',
+          kind: 'vclaw_room',
+          timestamp: roomTimestamp,
+          room: { roomId, from: sender, kind: roomKind, seq },
+          parts: [{ type: 'text', text: boundedString(textFromContent(entry.content), MAX_PART_TEXT_CHARS) }],
+        })
+        activeAssistant = undefined
+        continue
+      }
       if (customType === 'compaction_outcome') {
         const outcome = details?.outcome === 'cancelled' ? 'cancelled' : details?.outcome === 'skipped' ? 'skipped' : 'failed'
         const reason = details?.reason === 'manual' || details?.reason === 'threshold' || details?.reason === 'overflow' || details?.reason === 'requested'

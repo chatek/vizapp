@@ -26,6 +26,7 @@ const fakeApi = (readImpl: () => Promise<VclawRosterSnapshot>): VclawRosterApi &
   let changed: ((s: VclawRosterSnapshot) => void) | undefined
   return {
     read: readImpl,
+    refresh: readImpl,
     onChanged(cb: (s: VclawRosterSnapshot) => void) {
       changed = cb
       return () => { changed = undefined }
@@ -140,8 +141,9 @@ describe('startFabricRosterBridge forwarded events', () => {
     const api = fakeApi(async () => snapshot({ peers: [peer({ key: 'n-6', nodeId: 'node-6' })] }))
     const teardown = startFabricRosterBridge(api)
     await vi.advanceTimersByTimeAsync(1000)
+    const appliedBefore = JSON.parse(JSON.stringify(rostered)) as unknown[]
     api.fireChanged(snapshot({ observedAt: '2026-11-30T00:00:09Z', degraded: 'roster kv down', peers: [] }))
-    expect(rostered).toEqual([[{ ...rostered[0]![0]! }]]) // unchanged by degraded empty
+    expect(rostered).toEqual(appliedBefore) // unchanged by degraded empty
     api.fireChanged(snapshot({ observedAt: '2026-11-29T00:00:00Z', peers: [peer({ key: 'n-7', nodeId: 'node-7' })] }))
     expect(rostered).toHaveLength(1) // older observedAt than the applied read
     teardown()
