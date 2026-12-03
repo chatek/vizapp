@@ -28,9 +28,9 @@ describe('People package version', () => {
       ),
     ])
 
-    expect(VERSION).toBe('0.1.1')
-    expect(pkg.version).toBe('0.1.1')
-    expect(deno.version).toBe('0.1.1')
+    expect(VERSION).toBe('0.1.2')
+    expect(pkg.version).toBe('0.1.2')
+    expect(deno.version).toBe('0.1.2')
   })
 
   it('publishes the bundled omp extension from a non-private package', async () => {

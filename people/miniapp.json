@@ -10,7 +10,9 @@
     "library": "./src/index.ts",
     "ui": "./dist/ui/index.html"
   },
-  "commands": ["vclaw-people"],
+  "commands": [
+    "vclaw-people"
+  ],
   "tools": [
     "vclaw_room_crawl",
     "vclaw_room_publish",
@@ -19,7 +21,6 @@
   ],
   "flags": [
     "VIZMASTER_ROOMS",
-    "VIZMASTER_SHARE",
     "VIZMASTER_SCHEDULER",
     "VIZMASTER_DELEGATION",
     "VIZMASTER_SAG"

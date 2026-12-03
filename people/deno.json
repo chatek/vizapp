@@ -1,6 +1,6 @@
 {
 	"name": "@vclawhub/people",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"exports": {
 		".": "./src/index.ts",
 		"./omp-extension": "./src/extension.ts"
@@ -13,7 +13,8 @@
 			"src",
 			"dist",
 			"LICENSE",
-			"deno.json"
+			"deno.json",
+			"miniapp.json"
 		]
 	},
 	"nodeModulesDir": "auto"

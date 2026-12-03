@@ -11,7 +11,7 @@ This package is agent-authored. Read this before changing it.
 - Do not import host-private modules (`electron/…`, repo `../src/…`) from the extension
   or from anything esbuild bundles into it. The bundle must remain standalone ESM
   (Node builtins only).
-- Capability flags (`VIZMASTER_ROOMS`, `VIZMASTER_SHARE`, `VIZMASTER_SCHEDULER`,
+- Capability flags (`VIZMASTER_ROOMS`, `VIZMASTER_SCHEDULER`,
   `VIZMASTER_DELEGATION`, `VIZMASTER_SAG`) default **off**; flag off means zero
   connections, timers and writes for that capability.
 - Contract constants duplicated from `electron/main/people/` are copied by hand and must

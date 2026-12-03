@@ -10,7 +10,7 @@
  */
 
 /** Version of this package (single source of truth). */
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 
 /** Name of the JSR package. */
 export const PACKAGE_NAME = "@vclawhub/people";

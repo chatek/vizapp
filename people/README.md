@@ -1,6 +1,6 @@
 # @vclawhub/people — People & Rooms app for omp
 
-**Status (2026-12-03, v0.1.1):** all six People & Rooms surfaces are landed in the VizApp
+**Status (2026-12-03, v0.1.2):** all six People & Rooms surfaces are landed in the VizApp
 tree and **off until their flag is set**. This package ships the **omp extension** —
 focus-socket room projection, the Ask wrapper, and the four scoped delegation tools —
 plus the **prebuilt People & Rooms pane** (`dist/ui`). The ARC client, loopback UI server,
@@ -16,11 +16,11 @@ pointer-only (`+arc.tikoly.com/ref`).
 | S1 rooms / focus | `VIZMASTER_ROOMS` | landed · flag-off |
 | S2 pane (loopback UI) | `VIZMASTER_ROOMS` | landed · flag-off |
 | S3 roster / board | `VIZMASTER_ROOMS` | landed · flag-off |
-| S4 sharing | `VIZMASTER_SHARE` | landed · flag-off |
+| S4 sharing | `VIZMASTER_ROOMS` (pane view) | landed · flag-off |
 | S5 scheduler | `VIZMASTER_SCHEDULER` | landed · flag-off |
 | S6 delegation | `VIZMASTER_DELEGATION` | landed · flag-off |
 
-Flags default **off** and are enforced in the app core (Electron main). The extension
+Flags default **off**. Only `VIZMASTER_DELEGATION` is **package-owned** (read by `src/tools.ts`); `VIZMASTER_ROOMS`, `VIZMASTER_SCHEDULER` and `VIZMASTER_SAG` are **host-side** gates enforced in Electron main. `requires.identity/network` are `false`: the package is **load-only** — it loads and reports version/socket state without identity or network, and every room/roster/share tool degrades to a calm disabled state when the host socket is absent. The extension
 itself reads only `VIZMASTER_PEOPLE_FOCUS_SOCKET` (set by the app, not a capability flag)
 and `VIZMASTER_DELEGATION`; all other capabilities stay inert until the core enables them.
 `VIZMASTER_SAG` gates SAG2 delivery in the core, outside this package's shipped surface.
