@@ -1,0 +1,251 @@
+/**
+ * S2 chrome — opens the People & Rooms pane as ONE Electron window at the
+ * loopback server's `bootUrl`.
+ *
+ * B3: this module is window chrome only. It owns no People behaviour: the
+ * server (S2) serves the bundle + S1 rooms routes, the renderer (S2 UI) draws
+ * the pane, and the app entrypoint calls `openPeopleUiWindow()` from its menu
+ * or IPC surface. No preload, no IPC channel, and no menu change live here.
+ *
+ * `electron` is never imported at module scope: the asset directory resolves
+ * through a lazy `app` default, and every test injects its own deps.
+ */
+
+import { join } from 'node:path'
+import { BROWSER_PARTITION } from '../../../src/types/api'
+import { VclawInboxService } from '../inbox-service'
+import { PEOPLE_UI_DIST_DIR, type PeopleUiServer } from './people-ui-contract'
+import type { RoomsBackend } from './rooms-routes'
+import type { InboxReader } from './inbox-routes'
+import { startRoomsService } from './rooms-service'
+import { startPeopleUiServer } from './ui-server'
+
+/** The hardened window surface the chrome needs; structurally `BrowserWindow`. */
+export interface PeopleUiWindow {
+  loadURL(url: string): Promise<void>
+  on(event: 'closed', listener: () => void): void
+  focus(): void
+  isMinimized?(): boolean
+  restore?(): void
+}
+
+export interface PeopleUiWindowOptions {
+  width: number
+  height: number
+  webPreferences: {
+    partition: string
+    nodeIntegration: boolean
+    contextIsolation: boolean
+    sandbox: boolean
+    webviewTag: boolean
+  }
+}
+
+export interface PeopleUiWindowDeps {
+  startServer?: typeof startPeopleUiServer
+  createWindow?: (options: PeopleUiWindowOptions) => PeopleUiWindow
+  resolveAssetDir?: () => string
+  version?: string
+  roomsServiceFactory?: () => Promise<unknown>
+  /** The spool seam; defaults to a real `VclawInboxService` (never shared with the main window). */
+  inboxServiceFactory?: () => Promise<unknown>
+  /**
+   * TRUE while a harness session is open on this host. The default inbox
+   * service reports CACHED without it (honest capture, never a fabricated LIVE).
+   */
+  isSessionOpen?: () => boolean
+}
+
+export interface OpenPeopleUiResult {
+  /** `true` when an already-open window was focused instead of a new one. */
+  alreadyOpen: boolean
+}
+
+const WINDOW_OPTIONS: PeopleUiWindowOptions = {
+  width: 980,
+  height: 760,
+  webPreferences: {
+    partition: BROWSER_PARTITION,
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    webviewTag: false,
+  },
+}
+
+/** The server survives a window close (reopening the pane is immediate). */
+let serverMemo: Promise<PeopleUiServer> | undefined
+/** The second real vclaw service the pane owns; stopped only with the window/server. */
+let inboxMemo: Promise<InboxReader | undefined> | undefined
+/** Set for the in-flight open AND the open window; `undefined` once closed. */
+let windowMemo: Promise<PeopleUiWindow> | undefined
+let openWindow: PeopleUiWindow | undefined
+
+/** The spool reader plus the shutdown hook the loopback server does not need to know. */
+type InboxHandle = InboxReader & { stop?(): void }
+
+/**
+ * The real asset dir. Lazy `await import('electron')` is deliberate: this
+ * module must import in vitest (which never mocks or loads electron), so
+ * `app` may only be touched from the real app's call path.
+ */
+async function defaultResolveAssetDir(): Promise<string> {
+  const { app } = await import('electron')
+  return join(app.getAppPath(), PEOPLE_UI_DIST_DIR)
+}
+
+/** The real hardened window; lazy `electron` import for the same test-boundary reason. */
+async function defaultCreateWindow(options: PeopleUiWindowOptions): Promise<PeopleUiWindow> {
+  const { BrowserWindow } = await import('electron')
+  return new BrowserWindow(options) as unknown as PeopleUiWindow
+}
+
+/**
+ * The S1 service, or `undefined`: a rooms failure degrades the pane to `off`
+ * rather than taking the window down.
+ */
+async function resolveRooms(
+  factory: () => Promise<unknown>
+): Promise<RoomsBackend | undefined> {
+  try {
+    return (await factory()) as RoomsBackend | undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The real spool service, constructed the way the spool tests do (all I/O
+ * behind the service's own injectable defaults) and adapted to `InboxReader`.
+ * Its watcher keeps the snapshot current between GETs; `refresh()` is the
+ * explicit re-read behind `POST /api/inbox/refresh`.
+ */
+function startInboxService(isSessionOpen: () => boolean): InboxHandle {
+  const service = new VclawInboxService({ isSessionOpen })
+  service.start()
+  return {
+    read: async () => service.snapshot(),
+    refresh: async () => {
+      service.refresh()
+    },
+    stop: () => service.stop(),
+  }
+}
+
+/** A failed spool degrades the pane to UNAVAILABLE; it never takes the window down. */
+async function resolveInbox(
+  factory: () => Promise<unknown>
+): Promise<InboxReader | undefined> {
+  try {
+    const service = await factory()
+    if (service === null || typeof service !== 'object') return undefined
+    return typeof (service as Partial<InboxReader>).read === 'function'
+      ? (service as InboxReader)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
+  serverMemo ??= (async () => {
+    const assetDir = deps.resolveAssetDir === undefined
+      ? await defaultResolveAssetDir()
+      : await deps.resolveAssetDir()
+    inboxMemo ??= resolveInbox(
+      deps.inboxServiceFactory === undefined
+        ? async () => startInboxService(deps.isSessionOpen ?? (() => false))
+        : deps.inboxServiceFactory
+    )
+    const [rooms, inbox] = await Promise.all([
+      resolveRooms(deps.roomsServiceFactory ?? startRoomsService),
+      inboxMemo,
+    ])
+    return (deps.startServer ?? startPeopleUiServer)({ assetDir, version: deps.version, rooms, inbox })
+  })()
+  // A failed boot must not poison the memo: the next call retries.
+  return serverMemo.catch((error: unknown) => {
+    serverMemo = undefined
+    inboxMemo = undefined
+    throw error
+  })
+}
+
+async function openOnce(deps: PeopleUiWindowDeps): Promise<PeopleUiWindow> {
+  const server = await ensureServer(deps)
+  const create = deps.createWindow as
+    | ((options: PeopleUiWindowOptions) => PeopleUiWindow | Promise<PeopleUiWindow>)
+    | undefined
+  const win = await (create ?? defaultCreateWindow)(WINDOW_OPTIONS)
+  win.on('closed', () => {
+    if (openWindow !== win) return
+    openWindow = undefined
+    windowMemo = undefined
+  })
+  openWindow = win
+  await win.loadURL(server.bootUrl)
+  return win
+}
+
+/**
+ * Opens the pane, or focuses the existing one. Idempotent across concurrent
+ * calls: the in-flight open is shared, not duplicated.
+ */
+export async function openPeopleUiWindow(deps: PeopleUiWindowDeps = {}): Promise<OpenPeopleUiResult> {
+  if (windowMemo !== undefined) {
+    const win = await windowMemo
+    if (win.isMinimized?.() === true) win.restore?.()
+    win.focus()
+    return { alreadyOpen: true }
+  }
+
+  const opening = openOnce(deps)
+  windowMemo = opening
+  try {
+    await opening
+    return { alreadyOpen: false }
+  } catch (error) {
+    if (windowMemo === opening) windowMemo = undefined
+    throw error
+  }
+}
+
+/**
+ * Closes the pane and its server (app shutdown / tests). Idempotent: with
+ * neither open it resolves without touching anything.
+ */
+export async function closePeopleUiWindow(): Promise<void> {
+  const pendingWindow = windowMemo
+  windowMemo = undefined
+  if (pendingWindow !== undefined) {
+    try {
+      const win = await pendingWindow
+      if (openWindow === win) openWindow = undefined
+      // `close()` is BrowserWindow's; kept off the narrow chrome interface.
+      ;(win as PeopleUiWindow & { close?: () => void }).close?.()
+    } catch {
+      // The window never finished opening; nothing to close.
+    }
+  }
+
+  const pendingServer = serverMemo
+  serverMemo = undefined
+  if (pendingServer !== undefined) {
+    try {
+      await (await pendingServer).close()
+    } catch {
+      // Already closed / never booted; shutdown stays idempotent.
+    }
+  }
+
+  const pendingInbox = inboxMemo
+  inboxMemo = undefined
+  if (pendingInbox !== undefined) {
+    try {
+      const inbox = await pendingInbox
+      if (inbox !== undefined) (inbox as InboxHandle).stop?.()
+    } catch {
+      // Degraded/failed service: nothing to stop.
+    }
+  }
+}

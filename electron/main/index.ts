@@ -9,6 +9,7 @@ import { assertNoMcpAuthenticationCommand } from '../../src/lib/mcp-policy'
 import { BROWSER_PARTITION, HARNESS_IDS, type ApplicationMenuName, type AppMeta, type AppUpdateState, type HarnessId, type PrimeEventEnvelope, type ProviderAuthEvent, type RuntimeInfo, type ThemeMode, type TitleBarTheme } from '../../src/types/api'
 import { AgentRpcManager, OMP_RPC_ADAPTER, PI_RPC_ADAPTER } from './agent-rpc'
 import { installApplicationMenu } from './application-menu'
+import { closePeopleUiWindow, openPeopleUiWindow } from './people/open-ui'
 import { MacBackgroundController, shouldStartInBackground } from './background'
 import { memberProviderSetupPaths, ProviderSetupService } from './provider-setup'
 import { BrowserDownloadGuard, type DownloadCompleted } from './browser-downloads'
@@ -1401,6 +1402,9 @@ async function bootstrap(): Promise<void> {
   installApplicationMenu({
     appName: 'VizMaster',
     updatesEnabled: updates.isEnabled(),
+    openPeople: () => {
+      void openPeopleUiWindow({ isSessionOpen: isHarnessSessionOpen })
+    },
     closeWindow: () => {
       const window = mainWindow
       if (!window || window.isDestroyed()) app.quit()
@@ -1536,6 +1540,7 @@ app.on('before-quit', (event) => {
   registration?.dispose()
   backgroundMode?.dispose()
   updateService?.dispose()
+  void closePeopleUiWindow()
   agents?.beginShutdown()
   ompAgents?.beginShutdown()
   piAgents?.beginShutdown()

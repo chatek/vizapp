@@ -1,0 +1,495 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+import type {
+  PeerView,
+  RoomLineView,
+  RoomSnapshot,
+  RosterSnapshot,
+} from '../../electron/main/people/rooms-contract'
+import type { PeopleUiMeta } from '../../electron/main/people/people-ui-contract'
+import type { VclawInboxSnapshot } from '../../src/types/api'
+import { createPeopleUi, type PeopleUiDeps } from '../../people/src/ui/app'
+
+type TestPeer = PeerView & { consent?: string; context?: string }
+
+const NOW = Date.now()
+
+function line(seq: number, roomId: string, from: string, text: string, ts: string): RoomLineView {
+  return {
+    seq,
+    roomId,
+    from,
+    kind: from === 'omp-1' ? 'agent' : 'human',
+    text,
+    ts,
+    frameVerified: true,
+    annotationVerified: null,
+  }
+}
+
+const PEERS: TestPeer[] = [
+  { handle: 'ada', kind: 'human', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'allowed' },
+  { handle: 'omp-1', kind: 'agent', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'none', context: 'omp 2.5.0' },
+  { handle: 'bob', kind: 'human', live: false, lastSeenMs: NOW - 2 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_incoming' },
+  { handle: 'dana', kind: 'human', live: false, lastSeenMs: NOW - 24 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_outgoing' },
+  { handle: 'eve', kind: 'human', live: false, lastSeenMs: NOW - 6 * 60 * 60 * 1000, claimedOnly: false, consent: 'blocked' },
+  { handle: 'fay', kind: 'human', live: false, lastSeenMs: NOW - 3 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_curated' },
+  { handle: 'gus', kind: 'human', live: false, lastSeenMs: NOW - 48 * 60 * 60 * 1000, claimedOnly: false, consent: 'closed' },
+  { handle: 'hal', kind: 'human', live: false, lastSeenMs: NOW - 5 * 60 * 60 * 1000, claimedOnly: false, consent: 'absent' },
+  { handle: 'ivy', kind: 'human', live: false, lastSeenMs: NOW - 4 * 60 * 60 * 1000, claimedOnly: false, consent: 'unavailable' },
+  { handle: 'claimed', kind: 'agent', live: false, lastSeenMs: null, claimedOnly: true, consent: 'allowed' },
+]
+
+function roomsSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
+  return {
+    observedAt: new Date(NOW).toISOString(),
+    state: 'live',
+    rooms: [
+      { roomId: 'vcc-viz', joined: true, memberCount: 2, unread: 1, sync: 'live' },
+      { roomId: 'salon-ai', joined: false, memberCount: 5, unread: 0, sync: 'syncing' },
+    ],
+    lines: {
+      'vcc-viz': [
+        line(41, 'vcc-viz', 'ada', 'runbook\nRolling restart order for the mesh.', '2026-12-03T09:00:00.000Z'),
+        line(42, 'vcc-viz', 'omp-1', 'status\nAll room frames are ordered.', '2026-12-03T09:01:00.000Z'),
+        line(43, 'vcc-viz', 'ada', 'ops\nDrain the follower first.', '2026-12-03T09:02:00.000Z'),
+      ],
+      'salon-ai': [line(1, 'salon-ai', 'dana', 'hello\nAnyone around?', '2026-12-03T08:59:00.000Z')],
+    },
+    ...overrides,
+  }
+}
+
+function rosterSnapshot(overrides: Partial<RosterSnapshot> = {}): RosterSnapshot {
+  return {
+    observedAt: new Date(NOW).toISOString(),
+    state: 'live',
+    peers: PEERS,
+    ...overrides,
+  }
+}
+
+function inboxSnapshot(overrides: Partial<VclawInboxSnapshot> = {}): VclawInboxSnapshot {
+  return {
+    state: 'live',
+    identitySource: 'member',
+    spoolPath: '/tmp/test-spool.jsonl',
+    messages: [
+      { kind: 'a2a', seq: 41, from: 'ada', subject: 'runbook: rust-mesh-ops.md', body: 'Rolling restart order for the mesh.\nDrain the follower first.', read: true },
+      { kind: 'a2a', seq: 42, from: 'omp-1', subject: 'status', body: 'All room frames are ordered.', read: true },
+      { kind: 'a2a', seq: 43, from: 'ada', subject: 'ops', body: 'Drain the follower first.', read: false },
+      { kind: 'a2a', seq: 44, from: 'dana', subject: 'hello', body: 'Anyone around?', read: true },
+    ],
+    lastSeq: 44,
+    unread: 1,
+    sessionOpen: true,
+    observedAt: new Date(NOW).toISOString(),
+    ...overrides,
+  }
+}
+
+interface Fixture {
+  rooms: RoomSnapshot
+  roster: RosterSnapshot
+  meta: PeopleUiMeta
+  inbox: VclawInboxSnapshot
+}
+
+function fixture(overrides: Partial<Fixture> = {}): Fixture {
+  return {
+    rooms: roomsSnapshot(),
+    roster: rosterSnapshot(),
+    meta: { version: '0.0.1', rooms: 'live', webDoorUrl: 'https://arc.vclawhub.com' },
+    inbox: inboxSnapshot(),
+    ...overrides,
+  }
+}
+
+interface Mounted {
+  root: HTMLElement
+  ui: { refresh(): Promise<void>; destroy(): void }
+  fetchJson: Mock
+  openExternal: Mock
+}
+
+const roots: HTMLElement[] = []
+
+function mount(data: Fixture): Mounted {
+  const fetchJson = vi.fn(async (path: string) => {
+    if (path === '/api/rooms') return { snapshot: data.rooms }
+    if (path === '/api/roster') return { roster: data.roster }
+    if (path === '/api/people/meta') return data.meta
+    if (path === '/api/inbox') return { snapshot: data.inbox }
+    return {}
+  })
+  const openExternal = vi.fn()
+  const root = document.createElement('main')
+  root.id = 'root'
+  document.body.appendChild(root)
+  roots.push(root)
+  const deps: PeopleUiDeps = { fetchJson, openExternal }
+  const ui = createPeopleUi(root, deps)
+  return { root, ui, fetchJson, openExternal }
+}
+
+async function render(data: Fixture): Promise<Mounted> {
+  const mounted = mount(data)
+  await mounted.ui.refresh()
+  return mounted
+}
+
+function text(el: Element | null | undefined): string {
+  return el?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+}
+
+function peerRow(root: HTMLElement, handle: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[data-peer="${handle}"]`)
+}
+
+function key(k: string, init: KeyboardEventInit = {}): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...init }))
+}
+
+function click(el: Element | null): void {
+  if (el === null) throw new Error('attempted to click a missing element')
+  ;(el as HTMLElement).click()
+}
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  window.history.replaceState(null, '', '/')
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  for (const root of roots.splice(0)) root.remove()
+})
+
+describe('People & Rooms parity', () => {
+  it('renders People · N only when an online peer exists', async () => {
+    const live = await render(fixture())
+    expect(text(live.root.querySelector('.pane-header'))).toContain('People')
+    expect(text(live.root.querySelector('.count-pill'))).toBe('· 2')
+    expect(live.root.querySelector('.overflow')).not.toBeNull()
+
+    const signedOut = await render(
+      fixture({
+        rooms: roomsSnapshot({ state: 'off', rooms: [], lines: {} }),
+        roster: rosterSnapshot({ state: 'off', peers: [] }),
+        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com' },
+      })
+    )
+    expect(signedOut.root.querySelector('.count-pill')).toBeNull()
+  })
+
+  it('renders groups with counts, claimed only when claimed rows exist, and collapsible chevrons', async () => {
+    const { root } = await render(fixture())
+    const headers = [...root.querySelectorAll('.group-header')].map((el) => text(el))
+    expect(headers.some((header) => header.includes('Online · 2'))).toBe(true)
+    expect(headers.some((header) => header.includes('Claimed from spool · 1'))).toBe(true)
+    expect(headers.some((header) => header.includes('Last seen · 7'))).toBe(true)
+
+    const online = [...root.querySelectorAll<HTMLElement>('.group-header')].find((el) =>
+      text(el).includes('Online')
+    )
+    expect(online?.getAttribute('aria-expanded')).toBe('true')
+    click(online ?? null)
+    const collapsed = [...root.querySelectorAll<HTMLElement>('.group-header')].find((el) =>
+      text(el).includes('Online')
+    )
+    expect(collapsed?.getAttribute('aria-expanded')).toBe('false')
+    expect(peerRow(root, 'ada')).toBeNull()
+
+    const withoutClaimed = await render(
+      fixture({ roster: rosterSnapshot({ peers: PEERS.filter((peer) => !peer.claimedOnly) }) })
+    )
+    expect(text(withoutClaimed.root)).not.toContain('Claimed from spool')
+  })
+
+  it('uses last seen copy, never "offline", and marks binary presence with an 8px dot', async () => {
+    const { root } = await render(fixture())
+    expect(text(peerRow(root, 'bob'))).toContain('last seen 2h')
+    expect(text(root)).not.toMatch(/\boffline\b/i)
+    const dots = root.querySelectorAll('.dot')
+    expect(dots.length).toBeGreaterThan(0)
+    expect(root.querySelector('.dot.live')).not.toBeNull()
+  })
+
+  it('renders the ruled nine-state CTA map with exact labels, disabled states and titles', async () => {
+    const { root } = await render(fixture())
+    const cases: Array<{ handle: string; label?: string; disabled?: boolean; title?: string; note?: string }> = [
+      { handle: 'ada', label: 'Share Show', disabled: false },
+      { handle: 'bob', label: 'Accept', disabled: false },
+      { handle: 'dana', label: 'Requested', disabled: true },
+      { handle: 'omp-1', label: 'Connect', disabled: false },
+      { handle: 'eve', note: 'Blocked by this peer' },
+      { handle: 'fay', label: 'Request', disabled: true, title: 'needs curator approval' },
+      { handle: 'gus', note: 'This node is not accepting requests' },
+      { handle: 'hal' },
+      { handle: 'ivy', label: 'Unavailable', disabled: true, title: 'fail-closed' },
+    ]
+    for (const expected of cases) {
+      const row = peerRow(root, expected.handle)
+      expect(row).not.toBeNull()
+      const cta = row?.querySelector<HTMLButtonElement>('.cta')
+      if (expected.label === undefined) {
+        expect(cta).toBeNull()
+      } else {
+        expect(text(cta)).toBe(expected.label)
+        expect(cta?.disabled).toBe(expected.disabled)
+        expect(cta?.getAttribute('title') ?? undefined).toBe(expected.title)
+      }
+      if (expected.note !== undefined) expect(text(row)).toContain(expected.note)
+    }
+    expect(peerRow(root, 'hal')?.querySelector('.cta-note')).toBeNull()
+  })
+
+  it('gates claimedOnly rows behind a disabled CTA with the identity title', async () => {
+    const { root } = await render(fixture())
+    const claimed = peerRow(root, 'claimed')
+    expect(claimed).not.toBeNull()
+    const cta = claimed?.querySelector<HTMLButtonElement>('.cta')
+    expect(cta?.textContent).toBe('Share Show')
+    expect(cta?.disabled).toBe(true)
+    expect(cta?.getAttribute('title')).toBe('waiting for identity resolution')
+  })
+
+  it('toggles kind filter chips with aria-pressed and filters rows', async () => {
+    const { root } = await render(fixture())
+    const all = root.querySelector<HTMLButtonElement>('[data-filter="all"]')
+    const agents = root.querySelector<HTMLButtonElement>('[data-filter="agents"]')
+    expect(all?.getAttribute('aria-pressed')).toBe('true')
+    expect(agents?.getAttribute('aria-pressed')).toBe('false')
+    click(agents ?? null)
+    expect(root.querySelector('[data-filter="agents"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(root.querySelector('[data-filter="all"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(peerRow(root, 'ada')).toBeNull()
+    expect(peerRow(root, 'omp-1')).not.toBeNull()
+  })
+
+  it('scopes the spool to the selected sender and clears with Esc', async () => {
+    const { root } = await render(fixture())
+    click(peerRow(root, 'ada'))
+    expect(text(root.querySelector('.scope-chip'))).toContain('from @ada')
+    expect(root.querySelectorAll('.card')).toHaveLength(2)
+    expect(text(root.querySelector('.scope-count'))).toBe('2 of 4 shown')
+
+    key('Escape')
+    expect(root.querySelector('.scope-chip')).toBeNull()
+    expect(root.querySelectorAll('.card')).toHaveLength(4)
+  })
+
+  it('focuses a room stream without re-scoping the spool', async () => {
+    const { root } = await render(fixture())
+    click(root.querySelector('[data-act="room"][data-room="salon-ai"]'))
+    expect(root.querySelector('.scope-chip')).toBeNull()
+    expect(text(root.querySelector('.room-stream'))).toContain('@dana')
+    expect(text(root.querySelector('.room-stream'))).toContain('Anyone around?')
+    expect(root.querySelectorAll('.card')).toHaveLength(4)
+  })
+
+  it('addresses cards by seq with asserted senders, 2-line bodies, unread pill, left border and the new rule', async () => {
+    const { root } = await render(fixture())
+    const card = root.querySelector<HTMLElement>('[data-inbox-seq="43"]')
+    expect(card).not.toBeNull()
+    expect(card?.classList.contains('unread')).toBe(true)
+    expect(text(card)).toContain('@ada')
+    expect(text(card)).toContain('(asserted)')
+    expect(text(card)).toContain('#43')
+    expect(text(card?.querySelector('.unread-pill'))).toBe('unread')
+    expect(text(card?.querySelector('.card-subject'))).toBe('ops')
+    expect(card?.querySelector('.card-body')?.classList.contains('card-body')).toBe(true)
+    expect(root.querySelector('.new-rule')).not.toBeNull()
+    expect(root.querySelector('.cards')?.getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('shows the inbox header state, counts and refresh control', async () => {
+    const { root } = await render(fixture())
+    expect(text(root.querySelector('.inbox-title'))).toBe('VClaw Inbox')
+    expect(text(root.querySelector('.spool-state'))).toBe('LIVE')
+    expect(text(root.querySelector('.inbox-counts'))).toBe('4 messages · 1 unread · last seq 44')
+    expect(root.querySelector('.refresh')).not.toBeNull()
+  })
+
+  it('signed out: one calm banner, zero rows and zero buttons', async () => {
+    const { root } = await render(
+      fixture({
+        rooms: roomsSnapshot({ state: 'off', rooms: [], lines: {} }),
+        roster: rosterSnapshot({ state: 'off', peers: [] }),
+        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com' },
+      })
+    )
+    expect(text(root.querySelector('.banner'))).toBe('Roster and inbox are unavailable until you sign in.')
+    expect(root.querySelectorAll('button')).toHaveLength(0)
+    expect(root.querySelectorAll('.peer-row')).toHaveLength(0)
+    expect(root.querySelectorAll('.room-row')).toHaveLength(0)
+  })
+
+  it('degraded: roster banner, zero rows, cached spool and the retention line', async () => {
+    const { root } = await render(
+      fixture({
+        roster: rosterSnapshot({ state: 'degraded', degraded: 'roster key missing' }),
+        meta: { version: '0.0.1', rooms: 'degraded', degraded: 'roster key missing', webDoorUrl: 'https://arc.vclawhub.com' },
+        inbox: inboxSnapshot({ state: 'cached' }),
+      })
+    )
+    expect(text(root.querySelector('.banner'))).toBe('Roster unavailable — connect /vclaw')
+    expect(root.querySelectorAll('.peer-row')).toHaveLength(0)
+    expect(text(root.querySelector('.spool-state'))).toBe('CACHED')
+    expect(text(root.querySelector('.retention'))).toBe('older entries may be gone after rotation')
+    expect(root.querySelectorAll('.card').length).toBeGreaterThan(0)
+  })
+
+  it('offline: cached room tree and a CACHED spool with retention', async () => {
+    const { root } = await render(
+      fixture({
+        rooms: roomsSnapshot({ state: 'degraded', degraded: 'transport down' }),
+        inbox: inboxSnapshot({ state: 'cached' }),
+      })
+    )
+    expect(text(root)).toContain('cached tree')
+    expect(text(root.querySelector('.spool-state'))).toBe('CACHED')
+    expect(text(root.querySelector('.retention'))).toBe('older entries may be gone after rotation')
+    expect(root.querySelectorAll('.peer-row')).toHaveLength(0)
+  })
+
+  it('no room: renders the /join hint and only the claimed rows carry the section', async () => {
+    const { root } = await render(fixture({ rooms: roomsSnapshot({ rooms: [], lines: {} }) }))
+    expect(text(root)).toContain('/join #room to open your first stream')
+    expect(text(root.querySelector('.people'))).toContain('Claimed from spool · 1')
+    expect(peerRow(root, 'claimed')).not.toBeNull()
+    expect(peerRow(root, 'ada')).toBeNull()
+  })
+
+  it('footer shows roster status, refreshed age, and opens the web door via openExternal', async () => {
+    const { root, openExternal } = await render(fixture())
+    expect(text(root.querySelector('.roster-status'))).toMatch(/^roster · 2 online · refreshed \d+s ago$/)
+    const link = root.querySelector<HTMLAnchorElement>('.web-door')
+    expect(text(link)).toBe('Open full client ↗')
+    expect(link?.getAttribute('href')).toBe('https://arc.vclawhub.com')
+    expect(link?.getAttribute('target')).toBe('_blank')
+    expect(link?.getAttribute('rel')).toContain('noopener')
+    expect(text(root.querySelector('.web-door-note'))).toBe('web client at arc.vclawhub.com · not embedded')
+    click(link)
+    expect(openExternal).toHaveBeenCalledTimes(1)
+    expect(openExternal).toHaveBeenCalledWith('https://arc.vclawhub.com')
+  })
+
+  it('preview is two-step: opening sends nothing, Send posts the room annotation exactly once', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ frameId: 'f1' }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { root } = await render(fixture())
+
+    click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
+    const preview = root.querySelector('.preview')
+    expect(preview).not.toBeNull()
+    expect(text(preview)).toContain('readable by members · replayable · not revocable')
+    expect(text(preview)).toContain('prompt (room data)')
+    expect(text(preview)).toContain('#vcc-viz')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    click(root.querySelector('.preview .send'))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/room/vcc-viz/send')
+    expect(init.method).toBe('POST')
+    const body = JSON.parse(String(init.body)) as {
+      class: string
+      annotation: { kind: string; prompt: string }
+    }
+    expect(body.class).toBe('notice')
+    expect(body.annotation.kind).toBe('share')
+    expect(body.annotation.prompt).toContain('@ada')
+    await vi.waitFor(() => expect(root.querySelector('.preview')).toBeNull())
+  })
+
+  it('J/K move row selection, Enter opens the preview, U toggles read, Esc clears', async () => {
+    const { root } = await render(fixture())
+    const first = peerRow(root, 'ada')
+    expect(first?.getAttribute('tabindex')).toBe('0')
+    expect(peerRow(root, 'omp-1')?.getAttribute('tabindex')).toBe('-1')
+
+    key('j')
+    expect(peerRow(root, 'ada')?.getAttribute('aria-current')).toBe('true')
+    key('j')
+    expect(peerRow(root, 'omp-1')?.getAttribute('aria-current')).toBe('true')
+    expect(peerRow(root, 'omp-1')?.getAttribute('tabindex')).toBe('0')
+    key('k')
+    expect(peerRow(root, 'ada')?.getAttribute('aria-current')).toBe('true')
+
+    key('Enter')
+    expect(root.querySelector('.preview')).not.toBeNull()
+
+    key('Escape')
+    expect(root.querySelector('.preview')).toBeNull()
+    key('Escape')
+    expect(root.querySelector('.scope-chip')).toBeNull()
+
+    expect(text(root.querySelector('.inbox-counts'))).toContain('1 unread')
+    key('u')
+    expect(text(root.querySelector('.inbox-counts'))).toContain('0 unread')
+    expect(root.querySelector('.new-rule')).toBeNull()
+  })
+
+  it('⌘K and Ctrl+K focus the peer filter', async () => {
+    const { root } = await render(fixture())
+    key('k', { metaKey: true })
+    expect(document.activeElement).toBe(root.querySelector('[data-filter-input]'))
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    key('k', { ctrlKey: true })
+    expect(document.activeElement).toBe(root.querySelector('[data-filter-input]'))
+  })
+
+  it('keeps tokens, nkeys and secrets out of the DOM', async () => {
+    const { root } = await render(fixture())
+    const html = root.innerHTML.toLowerCase()
+    expect(html).not.toContain('token')
+    expect(html).not.toContain('nkey')
+    expect(html).not.toContain('secret')
+    expect(html).not.toContain('#token=')
+  })
+})
+
+describe('boot token exchange', () => {
+  it('exchanges the fragment token once, strips it, then loads live rooms/roster/inbox', async () => {
+    const exchange = vi.fn(async () => ({ ok: true, status: 204 }))
+    vi.stubGlobal('fetch', exchange)
+    window.location.hash = '#token=abc'
+
+    const { root, fetchJson } = await render(fixture())
+
+    expect(window.location.hash).toBe('')
+    expect(exchange).toHaveBeenCalledTimes(1)
+    const [url, init] = exchange.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/auth/exchange')
+    expect(init.method).toBe('POST')
+    expect(init.credentials).toBe('same-origin')
+    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json')
+    expect(JSON.parse(String(init.body))).toEqual({ token: 'abc' })
+
+    const routes = fetchJson.mock.calls.map((call) => call[0])
+    expect(routes).toContain('/api/rooms')
+    expect(routes).toContain('/api/roster')
+    expect(routes).toContain('/api/inbox')
+    expect(text(root.querySelector('.spool-state'))).toBe('LIVE')
+    expect(root.querySelectorAll('.card')).toHaveLength(4)
+    expect(document.body.innerHTML).not.toContain('abc')
+  })
+
+  it('a rejected exchange renders the calm signed-out state, still strips the fragment', async () => {
+    const exchange = vi.fn(async () => ({ ok: false, status: 403 }))
+    vi.stubGlobal('fetch', exchange)
+    window.location.hash = '#token=abc'
+
+    const { root, fetchJson } = await render(fixture())
+
+    expect(window.location.hash).toBe('')
+    expect(exchange).toHaveBeenCalledTimes(1)
+    expect(fetchJson).not.toHaveBeenCalled()
+    expect(text(root.querySelector('.banner'))).toBe('Roster and inbox are unavailable until you sign in.')
+    expect(root.querySelectorAll('.card')).toHaveLength(0)
+    expect(root.querySelectorAll('.peer-row')).toHaveLength(0)
+    expect(root.querySelectorAll('button')).toHaveLength(0)
+    expect(document.body.innerHTML).not.toContain('abc')
+  })
+})

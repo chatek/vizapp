@@ -3,6 +3,8 @@ import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 interface ApplicationMenuOptions {
   checkForUpdates(): void
   closeWindow(): void
+  /** Chrome only: opens the People & Rooms pane (loopback webview window). */
+  openPeople?(): void
   /** Manual checks are only possible in builds where the update service runs. */
   updatesEnabled?: boolean
   platform?: NodeJS.Platform
@@ -21,10 +23,20 @@ export function buildApplicationMenuTemplate(options: ApplicationMenuOptions): M
   const platform = options.platform ?? process.platform
   const appName = options.appName ?? app.name
   const updatesEnabled = options.updatesEnabled ?? true
+  const peopleMenu: MenuItemConstructorOptions = {
+    label: 'People',
+    submenu: [{
+      label: 'People & Rooms',
+      accelerator: 'CommandOrControl+Shift+O',
+      enabled: options.openPeople !== undefined,
+      click: () => options.openPeople?.(),
+    }],
+  }
   const standardMenus: MenuItemConstructorOptions[] = [
     { role: 'fileMenu' },
     { role: 'editMenu' },
     { role: 'viewMenu' },
+    peopleMenu,
     { role: 'windowMenu' },
   ]
 

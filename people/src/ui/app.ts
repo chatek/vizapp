@@ -1,0 +1,953 @@
+/**
+ * S2 — People & Rooms loopback pane.
+ *
+ * Plain TypeScript + DOM. The bundle is served by the S0 loopback listener and
+ * holds only snapshot JSON: no boot token, no NKey, no localStorage. Reads go
+ * through the injected `fetchJson` seam; mutations (join / send) use the
+ * same-origin `fetch` so the HttpOnly session cookie is sent by the browser.
+ *
+ * The contract functions are type-only imports, so the browser bundle never
+ * pulls the S1 seam into the page.
+ */
+
+import type {
+  PeerView,
+  RoomSendRequest,
+  RoomSnapshot,
+  RosterSnapshot,
+} from '../../../electron/main/people/rooms-contract'
+import type { PeopleUiMeta } from '../../../electron/main/people/people-ui-contract'
+import type { VclawInboxMessage, VclawInboxSnapshot } from '../../../src/types/api'
+
+export interface PeopleUiDeps {
+  fetchJson(path: string): Promise<unknown>
+  openExternal(url: string): void
+}
+
+type ConsentState =
+  | 'allowed'
+  | 'pending_outgoing'
+  | 'pending_incoming'
+  | 'none'
+  | 'blocked'
+  | 'pending_curated'
+  | 'closed'
+  | 'absent'
+  | 'unavailable'
+
+/** The S1 roster has no consent field yet; read the optional projection when present. */
+interface UiPeer extends PeerView {
+  consent?: ConsentState
+  context?: string
+}
+
+type Mode = 'signed-out' | 'degraded' | 'offline' | 'no-room' | 'online'
+type KindFilter = 'all' | 'humans' | 'agents' | 'h+a'
+type Scope = { kind: 'room'; value: string } | { kind: 'sender'; value: string } | null
+type SpoolState = 'LIVE' | 'CACHED' | 'UNAVAILABLE'
+type PeerCta = { label: string; disabled: boolean; title?: string } | { note: string } | null
+
+interface PreviewState {
+  peer: UiPeer
+  roomId: string | null
+  prompt: string
+}
+
+interface State {
+  rooms: RoomSnapshot | null
+  roster: RosterSnapshot | null
+  meta: PeopleUiMeta | null
+  /** The REAL VClaw spool; null ⇒ UNAVAILABLE (never a fabricated empty LIVE). */
+  inbox: VclawInboxSnapshot | null
+  fetchedAt: number
+  loading: boolean
+  kind: KindFilter
+  query: string
+  selectedHandle: string | null
+  scope: Scope
+  collapsed: Set<string>
+  preview: PreviewState | null
+  sending: boolean
+  notice: string | null
+  /** Local read overlay for spool rows (renderer-only; never persisted). */
+  spoolRead: Set<number>
+}
+
+const WEB_DOOR = 'https://arc.vclawhub.com'
+const ROUTE = {
+  rooms: '/api/rooms',
+  roster: '/api/roster',
+  meta: '/api/people/meta',
+  inbox: '/api/inbox',
+  join: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/join`,
+  send: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/send`,
+}
+
+function esc(value: unknown): string {
+  return String(value).replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;'
+      case '<':
+        return '&lt;'
+      case '>':
+        return '&gt;'
+      case '"':
+        return '&quot;'
+      default:
+        return '&#39;'
+    }
+  })
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null
+}
+
+function unwrap<T>(value: unknown, key: string, check: (v: Record<string, unknown>) => boolean): T | null {
+  const record = asRecord(value)
+  if (record === null) return null
+  const inner = asRecord(record[key])
+  if (inner !== null && check(inner)) return inner as unknown as T
+  return check(record) ? (record as unknown as T) : null
+}
+
+function asRoomSnapshot(value: unknown): RoomSnapshot | null {
+  return unwrap<RoomSnapshot>(value, 'snapshot', (r) => Array.isArray(r.rooms) && r.state !== undefined)
+}
+
+function asRosterSnapshot(value: unknown): RosterSnapshot | null {
+  return unwrap<RosterSnapshot>(value, 'roster', (r) => Array.isArray(r.peers) && r.state !== undefined)
+}
+
+function asMeta(value: unknown): PeopleUiMeta | null {
+  const record = asRecord(value)
+  if (record === null || typeof record.rooms !== 'string') return null
+  return record as unknown as PeopleUiMeta
+}
+
+/** `{ snapshot: … }`; `null` (or a failed fetch) is the UNAVAILABLE state, not empty. */
+function asInboxSnapshot(value: unknown): VclawInboxSnapshot | null {
+  const record = asRecord(value)
+  const inner = record === null ? null : asRecord(record.snapshot)
+  if (inner === null) return null
+  if (inner.state !== 'live' && inner.state !== 'cached' && inner.state !== 'unavailable') return null
+  if (!Array.isArray(inner.messages)) return null
+  return inner as unknown as VclawInboxSnapshot
+}
+
+function isInboxMessage(value: unknown): value is VclawInboxMessage {
+  const record = asRecord(value)
+  return record !== null && typeof record.seq === 'number' && typeof record.kind === 'string'
+}
+
+function relative(ms: number | null): string {
+  if (ms === null) return 'unknown'
+  const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+/** One-line title from a body when the spool record carries no subject. */
+function excerpt(text: string, limit = 96): string {
+  const first = text.split('\n')[0]?.trim() ?? ''
+  return first.length > limit ? `${first.slice(0, limit - 1)}…` : first
+}
+
+function stableName(handle: string): string {
+  return handle.startsWith('@') ? handle.slice(1) : handle
+}
+
+function roomLabel(roomId: string): string {
+  return roomId.startsWith('#') ? roomId : `#${roomId}`
+}
+
+function ctaFor(peer: UiPeer): PeerCta {
+  const consent: ConsentState = peer.consent ?? 'none'
+  switch (consent) {
+    case 'allowed':
+      return { label: 'Share Show', disabled: false }
+    case 'pending_outgoing':
+      return { label: 'Requested', disabled: true }
+    case 'pending_incoming':
+      return { label: 'Accept', disabled: false }
+    case 'none':
+      return { label: 'Connect', disabled: false }
+    case 'blocked':
+      return { note: 'Blocked by this peer' }
+    case 'pending_curated':
+      return { label: 'Request', disabled: true, title: 'needs curator approval' }
+    case 'closed':
+      return { note: 'This node is not accepting requests' }
+    case 'absent':
+      return null
+    case 'unavailable':
+      return { label: 'Unavailable', disabled: true, title: 'fail-closed' }
+  }
+}
+
+function gatedCta(peer: UiPeer): PeerCta {
+  const cta = ctaFor(peer)
+  if (cta === null || 'note' in cta) return cta
+  if (peer.claimedOnly) return { ...cta, disabled: true, title: 'waiting for identity resolution' }
+  return cta
+}
+
+/**
+ * Builds the interactive pane. Calling `refresh()` loads `/api/rooms`,
+ * `/api/roster` and `/api/people/meta`; `destroy()` removes listeners.
+ */
+export function createPeopleUi(
+  root: HTMLElement,
+  deps: PeopleUiDeps
+): { refresh(): Promise<void>; destroy(): void } {
+  const state: State = {
+    rooms: null,
+    roster: null,
+    meta: null,
+    inbox: null,
+    fetchedAt: 0,
+    loading: false,
+    kind: 'all',
+    query: '',
+    selectedHandle: null,
+    scope: null,
+    collapsed: new Set<string>(),
+    preview: null,
+    sending: false,
+    notice: null,
+    spoolRead: new Set<number>(),
+  }
+
+  let destroyed = false
+  let pendingFocusPeer: string | null = null
+  let focusFilter = false
+  let authFailed = false
+
+  // The boot URL carries the one-time token in the fragment. Exchange it for
+  // the HttpOnly session cookie before any data call, then strip it so it
+  // never survives in the address bar or history entry.
+  const authReady = (async (): Promise<void> => {
+    if (typeof location === 'undefined' || typeof history === 'undefined') return
+    const match = /^#token=([A-Za-z0-9_-]+)$/.exec(location.hash)
+    if (match === null) return
+    const token = match[1]
+    history.replaceState(null, '', location.pathname)
+    const runtime = globalThis as typeof globalThis & { fetch?: typeof fetch }
+    const fetchFn = runtime.fetch
+    if (typeof fetchFn !== 'function') {
+      authFailed = true
+      return
+    }
+    try {
+      const response = await fetchFn('/auth/exchange', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      })
+      if (!response.ok) authFailed = true
+    } catch {
+      authFailed = true
+    }
+  })()
+
+  const joinedRooms = (): RoomSnapshot['rooms'] =>
+    (state.rooms?.rooms ?? []).filter((room) => room.joined)
+
+  const mode = (): Mode => {
+    if (authFailed) return 'signed-out'
+    if (state.rooms === null && state.roster === null) return 'signed-out'
+    if (state.meta?.rooms === 'off' && state.rooms === null) return 'signed-out'
+    if (state.rooms?.state === 'degraded') return 'offline'
+    if (state.rooms?.state === 'off' && state.rooms.rooms.length > 0) return 'offline'
+    if (state.roster?.state === 'degraded' || state.meta?.rooms === 'degraded') return 'degraded'
+    if (state.rooms?.state === 'off' || state.meta?.rooms === 'off') return 'signed-out'
+    if (state.roster?.state === 'off' && state.rooms === null) return 'signed-out'
+    if (joinedRooms().length === 0) return 'no-room'
+    return 'online'
+  }
+
+  const peopleVisible = (): boolean => {
+    const current = mode()
+    return current === 'online' || current === 'no-room'
+  }
+
+  const allPeers = (): UiPeer[] => state.roster?.peers ?? []
+
+  const onlineCount = (): number => allPeers().filter((peer) => peer.live && !peer.claimedOnly).length
+
+  const filteredPeers = (): UiPeer[] => {
+    if (!peopleVisible()) return []
+    let peers = allPeers()
+    if (mode() === 'no-room') peers = peers.filter((peer) => peer.claimedOnly)
+    if (state.kind === 'humans') peers = peers.filter((peer) => peer.kind === 'human')
+    if (state.kind === 'agents') peers = peers.filter((peer) => peer.kind === 'agent')
+    const query = state.query.trim().toLowerCase()
+    if (query !== '') {
+      peers = peers.filter((peer) =>
+        `${peer.handle} ${peer.context ?? ''}`.toLowerCase().includes(query)
+      )
+    }
+    return peers
+  }
+
+  const groups = (): { key: string; label: string; peers: UiPeer[] }[] => {
+    const peers = filteredPeers()
+    const online = peers.filter((peer) => peer.live && !peer.claimedOnly)
+    const claimed = peers.filter((peer) => peer.claimedOnly)
+    const lastSeen = peers.filter((peer) => !peer.live && !peer.claimedOnly)
+    const out = [{ key: 'online', label: 'Online', peers: online }]
+    if (claimed.length > 0) out.push({ key: 'claimed', label: 'Claimed from spool', peers: claimed })
+    out.push({ key: 'lastSeen', label: 'Last seen', peers: lastSeen })
+    return out
+  }
+
+  const visiblePeers = (): UiPeer[] => {
+    const out: UiPeer[] = []
+    for (const group of groups()) {
+      if (state.collapsed.has(group.key)) continue
+      out.push(...group.peers)
+    }
+    return out
+  }
+
+  const selectedPeer = (): UiPeer | null =>
+    visiblePeers().find((peer) => peer.handle === state.selectedHandle) ?? null
+
+  /** Spool rows are the REAL inbox snapshot; room lines are never used here. */
+  const inboxMessages = (): VclawInboxMessage[] =>
+    (state.inbox?.messages ?? []).filter(isInboxMessage)
+
+  const scopedMessages = (): VclawInboxMessage[] => {
+    const messages = inboxMessages()
+    if (state.scope?.kind === 'sender') return messages.filter((m) => m.from === state.scope?.value)
+    return messages
+  }
+
+  /** `read !== true` is the spool contract; the local overlay only marks rows the user read. */
+  const isMessageUnread = (message: VclawInboxMessage): boolean =>
+    message.read !== true && !state.spoolRead.has(message.seq)
+
+  const spoolState = (): SpoolState => {
+    switch (state.inbox?.state) {
+      case 'live':
+        return 'LIVE'
+      case 'cached':
+        return 'CACHED'
+      default:
+        return 'UNAVAILABLE'
+    }
+  }
+
+  const postJson = async (path: string, body: unknown): Promise<unknown> => {
+    // lib.dom's `fetch` is optional at runtime (old Chromium); read it through one guarded const.
+    const runtime = globalThis as typeof globalThis & { fetch?: typeof fetch }
+    const fetchFn = runtime.fetch
+    if (typeof fetchFn === 'function') {
+      const response = await fetchFn(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) throw new Error(`POST ${path} failed: ${response.status}`)
+      if (response.status === 204) return undefined
+      return response.json().catch(() => undefined)
+    }
+    return deps.fetchJson(path)
+  }
+
+  const refresh = async (): Promise<void> => {
+    if (destroyed) return
+    state.loading = true
+    if (state.rooms === null && state.roster === null) render()
+    await authReady
+    if (destroyed) return
+    if (authFailed) {
+      state.loading = false
+      render()
+      return
+    }
+    const [roomsResult, rosterResult, metaResult, inboxResult] = await Promise.allSettled([
+      deps.fetchJson(ROUTE.rooms),
+      deps.fetchJson(ROUTE.roster),
+      deps.fetchJson(ROUTE.meta),
+      deps.fetchJson(ROUTE.inbox),
+    ])
+    if (destroyed) return
+    state.rooms = roomsResult.status === 'fulfilled' ? asRoomSnapshot(roomsResult.value) : null
+    state.roster = rosterResult.status === 'fulfilled' ? asRosterSnapshot(rosterResult.value) : null
+    state.meta = metaResult.status === 'fulfilled' ? asMeta(metaResult.value) : null
+    state.inbox = inboxResult.status === 'fulfilled' ? asInboxSnapshot(inboxResult.value) : null
+    state.fetchedAt = Date.now()
+    state.loading = false
+    render()
+  }
+
+  const openPreview = (peer: UiPeer): void => {
+    const cta = gatedCta(peer)
+    if (cta === null || 'note' in cta || cta.disabled) return
+    if (!peopleVisible()) return
+    const scopeRoom =
+      state.scope?.kind === 'room'
+        ? joinedRooms().find((room) => room.roomId === state.scope?.value)
+        : undefined
+    const roomId = scopeRoom?.roomId ?? joinedRooms()[0]?.roomId ?? null
+    const handle = stableName(peer.handle)
+    const prompt =
+      roomId === null
+        ? `Join a room to receive the VizShow shared with @${handle}.`
+        : `Open the ${roomLabel(roomId)} room stream to view the VizShow shared with @${handle}.`
+    state.selectedHandle = peer.handle
+    state.scope = { kind: 'sender', value: peer.handle }
+    state.preview = { peer, roomId, prompt }
+    render()
+  }
+
+  const closePreview = (): void => {
+    state.preview = null
+  }
+
+  const clearSelection = (): void => {
+    state.preview = null
+    state.selectedHandle = null
+    state.scope = null
+    state.notice = null
+  }
+
+  const toggleRead = (): void => {
+    const target = scopedMessages()
+      .filter(isMessageUnread)
+      .sort((a, b) => b.seq - a.seq)[0]
+    if (target === undefined) return
+    state.spoolRead.add(target.seq)
+    render()
+  }
+
+  const moveSelection = (delta: number): void => {
+    const peers = visiblePeers()
+    if (peers.length === 0) return
+    const current = peers.findIndex((peer) => peer.handle === state.selectedHandle)
+    const next =
+      current === -1 ? (delta > 0 ? 0 : peers.length - 1) : (current + delta + peers.length) % peers.length
+    const peer = peers[next]
+    if (peer === undefined) return
+    state.selectedHandle = peer.handle
+    state.scope = { kind: 'sender', value: peer.handle }
+    pendingFocusPeer = peer.handle
+    render()
+  }
+
+  const selectPeer = (handle: string): void => {
+    state.selectedHandle = handle
+    state.scope = { kind: 'sender', value: handle }
+    state.preview = null
+    render()
+  }
+
+  const selectRoom = (roomId: string): void => {
+    state.selectedHandle = null
+    state.scope = state.scope?.kind === 'room' && state.scope.value === roomId ? null : { kind: 'room', value: roomId }
+    state.preview = null
+    render()
+  }
+
+  const joinRoom = async (roomId: string): Promise<void> => {
+    if (mode() !== 'online' && mode() !== 'no-room') return
+    try {
+      await postJson(ROUTE.join(roomId), {})
+      await refresh()
+    } catch {
+      state.notice = 'join failed'
+      render()
+    }
+  }
+
+  const sendPreview = async (): Promise<void> => {
+    const preview = state.preview
+    if (preview === null || preview.roomId === null || state.sending) return
+    if (!peopleVisible()) return
+    state.sending = true
+    render()
+    const body: RoomSendRequest = {
+      text: `VizShow share for @${stableName(preview.peer.handle)}`,
+      class: 'notice',
+      annotation: { kind: 'share', prompt: preview.prompt },
+    }
+    try {
+      await postJson(ROUTE.send(preview.roomId), body)
+      state.preview = null
+      state.notice = 'shared'
+      await refresh()
+    } catch {
+      state.notice = 'send failed'
+    } finally {
+      state.sending = false
+      if (!destroyed) render()
+    }
+  }
+
+  const openClient = (): void => {
+    deps.openExternal(state.meta?.webDoorUrl ?? WEB_DOOR)
+  }
+
+  const onClick = (event: Event): void => {
+    const target = event.target as Element | null
+    const actionEl = target?.closest<HTMLElement>('[data-act]')
+    if (actionEl === null || actionEl === undefined) return
+    const act = actionEl.dataset.act
+    if (act === 'preview') {
+      const peer = allPeers().find((candidate) => candidate.handle === actionEl.dataset.peer)
+      if (peer !== undefined) openPreview(peer)
+      return
+    }
+    if (act === 'peer') {
+      const handle = actionEl.dataset.peer
+      if (handle !== undefined) selectPeer(handle)
+      return
+    }
+    if (act === 'room' || act === 'stream') {
+      const roomId = actionEl.dataset.room
+      if (roomId !== undefined) selectRoom(roomId)
+      return
+    }
+    if (act === 'join') {
+      const roomId = actionEl.dataset.room
+      if (roomId !== undefined) void joinRoom(roomId)
+      return
+    }
+    if (act === 'chip') {
+      const filter = actionEl.dataset.filter
+      if (filter === 'all' || filter === 'humans' || filter === 'agents' || filter === 'h+a') {
+        state.kind = filter
+        render()
+      }
+      return
+    }
+    if (act === 'group') {
+      const group = actionEl.dataset.group
+      if (group === undefined) return
+      if (state.collapsed.has(group)) state.collapsed.delete(group)
+      else state.collapsed.add(group)
+      render()
+      return
+    }
+    if (act === 'scope-clear') {
+      state.scope = null
+      state.selectedHandle = null
+      render()
+      return
+    }
+    if (act === 'refresh') {
+      void refresh()
+      return
+    }
+    if (act === 'send') {
+      void sendPreview()
+      return
+    }
+    if (act === 'cancel') {
+      closePreview()
+      render()
+      return
+    }
+    if (act === 'open-client') {
+      event.preventDefault()
+      openClient()
+    }
+  }
+
+  const onInput = (event: Event): void => {
+    const target = event.target as HTMLInputElement | null
+    if (target === null || target.dataset.filterInput === undefined) return
+    state.query = target.value
+    focusFilter = true
+    render()
+  }
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (destroyed) return
+    const target = event.target instanceof Element ? event.target : null
+    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'
+    const interactive = target !== null && target.closest('button, a, input, select, textarea') !== null
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      focusFilter = true
+      render()
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (state.preview !== null) closePreview()
+      else clearSelection()
+      render()
+      return
+    }
+    if (typing || interactive) return
+    if (event.key === 'j' || event.key === 'J') {
+      event.preventDefault()
+      moveSelection(1)
+      return
+    }
+    if (event.key === 'k' || event.key === 'K') {
+      event.preventDefault()
+      moveSelection(-1)
+      return
+    }
+    if (event.key === 'Enter') {
+      const peer = selectedPeer()
+      if (peer !== null) {
+        event.preventDefault()
+        openPreview(peer)
+      }
+      return
+    }
+    if (event.key === 'u' || event.key === 'U') {
+      event.preventDefault()
+      toggleRead()
+    }
+  }
+
+  const renderHeader = (current: Mode): string => {
+    const count = onlineCount()
+    const pill = current !== 'signed-out' && current !== 'degraded' && current !== 'offline' && count > 0
+      ? `<span class="count-pill" aria-label="${count} online">· ${count}</span>`
+      : ''
+    const overflow =
+      current === 'signed-out'
+        ? ''
+        : '<button class="overflow" type="button" aria-label="More actions">⋯</button>'
+    return `<header class="pane-header"><span class="pane-title">People</span>${pill}${overflow}</header>`
+  }
+
+  const renderRooms = (current: Mode): string => {
+    const rooms = (state.rooms?.rooms ?? []).slice().sort((a, b) => a.roomId.localeCompare(b.roomId))
+    const joined = rooms.filter((room) => room.joined).length
+    const cached = current === 'offline'
+    const roomRows = rooms
+      .map((room) => {
+        const unread = room.unread
+        const sync = cached ? 'cached' : room.sync === 'live' ? 'synced' : room.sync
+        const selected = state.scope?.kind === 'room' && state.scope.value === room.roomId
+        const unreadPill = unread > 0 ? `<span class="unread-badge">${unread}</span>` : ''
+        const stream = `<button class="stream" type="button" data-act="stream" data-room="${esc(room.roomId)}" title="Focus this stream">▶ stream</button>`
+        const join = room.joined
+          ? ''
+          : `<button class="join" type="button" data-act="join" data-room="${esc(room.roomId)}"${
+              current === 'online' || current === 'no-room' ? '' : ' disabled title="nothing joins while cached"'
+            }>join</button>`
+        return `<div class="room-row${selected ? ' selected' : ''}" role="row" data-act="room" data-room="${esc(room.roomId)}">
+          <span class="room-chev" aria-hidden="true">▸</span>
+          <span class="room-name">${esc(roomLabel(room.roomId))}</span>
+          ${unreadPill}
+          <span class="room-sync ${esc(sync)}">${esc(sync)}</span>
+          ${stream}${join}
+        </div>`
+      })
+      .join('')
+    const hint =
+      rooms.length === 0
+        ? `<p class="join-hint">/join #room to open your first stream</p>`
+        : ''
+    // Room lines render HERE only; the spool below is the VClaw inbox, never room frames.
+    const selectedRoomId = state.scope?.kind === 'room' ? state.scope.value : null
+    const streamLines = selectedRoomId === null ? [] : (state.rooms?.lines[selectedRoomId] ?? []).slice(-5)
+    const roomStream = selectedRoomId === null
+      ? ''
+      : `<div class="room-stream" aria-label="Room stream ${esc(roomLabel(selectedRoomId))}">${
+          streamLines.length === 0
+            ? '<p class="spool-empty">No room lines in this stream.</p>'
+            : streamLines
+                .map(
+                  (line) => `<div class="room-line"><span class="room-line-from">@${esc(stableName(line.from))}</span><span class="room-line-text">${esc(line.text.replace(/\n/g, ' · '))}</span></div>`
+                )
+                .join('')
+        }</div>`
+    const networkNote = cached ? 'cached tree · nothing sends offline' : `plane · nats · ${joined} joined`
+    return `<section class="rooms" aria-label="Networks and rooms">
+      <div class="section-title">Networks &amp; rooms</div>
+      <div class="network-row">
+        <span class="room-chev" aria-hidden="true">▾</span>
+        <span class="network-name">vclawhub.com</span>
+        <span class="badge nats">nats</span>
+        <span class="network-note">${esc(networkNote)}</span>
+        <span class="badge">${rooms.length} rooms</span>
+      </div>
+      ${roomRows}${hint}${roomStream}
+    </section>`
+  }
+
+  const peerContext = (peer: UiPeer): string => {
+    const extra = peer.context !== undefined && peer.context.trim() !== '' ? ` · ${peer.context}` : ''
+    if (peer.live) return `online${extra}`
+    return `last seen ${relative(peer.lastSeenMs)}${extra}`
+  }
+
+  const renderPeer = (peer: UiPeer): string => {
+    const selected = state.selectedHandle === peer.handle
+    const tab = selected || (state.selectedHandle === null && visiblePeers()[0]?.handle === peer.handle) ? '0' : '-1'
+    const cta = gatedCta(peer)
+    let action = ''
+    if (cta !== null && 'label' in cta) {
+      action = `<button class="cta${cta.disabled ? ' disabled' : ''}" type="button" data-act="preview" data-peer="${esc(peer.handle)}"${
+        cta.disabled ? ' disabled' : ''
+      }${cta.title === undefined ? '' : ` title="${esc(cta.title)}"`}>${esc(cta.label)}</button>`
+    } else if (cta !== null) {
+      action = `<span class="cta-note">${esc(cta.note)}</span>`
+    }
+    return `<div class="peer-row${selected ? ' selected' : ''}" role="listitem" tabindex="${tab}" data-act="peer" data-peer="${esc(peer.handle)}"${
+      selected ? ' aria-current="true"' : ''
+    } aria-label="${esc(`${stableName(peer.handle)} ${peer.kind} ${peerContext(peer)}`)}">
+      <span class="dot ${peer.live ? 'live' : 'idle'}" aria-hidden="true"></span>
+      <span class="peer-main">
+        <span class="peer-handle">@${esc(stableName(peer.handle))}</span>
+        <span class="peer-context">${esc(peerContext(peer))}</span>
+      </span>
+      <span class="kind-badge ${esc(peer.kind)}">${esc(peer.kind)}</span>
+      ${action}
+    </div>`
+  }
+
+  const renderPeople = (): string => {
+    const chips: { key: KindFilter; label: string }[] = [
+      { key: 'all', label: 'All' },
+      { key: 'humans', label: 'Humans' },
+      { key: 'agents', label: 'Agents' },
+      { key: 'h+a', label: 'H+A' },
+    ]
+    const chipHtml = chips
+      .map(
+        (chip) =>
+          `<button class="chip${state.kind === chip.key ? ' active' : ''}" type="button" data-act="chip" data-filter="${chip.key}" aria-pressed="${state.kind === chip.key}">${chip.label}</button>`
+      )
+      .join('')
+    const groupHtml = groups()
+      .map((group) => {
+        const collapsed = state.collapsed.has(group.key)
+        const rows = collapsed ? '' : group.peers.map(renderPeer).join('')
+        return `<div class="peer-group" role="group" aria-label="${esc(group.label)}">
+          <button class="group-header" type="button" data-act="group" data-group="${group.key}" aria-expanded="${!collapsed}">
+            <span class="group-chev" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+            <span>${esc(group.label)} · ${group.peers.length}</span>
+          </button>
+          ${rows}
+        </div>`
+      })
+      .join('')
+    return `<section class="people" aria-label="People">
+      <div class="people-caption">Who's online · ${onlineCount()} online</div>
+      <div class="people-controls">
+        <input class="filter-input" data-filter-input type="search" placeholder="Filter peers…" aria-label="Filter peers" value="${esc(state.query)}" />
+        <div class="chips">${chipHtml}</div>
+      </div>
+      <p class="filter-hint">kind filter, not presence · ⌘K focuses the filter</p>
+      <div class="peer-groups" role="list">${groupHtml}</div>
+    </section>`
+  }
+
+  const renderCards = (): string => {
+    // Ascending spool order; the `new` rule sits directly before the first unread row.
+    const messages = scopedMessages().slice().sort((a, b) => a.seq - b.seq)
+    if (messages.length === 0) return '<p class="spool-empty">No messages in this scope.</p>'
+    let newRuleDue = messages.some(isMessageUnread)
+    const parts: string[] = []
+    for (const message of messages) {
+      const unread = isMessageUnread(message)
+      if (newRuleDue && unread) {
+        parts.push('<div class="new-rule" role="separator"><span>new</span></div>')
+        newRuleDue = false
+      }
+      const sender = (message.from ?? message.fromName ?? '').trim()
+      const body = (message.body ?? '').trim()
+      const subject = (message.subject ?? '').trim()
+      const title = subject !== '' ? subject : excerpt(body)
+      const senderLabel = sender === '' ? 'unknown sender' : `@${stableName(sender)}`
+      parts.push(`<article class="card${unread ? ' unread' : ''}" data-inbox-seq="${message.seq}">
+        <div class="card-meta">
+          <span class="sender">${esc(senderLabel)}</span>
+          <span class="asserted">(asserted)</span>
+          <span class="seq">#${message.seq}</span>
+          ${unread ? '<span class="unread-pill">unread</span>' : ''}
+        </div>
+        <p class="card-subject">${esc(title)}</p>
+        ${body === '' ? '' : `<p class="card-body">${esc(body)}</p>`}
+      </article>`)
+    }
+    return parts.join('')
+  }
+
+  const renderInbox = (): string => {
+    const spool = spoolState()
+    const snapshot = state.inbox
+    const messages = inboxMessages()
+    const scoped = scopedMessages()
+    const unread = messages.filter(isMessageUnread).length
+    const lastSeq = snapshot?.lastSeq ?? 0
+    const scopeChip =
+      state.scope?.kind === 'sender'
+        ? `<div class="scope-row"><button class="scope-chip" type="button" data-act="scope-clear">from @${esc(stableName(state.scope.value))} <span aria-hidden="true">✕</span></button><span class="scope-count">${scoped.length} of ${messages.length} shown</span><span class="scope-hint">Esc clears</span></div>`
+        : ''
+    const refreshButton =
+      '<button class="refresh" type="button" data-act="refresh" aria-label="Refresh spool">↻</button>'
+    const notes: string[] = []
+    if (spool === 'UNAVAILABLE') {
+      notes.push('<p class="spool-empty">VClaw Inbox unavailable — connect /vclaw to receive messages.</p>')
+    }
+    if (spool === 'CACHED') {
+      notes.push('<p class="retention">older entries may be gone after rotation</p>')
+    }
+    if (snapshot?.warning !== undefined && snapshot.warning !== '') {
+      notes.push(`<p class="retention">${esc(snapshot.warning)}</p>`)
+    }
+    if (snapshot?.expiredThrough !== undefined) {
+      notes.push(`<p class="retention">entries through seq ${snapshot.expiredThrough} are no longer retained</p>`)
+    }
+    if (spool === 'CACHED') {
+      notes.push('<p class="cached-note">cached spool stays readable · sending is closed</p>')
+    }
+    return `<section class="inbox" aria-label="VClaw Inbox">
+      <div class="inbox-header">
+        <span class="inbox-title">VClaw Inbox</span>
+        <span class="spool-state ${spool.toLowerCase()}">${spool}</span>
+        <span class="inbox-counts">${messages.length} messages · ${unread} unread · last seq ${lastSeq}</span>
+        ${refreshButton}
+      </div>
+      ${scopeChip}
+      <div class="cards" aria-live="polite">${spool === 'UNAVAILABLE' ? '' : renderCards()}</div>
+      ${notes.join('')}
+    </section>`
+  }
+
+  const renderPreview = (): string => {
+    const preview = state.preview
+    if (preview === null) return ''
+    const bytes = new TextEncoder().encode(preview.prompt).length
+    const canSend =
+      preview.roomId !== null && !state.sending && peopleVisible() && spoolState() !== 'CACHED'
+    const target = preview.roomId === null ? 'no room joined' : roomLabel(preview.roomId)
+    return `<div class="preview" role="dialog" aria-label="Share preview">
+      <div class="preview-head"><span>Share Show · @${esc(stableName(preview.peer.handle))}</span><button class="preview-close" type="button" data-act="cancel" aria-label="Close preview">✕</button></div>
+      <p class="preview-label">prompt (room data)</p>
+      <p class="preview-prompt">${esc(preview.prompt)}</p>
+      <p class="preview-meta">${bytes} bytes · target ${esc(target)}</p>
+      <p class="preview-warning">readable by members · replayable · not revocable</p>
+      <div class="preview-actions">
+        <button class="cancel" type="button" data-act="cancel">Cancel</button>
+        <button class="send" type="button" data-act="send"${canSend ? '' : ' disabled'}>Send</button>
+      </div>
+    </div>`
+  }
+
+  const renderFooter = (current: Mode): string => {
+    const online = onlineCount()
+    const refreshed =
+      state.fetchedAt === 0 ? 'refreshed —' : `refreshed ${Math.max(0, Math.round((Date.now() - state.fetchedAt) / 1000))}s ago`
+    const door = state.meta?.webDoorUrl ?? WEB_DOOR
+    return `<footer class="pane-footer">
+      <span class="roster-status">roster · ${current === 'signed-out' || current === 'degraded' || current === 'offline' ? 0 : online} online · ${refreshed}</span>
+      <a class="web-door" href="${esc(door)}" target="_blank" rel="noopener noreferrer" data-act="open-client">Open full client ↗</a>
+      <span class="web-door-note">web client at arc.vclawhub.com · not embedded</span>
+    </footer>`
+  }
+
+  const renderSignedOut = (): string =>
+    `${renderHeader('signed-out')}
+     <div class="banner" role="status">Roster and inbox are unavailable until you sign in.</div>
+     ${renderFooter('signed-out')}`
+
+  const render = (): void => {
+    if (destroyed) return
+    const current = mode()
+    let body: string
+    if (current === 'signed-out') {
+      body = renderSignedOut()
+    } else {
+      const banner =
+        current === 'degraded'
+          ? '<div class="banner" role="status">Roster unavailable — connect /vclaw</div>'
+          : ''
+      const people = peopleVisible() ? renderPeople() : ''
+      body = `${renderHeader(current)}${banner}${renderRooms(current)}${people}${renderInbox()}${renderPreview()}${renderFooter(current)}`
+    }
+    root.innerHTML = `<div class="people-pane mode-${current}">${body}</div>`
+    root.dataset.mode = current
+    if (state.notice !== null) {
+      const notice = root.querySelector('.people-pane')
+      notice?.insertAdjacentHTML('beforeend', `<p class="notice">${esc(state.notice)}</p>`)
+    }
+    if (focusFilter) {
+      focusFilter = false
+      const input = root.querySelector<HTMLInputElement>('[data-filter-input]')
+      if (input !== null) {
+        input.focus()
+        const end = input.value.length
+        input.setSelectionRange(end, end)
+      }
+    } else if (pendingFocusPeer !== null) {
+      const peer = pendingFocusPeer
+      pendingFocusPeer = null
+      const row = root.querySelector<HTMLElement>(`[data-peer="${peer}"]`)
+      row?.focus()
+    }
+  }
+
+  root.addEventListener('click', onClick)
+  root.addEventListener('input', onInput)
+  document.addEventListener('keydown', onKeyDown)
+
+  render()
+
+  return {
+    refresh,
+    destroy(): void {
+      destroyed = true
+      root.removeEventListener('click', onClick)
+      root.removeEventListener('input', onInput)
+      document.removeEventListener('keydown', onKeyDown)
+      root.innerHTML = ''
+      delete root.dataset.mode
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Standalone bootstrap (the loopback bundle mounts itself)            */
+/* ------------------------------------------------------------------ */
+
+async function readSameOrigin(path: string): Promise<unknown> {
+  const runtime = globalThis as typeof globalThis & { fetch?: typeof fetch }
+  const fetchFn = runtime.fetch
+  if (typeof fetchFn !== 'function') throw new Error('fetch unavailable')
+  const response = await fetchFn(path, {
+    credentials: 'same-origin',
+    headers: { accept: 'application/json' },
+  })
+  if (!response.ok) throw new Error(`${path} → ${response.status}`)
+  if (response.status === 204) return undefined
+  return response.json()
+}
+
+function autoMount(): void {
+  if (typeof document === 'undefined') return
+  const root = document.getElementById('root')
+  if (root === null || root.dataset.peopleMounted !== undefined) return
+  root.dataset.peopleMounted = '1'
+  const ui = createPeopleUi(root, {
+    fetchJson: readSameOrigin,
+    openExternal(url: string): void {
+      window.open(url, '_blank', 'noopener')
+    },
+  })
+  void ui.refresh()
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autoMount, { once: true })
+  else autoMount()
+}

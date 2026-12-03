@@ -1,0 +1,115 @@
+/**
+ * S2 — composes the S0 hardened listener with the S1 rooms routes into the
+ * People UI server the Electron pane opens (`bootUrl`).
+ *
+ * The listener stays generic: this module owns the asset table, the static
+ * `/api/people/meta` route, and the single read of the built bundle. No boot
+ * secret is ever written into the served HTML/JS/CSS — the token lives only
+ * in the boot URL fragment and the cookie is HttpOnly.
+ */
+
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  PEOPLE_UI_ASSETS,
+  PEOPLE_UI_META_ROUTE,
+  PEOPLE_WEB_DOOR_URL,
+  type PeopleUiMeta,
+  type PeopleUiServer,
+  type PeopleUiServerOptions,
+} from './people-ui-contract'
+import {
+  startPeopleLoopbackServer,
+  type PeopleApiRequest,
+  type PeopleApiResponse,
+  type PeopleLoopbackAsset,
+  type PeopleLoopbackOptions,
+  type PeopleLoopbackServer,
+} from './loopback-server'
+import { createRoomsApiHandler, type RoomsBackend } from './rooms-routes'
+import { createInboxApiHandler, type InboxReader } from './inbox-routes'
+
+export type StartPeopleUiServerOptions = PeopleUiServerOptions & {
+  /** The S1 seam; absent ⇒ rooms are `off` and only `/api/people/meta` answers. */
+  rooms?: RoomsBackend
+  /** The VClaw spool seam; absent ⇒ `/api/inbox*` falls through to 404. */
+  inbox?: InboxReader
+  /** Shown in the pane footer; `0.0.0` when the caller has nothing better. */
+  version?: string
+}
+
+type LoopbackFactory = (options: PeopleLoopbackOptions) => Promise<PeopleLoopbackServer>
+
+async function readAsset(assetDir: string, file: string): Promise<string> {
+  const path = join(assetDir, file)
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'read failed'
+    throw new Error(`People UI asset missing: ${path} (${reason})`)
+  }
+}
+
+function metaFor(rooms: RoomsBackend | undefined, version: string): PeopleUiMeta {
+  const snapshot = rooms?.snapshot()
+  const meta: PeopleUiMeta = {
+    version,
+    rooms: snapshot?.state ?? 'off',
+    webDoorUrl: PEOPLE_WEB_DOOR_URL,
+  }
+  if (snapshot?.degraded !== undefined) meta.degraded = snapshot.degraded
+  return meta
+}
+
+/**
+ * Boots the loopback listener and resolves once it is accepting connections.
+ * Rejects when a required bundle file is unreadable.
+ */
+export async function startPeopleUiServer(options: StartPeopleUiServerOptions): Promise<PeopleUiServer> {
+  const version = options.version ?? '0.0.0'
+  const [indexHtml, js, css] = await Promise.all([
+    readAsset(options.assetDir, PEOPLE_UI_ASSETS.index),
+    readAsset(options.assetDir, PEOPLE_UI_ASSETS.js),
+    readAsset(options.assetDir, PEOPLE_UI_ASSETS.css),
+  ])
+
+  const assets: Record<string, PeopleLoopbackAsset> = {
+    '/': { body: indexHtml, contentType: 'text/html; charset=utf-8' },
+    [`/${PEOPLE_UI_ASSETS.js}`]: { body: js, contentType: 'text/javascript; charset=utf-8' },
+    [`/${PEOPLE_UI_ASSETS.css}`]: { body: css, contentType: 'text/css; charset=utf-8' },
+  }
+
+  const roomsHandler = options.rooms === undefined ? undefined : createRoomsApiHandler(options.rooms)
+  const inboxHandler = options.inbox === undefined ? undefined : createInboxApiHandler(options.inbox)
+  const fallbackHandler = options.apiHandler ?? roomsHandler
+
+  const onApiRequest = async (request: PeopleApiRequest): Promise<PeopleApiResponse> => {
+    const queryAt = request.pathname.indexOf('?')
+    const pathname = queryAt === -1 ? request.pathname : request.pathname.slice(0, queryAt)
+    if (request.method === 'GET' && pathname === PEOPLE_UI_META_ROUTE) {
+      return { status: 200, json: metaFor(options.rooms, version) }
+    }
+    // The spool routes own `/api/inbox` and everything below it. With no inbox
+    // seam the fallback handler answers (404), so an absent spool never looks live.
+    if (inboxHandler !== undefined && (pathname === '/api/inbox' || pathname.startsWith('/api/inbox/'))) {
+      return inboxHandler({ method: request.method, pathname: request.pathname, body: request.body })
+    }
+    if (fallbackHandler === undefined) {
+      return { status: 404, json: { error: 'not found' } }
+    }
+    return fallbackHandler({ method: request.method, pathname: request.pathname, body: request.body })
+  }
+
+  const factory: LoopbackFactory = options.serverFactory ?? startPeopleLoopbackServer
+  const server = await factory({ bootstrapHtml: indexHtml, assets, onApiRequest })
+
+  let closePromise: Promise<void> | undefined
+  return {
+    port: server.port,
+    bootUrl: server.bootUrl,
+    close(): Promise<void> {
+      closePromise ??= server.close()
+      return closePromise
+    },
+  }
+}

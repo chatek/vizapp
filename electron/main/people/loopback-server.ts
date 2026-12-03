@@ -89,9 +89,20 @@ export interface PeopleApiResponse {
   json?: unknown
 }
 
+export interface PeopleLoopbackAsset {
+  body: string
+  contentType: string
+}
+
 export interface PeopleLoopbackOptions {
   /** Replaces the embedded bootstrap page. Must be self-contained HTML. */
   bootstrapHtml?: string
+  /**
+   * Unauthenticated static assets served on exact paths (`/app.js`, `/`, …).
+   * When supplied, a non-`/api/*` path that is neither an asset nor the
+   * bootstrap page is a 404 instead of falling through to the auth gate.
+   */
+  assets?: Record<string, PeopleLoopbackAsset>
   /** POST body cap in bytes. Default 1 MiB. */
   maxBodyBytes?: number
   /** Request-target length cap. Default 2048. */
@@ -250,6 +261,24 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
       return
     }
 
+    // Static assets (unauthenticated): exact-path lookup, GET only. The
+    // bundle is generated at build time and contains no boot secrets.
+    const asset = options.assets?.[pathname]
+    if (asset !== undefined) {
+      if (req.method !== 'GET') {
+        statusResponse(res, 405, { error: 'method not allowed' })
+        return
+      }
+      res.writeHead(200, {
+        'content-type': asset.contentType,
+        'content-length': String(Buffer.byteLength(asset.body)),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff'
+      })
+      res.end(asset.body)
+      return
+    }
+
     // The one static, unauthenticated asset. No Origin requirement: plain
     // navigations and prefetched loads carry none.
     if (pathname === BOOTSTRAP_PATH) {
@@ -263,6 +292,19 @@ export function startPeopleLoopbackServer(options: PeopleLoopbackOptions = {}): 
         'x-content-type-options': 'nosniff'
       })
       res.end(bootstrapHtml)
+      return
+    }
+
+    // With a static asset tree configured, unknown non-API paths are 404s
+    // (a missing bundle file), not auth failures. `/api/*` and the exchange
+    // keep their existing gates.
+    if (
+      options.assets !== undefined &&
+      pathname !== EXCHANGE_PATH &&
+      pathname !== '/api' &&
+      !pathname.startsWith('/api/')
+    ) {
+      statusResponse(res, 404, { error: 'not found' })
       return
     }
 
