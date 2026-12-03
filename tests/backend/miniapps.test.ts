@@ -108,6 +108,21 @@ describe('miniappRoots', () => {
   })
 })
 
+describe('miniappRoots user override', () => {
+  it('uses VIZMASTER_MINIAPP_DIR in place of the home layout, and the home layout when it is blank', () => {
+    const home = tempDir()
+    const configured = tempDir()
+    writeMiniApp(configured, 'configured', manifest('configured'))
+
+    const overridden = miniappRoots({ home, env: { VIZMASTER_MINIAPP_DIR: ` ${configured} ` } })
+    expect(overridden).toEqual([{ scope: 'user', root: configured }])
+    expect(resolveMiniApp('configured', overridden)).toMatchObject({ name: 'configured', scope: 'user', root: configured })
+
+    mkdirSync(userRoot(home), { recursive: true })
+    expect(miniappRoots({ home, env: { VIZMASTER_MINIAPP_DIR: '   ' } })).toEqual([{ scope: 'user', root: userRoot(home) }])
+  })
+})
+
 describe('listMiniApps metadata', () => {
   it('exposes kind and title only when they are strings', () => {
     const root = tempDir()

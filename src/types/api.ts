@@ -101,7 +101,7 @@ export interface VizshowShowsSnapshot {
   latest: VizshowShow | null
 }
 
-/** What the renderer knows about the vizshow surface: the latest build and the server's port. */
+/** What the renderer knows about the vizshow surface: the ready builds and the server's port. */
 /** Per-session resolution: a finished build, an unfinished/broken one, or no build at all. */
 export type VizshowSessionStatus = 'done' | 'incomplete' | 'broken' | 'missing'
 export type VizshowSessionResult =

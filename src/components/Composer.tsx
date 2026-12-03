@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, ChevronDown, Clock3, Command, Edit3, Gauge, ImageIcon, LoaderCircle, MessageCirclePlus, Mic, Paperclip, Plus, Sparkles, Square, SquareTerminal, Trash2, X, Zap } from 'lucide-react'
+import { ArrowUp, AtSign, ChevronDown, Clock3, Command, Edit3, Gauge, ImageIcon, LoaderCircle, MessageCirclePlus, Mic, Paperclip, Plus, Sparkles, Square, SquareTerminal, Trash2, Users, X, Zap } from 'lucide-react'
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type {
@@ -6,6 +6,7 @@ import type {
   CheckoutAction,
   CheckoutCatalog,
   HarnessId,
+  InspectorTab,
   MessageEnterAction,
   PrimeContextUsage,
   PrimeModelDescriptor,
@@ -38,7 +39,7 @@ import { formatVizParams } from '@/lib/prompt-viz'
 import { useComposerImages } from '@/hooks/useComposerImages'
 import { useDictation } from '@/hooks/useDictation'
 import { usePromptSuggestions } from '@/hooks/usePromptSuggestions'
-import { IconButton, SelectControl } from './ui'
+import { BrowserGlobe, IconButton, SelectControl } from './ui'
 import { ExecutingModelChip, type ExecutingModelChipProps } from './ExecutingModelChip'
 import { ModelPicker } from './ModelPicker'
 import { CheckoutPicker } from './CheckoutPicker'
@@ -105,6 +106,12 @@ interface ComposerProps {
   extensionWidgets?: ExtensionUiWidgetRequest[]
   /** Stable per-workspace key; without it the composer keeps no draft of its own. */
   draftKey?: string
+  /** Whether the inspector pane is currently visible, for the Browser/People pills. */
+  inspectorVisible?: boolean
+  /** The inspector tab currently shown, if any. */
+  inspectorTab?: InspectorTab
+  /** Opens the inspector on a tab, showing it when hidden. */
+  onOpenInspector?(tab: InspectorTab): void
 }
 
 const commands = [
@@ -198,6 +205,9 @@ export const Composer = memo(function Composer({
   onClearTerminalSelection = noop,
   extensionWidgets = EMPTY_WIDGETS,
   draftKey,
+  inspectorVisible = false,
+  inspectorTab,
+  onOpenInspector,
 }: ComposerProps) {
   const [value, setValue] = useState(() => (draftKey ? readComposerDraft(draftKey)?.text : undefined) ?? takeComposerDraft())
   const [menu, setMenu] = useState<'add' | 'mention' | 'command' | 'suggest' | null>(null)
@@ -961,6 +971,24 @@ export const Composer = memo(function Composer({
               </button>
             ) : null}
             <CheckoutPicker catalog={checkoutCatalog} fallbackLabel={checkoutLabel} loading={checkoutsLoading} onExecute={onExecuteCheckout} />
+            <button
+              type="button"
+              className={`fast-mode-toggle ${inspectorVisible && inspectorTab === 'browser' ? 'is-active' : ''}`}
+              aria-pressed={inspectorVisible && inspectorTab === 'browser'}
+              title="Show the Browser inspector"
+              onClick={() => onOpenInspector?.('browser')}
+            >
+              <BrowserGlobe size={12} /> <span className="fast-mode-toggle__label">Browser</span>
+            </button>
+            <button
+              type="button"
+              className={`fast-mode-toggle ${inspectorVisible && inspectorTab === 'people' ? 'is-active' : ''}`}
+              aria-pressed={inspectorVisible && inspectorTab === 'people'}
+              title="Show the People inspector"
+              onClick={() => onOpenInspector?.('people')}
+            >
+              <Users size={12} /> <span className="fast-mode-toggle__label">People</span>
+            </button>
           </div>
           <div className="composer__actions">
             {dictation.state === 'connecting' || dictation.state === 'recording' ? <button type="button" className="context-usage-dial context-usage-dial--cancel" aria-label="Cancel dictation" title="Cancel dictation" onClick={dictation.cancel}><X size={14} /></button> : <span

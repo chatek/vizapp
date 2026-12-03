@@ -253,6 +253,7 @@ export class VizshowService {
   #watcher: FSWatcher | null = null
   #latest: VizshowBuild | null = null
   #builds: VizshowBuild[] = []
+  #signature = '[]'
   #readdir: (path: string) => string[]
   #readFile: (path: string) => string
   #identityProvider: () => VizshowIdentity
@@ -310,11 +311,19 @@ export class VizshowService {
   start(): void {
     if (this.#stopped || this.#watcher) return
     this.#scan()
+    this.#ensureWatching()
+  }
+
+  /**
+   * Establishes the parent watch. The parent may not exist at startup (the payload creates
+   * it), so every later scan/`urlFor` retries instead of degrading to a cold rescan forever.
+   */
+  #ensureWatching(): void {
+    if (this.#stopped || this.#watcher) return
     const parent = resolve(this.root, '..')
     try {
       this.#watcher = watch(parent, { persistent: false }, () => { this.#scheduleScan() })
     } catch {
-      // The parent may not exist yet; the affordance's own `latest()` call rescans.
       this.#watcher = null
     }
   }
@@ -341,11 +350,14 @@ export class VizshowService {
     } catch {
       return []
     }
-    const entries: VizshowScanEntry[] = []
+    const byId = new Map<string, VizshowScanEntry>()
     for (const name of names) {
       const staging = name.startsWith(STAGING_PREFIX)
       const id = staging ? name.slice(STAGING_PREFIX.length) : name
       if (!isBuildId(id)) continue
+      // A real directory and its staging sibling are one build: the real directory wins,
+      // and staging is reported only while there is no real directory for that id.
+      if (staging && byId.has(id)) continue
       const directory = join(this.root, name)
       let mtime: string
       try {
@@ -358,7 +370,7 @@ export class VizshowService {
       try {
         raw = JSON.parse(this.#readFile(join(directory, 'BUILD.json')))
       } catch {
-        entries.push({
+        byId.set(id, {
           id,
           status: staging ? 'incomplete' : 'broken',
           createdAt: mtime,
@@ -373,11 +385,11 @@ export class VizshowService {
         manifest = null
       }
       if (!manifest) {
-        entries.push({ id, status: 'broken', createdAt: mtime, detail: 'BUILD.json does not satisfy the contract' })
+        byId.set(id, { id, status: 'broken', createdAt: mtime, detail: 'BUILD.json does not satisfy the contract' })
         continue
       }
       const consistent = manifestIdMatchesDir(manifest, id) && entryResolvesInside(directory, manifest.entry)
-      entries.push({
+      byId.set(id, {
         id,
         status: manifest.status === BUILD_STATUS_DONE && consistent && !staging ? 'done' : 'incomplete',
         prompt: manifest.prompt,
@@ -387,7 +399,7 @@ export class VizshowService {
           : consistent ? undefined : 'manifest id/entry does not match the directory',
       })
     }
-    return entries.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || right.id.localeCompare(left.id))
+    return [...byId.values()].sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || right.id.localeCompare(left.id))
   }
 
   /** Url for the generated status page of a build that is not servable (or of none at all). */
@@ -433,10 +445,17 @@ export class VizshowService {
       builds.push(manifest)
     }
     const sorted = builds.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || right.id.localeCompare(left.id))
-    const changed = sorted.length !== this.#builds.length || sorted[0]?.id !== this.#latest?.id
+    // Notify on ANY observable field, not just the count or newest id: a re-prompt can
+    // rewrite the status/prompt/entry of an id in place without changing either of those.
+    const signature = JSON.stringify(sorted.map((build) => [build.id, build.status, build.createdAt ?? '', build.prompt ?? '', build.entry]))
+    const changed = signature !== this.#signature
+    this.#signature = signature
     this.#builds = sorted
     this.#latest = sorted[0] ?? null
     if (changed) this.#emit()
+    // The parent may have appeared since startup; retry the watch here so later builds
+    // are not left to cold rescans.
+    this.#ensureWatching()
   }
 
   /**

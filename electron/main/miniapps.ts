@@ -45,10 +45,15 @@ function readManifest(root: MiniAppRoot, name: string): Record<string, unknown> 
 /**
  * The roots installed packages are read from, highest precedence first: the user's own
  * directory, then the copy shipped with the app (when that directory exists).
+ *
+ * The user root is `VIZMASTER_MINIAPP_DIR` when set (trimmed), else the shared layout's
+ * `~/.vizmaster/miniapps`. `options.home` only supplies the fallback home directory, and
+ * `options.env` defaults to `process.env` so tests can isolate the override.
  */
-export function miniappRoots(options: { home?: string; bundled?: string } = {}): MiniAppRoot[] {
+export function miniappRoots(options: { home?: string; bundled?: string; env?: NodeJS.ProcessEnv } = {}): MiniAppRoot[] {
   const roots: MiniAppRoot[] = []
-  const userRoot = join(options.home ?? homedir(), '.vizmaster', 'miniapps')
+  const configured = (options.env ?? process.env).VIZMASTER_MINIAPP_DIR?.trim()
+  const userRoot = configured ? configured : join(options.home ?? homedir(), '.vizmaster', 'miniapps')
   if (isDirectory(userRoot)) roots.push({ scope: 'user', root: userRoot })
   if (options.bundled !== undefined && isDirectory(options.bundled)) {
     roots.push({ scope: 'bundled', root: options.bundled })

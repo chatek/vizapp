@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -98,6 +98,25 @@ describe('packaged smoke marker validation', () => {
     expect(() => launcher.parseReadinessMarker(JSON.stringify({ ...valid, version: '' }))).toThrow('application version')
     expect(() => launcher.parseReadinessMarker(JSON.stringify({ ...valid, url: 'app/index.html' }))).toThrow('invalid renderer URL')
     expect(() => launcher.parseReadinessMarker(JSON.stringify({ ...valid, version: 'v'.repeat(launcher.MAX_MARKER_BYTES) }))).toThrow('exceeds')
+  })
+})
+
+describe('packaged desktop surfaces', () => {
+  it('ships the bundled MiniApps into packaged resources', () => {
+    const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { build: { extraResources: unknown[] } }
+    expect(pkg.build.extraResources).toContainEqual({ from: 'assets/miniapps', to: 'miniapps' })
+    expect(existsSync(resolve('assets/miniapps/viz-math/miniapp.json'))).toBe(true)
+  })
+
+  it('serves the MiniApp listing, per-name static files, and the build shell from the loopback table', () => {
+    const service = readFileSync(resolve('electron/main/vizshow-service.ts'), 'utf8')
+    // `/miniapps` redirects to the listing, `/miniapps/<name>/<file>` serves one package.
+    expect(service).toContain("pathname === '/miniapps'")
+    expect(service).toContain("pathname === '/miniapps/'")
+    expect(service).toContain('/^\\/miniapps\\/([^/]+)\\/(.*)$/')
+    // `/<build-id>/` answers with the local shell for a servable build.
+    expect(service).toContain('/^\\/([^/]+)\\/?$/')
+    expect(service).toContain('isBuildId(buildMatch[1])')
   })
 })
 

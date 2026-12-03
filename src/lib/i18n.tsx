@@ -7,6 +7,7 @@ type MessageValues = Record<string, string | number>
 const englishCatalog = {
   'common.reload': 'Reload VizMaster',
   'nav.projects': 'Projects',
+  'nav.vizshows': 'VizShows',
   'nav.activity': 'Activity',
   'nav.scheduled': 'Scheduled',
   'nav.capabilities': 'Capabilities',
@@ -83,6 +84,7 @@ export type ResolvedLocale = 'en' | 'zh-CN'
 
 const simplifiedChineseCatalog: Partial<Record<MessageKey, Message>> = {
   'nav.projects': '项目',
+  'nav.vizshows': '视效秀',
   'nav.activity': '动态',
   'nav.scheduled': '定时任务',
   'nav.capabilities': '功能',
