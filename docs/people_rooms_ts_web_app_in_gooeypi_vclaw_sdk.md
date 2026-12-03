@@ -20,9 +20,9 @@
 | Area | v1.0.0 said | v2.0.0 rules |
 |---|---|---|
 | Room plane | Ergo IRCv3 is the live room client; NATS is secondary | **NATS is canonical** (`@vclawhub/agent` ArcClient). Ergo is a projection (TARGET) |
-| Sharing | Registry broker attaches the prompt | **One ARC frame** with `annotation.share` + **`sig2`** (required); `registryId` is a pointer |
+| Sharing | Registry broker attaches the prompt | **One ARC frame** with `annotation.share` + **`sig2`** (required); pinned SDK 2.5.0 has no `sig2`, so prompt shares are refused and show-reference shares ship pointer-only |
 | Logic owner | A new web app builds its own People surface | **OMP extension owns** roster/consent/spool/rooms/scheduler/delegation; Electron is chrome + native dialogs |
-| Click-to-stream | IRCv3 `CHATHISTORY` into the viewport | NATS `subscribe/replay` into a `custom_message` with `excludeFromContext` (seam TARGET) |
+| Click-to-stream | IRCv3 `CHATHISTORY` into the viewport | NATS `subscribe/replay` into a `custom_message` with `excludeFromContext` (FLAG-OFF; extension host is the target) |
 | Peer share | Direct room/peer `PRIVMSG` | **Room-only v1**; DM rooms deferred until membership authority exists |
 | Loopback auth | Bearer token in the URL | One-time fragment → `HttpOnly` cookie bound to `Origin` + per-boot nonce |
 | Packaging | "100% yes" for JSR | Plausible, **unverified**; loader test is a gate (S0-C) |
@@ -116,8 +116,9 @@ Focusing a room projects a bounded backlog (`subscribe` + `replay` from the read
 into the upper viewport as custom entries.
 
 - Entries are `custom_message` records with `excludeFromContext: true`. The omp concept is
-  SHIPPED; the **extension append path and the renderer's `vclaw_room` whitelist are
-  TARGET** — until both land the projection cannot render.
+  SHIPPED; the renderer whitelist **landed** (`sessions/transcript.ts`, transcript
+  messages) and the focus seam is `VIZMASTER_PEOPLE_FOCUS_SOCKET` — both FLAG-OFF, hosted
+  in main. The extension-hosted append is the B3 target.
 - The projection never triggers a completion and never enters compaction.
 - **Composer.** `Send to room` = zero-LLM `ArcClient.send`. `Ask omp` = explicit intent;
   room context enters the next turn inside `<untrusted_peer_context>`
@@ -140,15 +141,25 @@ tags, client id              (annotation total ≤ 16384 bytes, enforced pre-pub
 sig + sig2                   (both required for prompt-bearing frames)
 ```
 
+**Pinned reality (measured 2026-12-03, SDK 2.5.0).** `ShareAnnotation.prompt` is
+schema-required and the pinned SDK exposes no `sig2`. Therefore **no legal prompt
+annotation can be built**: the gate refuses prompt shares with `prompt_requires_sig2`, and
+a show-reference share ships as a **plain frame with a pointer tag**
+(`+arc.tikoly.com/ref`) — a pointer, never a proof. When the SDK owner ships `sig2`, the
+same gate builds the annotation above; until then the UI must not offer a prompt share the
+seam would refuse (the sharing policy exposes `sig2`, `promptShares`, `roomOnly`).
+
 - **`sig2` (RULED, required).** Over
   `v2|class|room|from|text|ts|id|sha256(canonical(annotation))|sha256(canonical(tags))`.
   v1 `sig` covers only `class|room|from|text|ts|id`; it does **not** bind the prompt.
-  Consumers expose `frameVerified` and `annotationVerified` separately. Without `sig2`, an
-  annotation-bearing frame renders **"sender verified · prompt unsigned"** and only the show
-  reference may ship. Never a prompt on transport-only trust.
-- **Preview (two-step).** The prompt is shown verbatim with size, target room and the
-  retention warning: readable by members · replayable from history · not revocable. Send is
-  explicit; palette or keyboard cannot bypass it.
+  Consumers expose `frameVerified` and `annotationVerified` separately;
+  `annotationVerified` is true only when a `sig2` verifies. An annotation-bearing frame
+  without it renders **"sender verified · prompt unsigned"**. Never a prompt on
+  transport-only trust.
+- **Preview (two-step).** When `promptShares` is true, the prompt is shown verbatim with
+  size, target room and the retention warning: readable by members · replayable from
+  history · not revocable. Send is explicit; palette or keyboard cannot bypass it. With
+  `promptShares: false`, the preview offers the show reference only and names the gate.
 - **Received.** Two-line attribution, `frameVerified`/`annotationVerified`,
   `registryId` as a pointer (not proof), Compile VizShow / Open in /play — never auto-runs.
   Unsigned frames render unverified.
@@ -228,8 +239,8 @@ plan; this is the PRD-level sequence.
 | Phase | Goal | Exit |
 |---|---|---|
 | S0 | Confirm contracts + prove seams | `sig2` contract note; transcript-append spike; loopback cookie threat note; loader test (if JSR) |
-| S1 | ARC seam in the extension | rooms/join/send/replay/members/presence; `frameVerified`/`annotationVerified`; flags; two-client test |
-| S2 | Pane v1 (extension-owned) | rooms tree + roster + spool; four states; keyboard/a11y parity; Electron unchanged |
+| S1 | ARC seam (target: extension) | rooms/join/send/replay/members/presence; `frameVerified`/`annotationVerified`; flags; two-client test |
+| S2 | Pane v1 (target: extension-owned) | rooms tree + roster + spool; four states; keyboard/a11y parity; Electron unchanged |
 | S3 | Click-to-stream | `vclaw_room` entries excluded from context; composer modes; no leak on room switch |
 | S4 | ARC-native sharing | `sig2` enforced; room-only; preview verbatim; tamper test; no prompt without `sig2` |
 | S5 | Scheduler + index | dry-run, caps, pause-all; signed announce; local index in 2 s; zero model calls |
@@ -238,6 +249,23 @@ plan; this is the PRD-level sequence.
 
 The Ergo bridge is a later phase after S6; it adds `PRIVMSG`/`TAGMSG` projection and
 cross-device `MARKREAD` without changing the canonical plane.
+
+**Implementation status (measured 2026-12-03).** S1–S4 have landed in the VizApp submodule
+behind `VIZMASTER_ROOMS` (default off), with backend tests:
+
+| Phase | State | Where |
+|---|---|---|
+| S1 ARC seam | FLAG-OFF | `electron/main/people/rooms-service.ts`, `rooms-routes.ts`, `rooms-contract.ts` |
+| S2 pane v1 | FLAG-OFF | `people/src/ui`, `people/dist/ui`, `electron/main/people/ui-server.ts` |
+| S3 click-to-stream | FLAG-OFF | `focus-contract.ts`, `sessions/transcript.ts`, transcript messages |
+| S4 sharing | FLAG-OFF | `share-frame.ts` — prompt refused (`prompt_requires_sig2`), pointer-only frames, verdict split |
+| S5 scheduler | TARGET | no rule engine in the tree |
+| S6 delegation | TARGET | no policy store or room tools in the tree |
+
+**Ownership divergence (open).** The current seam is hosted in **Electron main**, while B3
+targets the **OMP extension**. Until the seam moves (or B3 is amended), the layer stays
+FLAG-OFF, not SHIPPED; the invariant in §2 remains the target architecture, not a claim
+about today's code.
 
 ## 7 · Packaging (JSR) — plausible, unverified
 
@@ -267,6 +295,8 @@ versioned with the SDK. Do not claim installability before the loader test passe
 3. **`sig2` contract** — field name and canonical bytes confirmed with the SDK owner; the
    ruling requires coverage, the exact encoding is a contract detail.
 4. **DM slice** — schedule after S6; requires membership authority, not a naming convention.
+5. **Hosting migration** — move the S1–S4 seam from `electron/main/people` into the OMP
+   extension (B3 target), or amend B3; until decided the code stays FLAG-OFF.
 
 ## 9 · Evidence
 
@@ -277,7 +307,11 @@ versioned with the SDK. Do not claim installability before the loader test passe
   `annotation.share`, `sig`, consumer `seq`, local `verified`); vendored bundle SHA-256
   `bcf24c5d…`.
 - omp context seam: `custom_message` + `excludeFromContext`
-  (`vendors/oh-my-pi/packages/agent`); renderer whitelist gap at
-  `VizApp/electron/main/sessions/transcript.ts:330-365`.
+  (`vendors/oh-my-pi/packages/agent`); the renderer whitelist for room entries **landed**
+  in `VizApp/electron/main/sessions/transcript.ts` (previously a three-type gap at
+  `:330-365`).
+- Current implementation (FLAG-OFF): `VizApp/electron/main/people/*` (seam, routes,
+  share gate, UI server), `VizApp/people/src/ui` + `people/dist/ui` (pane), and the backend
+  tests `tests/backend/people-*.test.ts` (`VIZMASTER_ROOMS=1` required).
 - Native People contract: nine-state CTA map, identity gate, binary presence, spool state
   machine (`VizApp/src/components/inspector/PeoplePanel.tsx`; ruling 2026-11-30).
