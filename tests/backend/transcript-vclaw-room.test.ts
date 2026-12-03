@@ -58,6 +58,42 @@ describe('vclaw_room custom_message rows', () => {
     expect(transcript.some((message) => message.kind === 'vclaw_room')).toBe(false)
   })
 
+  it('carries verdicts and share metadata from the frame details', async () => {
+    const transcript = await readTranscript(
+      writeSession([
+        roomEntry({
+          details: {
+            room: 'vcc-viz',
+            from: 'alice',
+            kind: 'human',
+            seq: 44,
+            frameVerified: true,
+            annotationVerified: false,
+            share: { hasPrompt: true, promptBytes: 12, registryId: '01M5KWV60WXJS93067E7MYVZ7P', outputRef: 'vizshow:01M5', hasSig2: false },
+          },
+        }),
+      ]),
+      false
+    )
+    const row = transcript.find((message) => message.kind === 'vclaw_room')
+    expect(row?.room).toMatchObject({
+      frameVerified: true,
+      annotationVerified: false,
+      share: { hasPrompt: true, promptBytes: 12, registryId: '01M5KWV60WXJS93067E7MYVZ7P', outputRef: 'vizshow:01M5', hasSig2: false },
+    })
+  })
+
+  it('drops malformed share metadata without throwing', async () => {
+    const transcript = await readTranscript(
+      writeSession([
+        roomEntry({ details: { room: 'vcc-viz', from: 'alice', kind: 'human', seq: 1, share: { hasPrompt: 'yes', promptBytes: 'NaN', registryId: 7 } } }),
+      ]),
+      false
+    )
+    const row = transcript.find((message) => message.kind === 'vclaw_room')
+    expect(row?.room?.share).toEqual({ hasPrompt: false, promptBytes: 0, hasSig2: false })
+  })
+
   it('degrades unknown kinds and absent details without throwing', async () => {
     const transcript = await readTranscript(
       writeSession([roomEntry({ details: { room: 'vcc-viz', from: 'bob', kind: 'robot', seq: Number.NaN } })]),

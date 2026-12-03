@@ -222,6 +222,7 @@ describe('people ui server', () => {
       version: VERSION,
       rooms: 'live',
       webDoorUrl: PEOPLE_WEB_DOOR_URL,
+      sharing: { sig2: false, promptShares: false, roomOnly: true },
     })
   })
 
@@ -235,6 +236,7 @@ describe('people ui server', () => {
       rooms: 'degraded',
       degraded: '/state/rooms.json unreadable',
       webDoorUrl: PEOPLE_WEB_DOOR_URL,
+      sharing: { sig2: false, promptShares: false, roomOnly: true },
     })
   })
 
@@ -248,6 +250,7 @@ describe('people ui server', () => {
         version: VERSION,
         rooms: 'off',
         webDoorUrl: PEOPLE_WEB_DOOR_URL,
+        sharing: { sig2: false, promptShares: false, roomOnly: true },
       })
     }
   })

@@ -45,6 +45,8 @@ export interface RoomLineView {
   ts: string
   /** `sig` verified against the sender's roster nkey. Never on the wire. */
   frameVerified: boolean
+  /** Share pointer metadata derived from the frame (annotation or ref tag). */
+  share?: { hasPrompt: boolean; promptBytes: number; registryId?: string; hasSig2: boolean }
   /**
    * Annotation verdict, split from the frame verdict:
    * - `null` — the frame carries no annotation (verdict not applicable)
@@ -84,7 +86,15 @@ export interface RoomAuditLine {
   hasAnnotation: boolean
   frameId?: string
   /** Typed refusal code when the send was refused (never a silent drop). */
-  refusal?: 'unauthorized' | 'room_not_joined' | 'annotation_too_large' | 'text_too_large' | 'invalid_annotation'
+  refusal?:
+    | 'unauthorized'
+    | 'room_not_joined'
+    | 'annotation_too_large'
+    | 'text_too_large'
+    | 'invalid_annotation'
+    | 'prompt_requires_sig2'
+    | 'prompt_too_large'
+    | 'registry_id_invalid'
 }
 
 /** Bounds enforced pre-publish (matches the SDK's own share guards). */
@@ -115,7 +125,8 @@ export const ROOM_API = {
 export interface RoomSendRequest {
   text: string
   class?: RoomLineClass
-  annotation?: { kind: 'share'; prompt: string; output?: { ref: string }; registryId?: string }
+  /** `prompt` absent ⇒ pointer-only frame (allowed without sig2, RULED). */
+  annotation?: { kind: 'share'; prompt?: string; output?: { ref: string }; registryId?: string }
   tags?: Record<string, string>
 }
 
@@ -153,7 +164,7 @@ export function checkBounds(input: RoomSendRequest): RoomAuditLine['refusal'] | 
   if (utf8Bytes(input.text) > ROOM_LIMITS.textMaxBytes) return 'text_too_large'
   if (input.annotation !== undefined) {
     if (input.annotation.kind !== 'share') return 'invalid_annotation'
-    if (utf8Bytes(input.annotation.prompt) > ROOM_LIMITS.promptMaxBytes) return 'annotation_too_large'
+    if (input.annotation.prompt !== undefined && utf8Bytes(input.annotation.prompt) > ROOM_LIMITS.promptMaxBytes) return 'prompt_too_large'
     if (utf8Bytes(JSON.stringify(input.annotation)) > ROOM_LIMITS.annotationMaxBytes) return 'annotation_too_large'
   }
   return null

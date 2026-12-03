@@ -118,7 +118,12 @@ function validateSendBody(body: unknown): SendValidation {
       if (ANNOTATION_KEYS[key] !== true) return { ok: false, error: 'invalid_annotation' }
     }
     if (raw.kind !== 'share') return { ok: false, error: 'invalid_annotation' }
-    if (typeof raw.prompt !== 'string') return { ok: false, error: 'invalid_annotation' }
+    // S4: a pointer-only annotation is legal (no sig2 ⇒ no prompt may ship);
+    // the seam's share gate enforces prompt/size/sig2 rules, not this parser.
+    if ('prompt' in raw && typeof raw.prompt !== 'string') return { ok: false, error: 'invalid_annotation' }
+    if (!('prompt' in raw) && !('output' in raw) && !('registryId' in raw)) {
+      return { ok: false, error: 'invalid_annotation' }
+    }
 
     let output: { ref: string } | undefined
     if ('output' in raw) {
@@ -138,7 +143,7 @@ function validateSendBody(body: unknown): SendValidation {
 
     annotation = {
       kind: 'share',
-      prompt: raw.prompt,
+      ...('prompt' in raw ? { prompt: raw.prompt as string } : {}),
       ...(output === undefined ? {} : { output }),
       ...(registryId === undefined ? {} : { registryId }),
     }

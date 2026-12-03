@@ -274,19 +274,76 @@ export const SteerReadMarker = memo(function SteerReadMarker({ message }: { mess
   return <div className="message message--steer-read" role="status"><span>{messageText(message)}</span></div>
 })
 
-/** Display-only room-stream row (People & Rooms S3): never a prompt, never sent. */
-export const RoomStreamRow = memo(function RoomStreamRow({ message }: { message: TranscriptMessage }) {
+/** Display-only room-stream row (People & Rooms S3/S4): never a prompt, never sent. */
+export const RoomStreamRow = memo(function RoomStreamRow({
+  message,
+  onAction,
+}: {
+  message: TranscriptMessage
+  onAction?: (action: 'compile' | 'open') => void
+}) {
   const room = message.room
   const kindLabel = room?.kind === 'agent' ? 'agent' : room?.kind === 'human' ? 'human' : 'peer'
   const who = room?.from ? `@${room.from}` : 'unknown sender'
   const where = room?.roomId ? `#${room.roomId}` : '#room'
   const seq = room?.seq === undefined ? '' : ` · #${room.seq}`
+  const share = room?.share
+  // The split verdict: the frame's own `sig` is separate from the annotation's
+  // `sig2`. An annotation present without a verified sig2 is "prompt unsigned".
+  const verdicts = room?.frameVerified === undefined && room?.annotationVerified === undefined
+    ? null
+    : {
+        frame: room?.frameVerified === true ? 'sender verified' : 'sender unverified',
+        annotation: room?.annotationVerified === null || room?.annotationVerified === undefined
+          ? null
+          : room.annotationVerified
+            ? 'prompt signed'
+            : 'prompt unsigned',
+      }
   return (
     <div className="message message--room-stream" role="note" aria-label={`${where} ${who} ${kindLabel}`}>
       <span className="message--room-stream__meta">
         {where} · <span className="message--room-stream__who">{who}</span> ({kindLabel}){seq}
       </span>
       <span className="message--room-stream__text">{messageText(message)}</span>
+      {share === undefined ? null : (
+        <div className="room-share-card" data-share-card>
+          <p className="room-share-card__verdicts">
+            {verdicts === null ? null : (
+              <>
+                <span className="room-share-card__frame">{verdicts.frame}</span>
+                {verdicts.annotation === null ? null : <span className="room-share-card__annotation"> · {verdicts.annotation}</span>}
+              </>
+            )}
+            {share.hasPrompt ? <span className="room-share-card__size"> · prompt · {share.promptBytes} B</span> : <span className="room-share-card__size"> · show reference</span>}
+          </p>
+          {share.registryId === undefined ? null : (
+            <p className="room-share-card__pointer" title="a pointer, never a proof">ref <span className="room-share-card__ref">{share.registryId}</span></p>
+          )}
+          <div className="room-share-card__actions">
+            <button
+              type="button"
+              className="room-share-card__action"
+              data-action="compile"
+              disabled={share.outputRef === undefined}
+              title={share.outputRef === undefined ? 'open a show first' : undefined}
+              onClick={() => onAction?.('compile')}
+            >
+              Compile VizShow
+            </button>
+            <button
+              type="button"
+              className="room-share-card__action"
+              data-action="open"
+              disabled={share.outputRef === undefined}
+              title={share.outputRef === undefined ? 'open a show first' : undefined}
+              onClick={() => onAction?.('open')}
+            >
+              Open in /play
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 })

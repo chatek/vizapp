@@ -54,6 +54,19 @@ export interface PeopleUiMeta {
   degraded?: string
   /** Deep link to the web client; the pane never embeds it. */
   webDoorUrl: string
+  /**
+   * What the sharing gate currently permits (RULED 2026-12-03: `sig2` is
+   * mandatory for prompt-bearing frames; DM rooms are deferred). The UI reads
+   * this so it can never offer a prompt share the seam would refuse.
+   */
+  sharing: {
+    /** Whether the SDK exposes `sig2` (pinned 2.5.0 does NOT). */
+    sig2: boolean
+    /** Prompt-bearing shares allowed ⇒ requires `sig2`. */
+    promptShares: boolean
+    /** Room-only v1: no DM target exists. */
+    roomOnly: true
+  }
 }
 
 /** The web door (Obby) target — deep link only. */

@@ -73,6 +73,8 @@ interface State {
   scope: Scope
   collapsed: Set<string>
   preview: PreviewState | null
+  /** Show id being shared (query `?show=`); sharing requires one. */
+  showId: string | null
   sending: boolean
   notice: string | null
   /** Local read overlay for spool rows (renderer-only; never persisted). */
@@ -243,6 +245,14 @@ export function createPeopleUi(
     scope: null,
     collapsed: new Set<string>(),
     preview: null,
+    showId: (() => {
+      try {
+        const raw = new URLSearchParams(location.search).get('show')
+        return raw !== null && /^[A-Za-z0-9._-]{1,64}$/.test(raw) ? raw : null
+      } catch {
+        return null
+      }
+    })(),
     sending: false,
     notice: null,
     spoolRead: new Set<number>(),
@@ -542,17 +552,29 @@ export function createPeopleUi(
     }
   }
 
+  /** RULED: prompt shares need sig2; any missing meta fails closed. */
+  const promptSharesAllowed = (): boolean => state.meta?.sharing?.promptShares === true
+
   const sendPreview = async (): Promise<void> => {
     const preview = state.preview
     if (preview === null || preview.roomId === null || state.sending) return
     if (!peopleVisible()) return
+    if (state.showId === null) return
     state.sending = true
     render()
-    const body: RoomSendRequest = {
-      text: `VizShow share for @${stableName(preview.peer.handle)}`,
-      class: 'notice',
-      annotation: { kind: 'share', prompt: preview.prompt },
-    }
+    // Pointer-only when sig2 is absent: a plain frame plus the ref tag (the
+    // SDK's annotation schema requires a prompt, so no annotation may ship).
+    const body: RoomSendRequest = promptSharesAllowed()
+      ? {
+          text: `VizShow share for @${stableName(preview.peer.handle)}`,
+          class: 'notice',
+          annotation: { kind: 'share', prompt: preview.prompt, output: { ref: `vizshow:${state.showId}` } },
+        }
+      : {
+          text: `show reference ${state.showId} for @${stableName(preview.peer.handle)}`,
+          class: 'notice',
+          annotation: { kind: 'share', output: { ref: `vizshow:${state.showId}` } },
+        }
     try {
       await postJson(ROUTE.send(preview.roomId), body)
       state.preview = null
@@ -913,19 +935,30 @@ export function createPeopleUi(
   const renderPreview = (): string => {
     const preview = state.preview
     if (preview === null) return ''
+    const withPrompt = promptSharesAllowed()
     const bytes = new TextEncoder().encode(preview.prompt).length
     const canSend =
-      preview.roomId !== null && !state.sending && peopleVisible() && spoolState() !== 'CACHED'
+      preview.roomId !== null &&
+      state.showId !== null &&
+      !state.sending &&
+      peopleVisible() &&
+      spoolState() !== 'CACHED'
     const target = preview.roomId === null ? 'no room joined' : roomLabel(preview.roomId)
+    const sendTitle = state.showId === null ? 'open a show first' : undefined
+    const body = withPrompt
+      ? `<p class="preview-label">prompt (room data)</p>
+      <textarea class="preview-prompt-input" data-act="prompt-input" rows="3" aria-label="Prompt to share">${esc(preview.prompt)}</textarea>
+      <p class="preview-meta">${bytes} / 8192 B · target ${esc(target)}</p>
+      <p class="preview-warning">readable by members · replayable · not revocable</p>`
+      : `<p class="preview-note" role="note">Prompt sharing requires sig2 — not available yet. This share sends a show reference only.</p>
+      <p class="preview-meta">reference ${state.showId === null ? '—' : esc(state.showId)} · target ${esc(target)}</p>
+      <p class="preview-warning">readable by members · replayable · not revocable</p>`
     return `<div class="preview" role="dialog" aria-label="Share preview">
       <div class="preview-head"><span>Share Show · @${esc(stableName(preview.peer.handle))}</span><button class="preview-close" type="button" data-act="cancel" aria-label="Close preview">✕</button></div>
-      <p class="preview-label">prompt (room data)</p>
-      <p class="preview-prompt">${esc(preview.prompt)}</p>
-      <p class="preview-meta">${bytes} bytes · target ${esc(target)}</p>
-      <p class="preview-warning">readable by members · replayable · not revocable</p>
+      ${body}
       <div class="preview-actions">
         <button class="cancel" type="button" data-act="cancel">Cancel</button>
-        <button class="send" type="button" data-act="send"${canSend ? '' : ' disabled'}>Send</button>
+        <button class="send" type="button" data-act="send"${sendTitle === undefined ? '' : ` title="${sendTitle}"`}${canSend ? '' : ' disabled'}>Send</button>
       </div>
     </div>`
   }

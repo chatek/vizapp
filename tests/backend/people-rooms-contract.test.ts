@@ -45,7 +45,7 @@ describe('checkBounds — pre-publish limits', () => {
 
   it('refuses a prompt over 8192 bytes even under the annotation ceiling', () => {
     const annotation = { kind: 'share' as const, prompt: 'p'.repeat(ROOM_LIMITS.promptMaxBytes + 1) }
-    expect(checkBounds(req({ annotation }))).toBe('annotation_too_large')
+    expect(checkBounds(req({ annotation }))).toBe('prompt_too_large')
   })
 
   it('refuses a whole annotation over the 16384-byte ceiling', () => {

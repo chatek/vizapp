@@ -183,3 +183,15 @@
 .goal-message__chevron { flex: 0 0 auto; margin-left: auto; color: var(--annotation); }
 .goal-message__content { padding: 11px 13px 12px 37px; border-top: 1px solid color-mix(in srgb, var(--annotation) 22%, var(--border)); background: color-mix(in srgb, var(--annotation) 5%, var(--canvas)); }
 .goal-message__content .prose { margin: 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; }
+
+/* Received share card (S4): split verdicts, pointer, explicit actions. */
+.room-share-card { flex: 1 1 100%; margin-top: 6px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+.room-share-card__verdicts { margin: 0; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10.5px; color: var(--text-tertiary); }
+.room-share-card__frame { color: var(--text-secondary); }
+.room-share-card__annotation { color: var(--warning); }
+.room-share-card__pointer { margin: 3px 0 0; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10.5px; color: var(--text-tertiary); }
+.room-share-card__ref { color: var(--text-secondary); }
+.room-share-card__actions { display: flex; gap: 6px; margin-top: 7px; }
+.room-share-card__action { min-height: 28px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--text); font-size: 11.5px; cursor: pointer; }
+.room-share-card__action:disabled { color: var(--text-tertiary); cursor: not-allowed; }
+.room-share-card__action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

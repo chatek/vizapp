@@ -32,6 +32,55 @@ const message = (over: Partial<TranscriptMessage> = {}): TranscriptMessage => ({
   ...over,
 })
 
+describe('received share card (S4)', () => {
+  const shareMsg = (over: Partial<NonNullable<TranscriptMessage['room']>> = {}, shareOver: Partial<NonNullable<NonNullable<TranscriptMessage['room']>['share']>> = {}): TranscriptMessage => message({
+    room: {
+      roomId: 'vcc-viz', from: 'alice', kind: 'human', seq: 44,
+      frameVerified: true, annotationVerified: false,
+      share: { hasPrompt: true, promptBytes: 12, registryId: '01M5', outputRef: 'vizshow:01M5', hasSig2: false, ...shareOver },
+      ...over,
+    },
+  })
+
+  it('splits the verdicts and reads "prompt unsigned" for an unsigned annotation', () => {
+    act(() => root.render(<RoomStreamRow message={shareMsg()} />))
+    const card = container.querySelector('[data-share-card]')
+    expect(card).not.toBeNull()
+    expect(card?.textContent).toContain('sender verified')
+    expect(card?.textContent).toContain('prompt unsigned')
+    expect(card?.textContent).toContain('prompt · 12 B')
+    expect(card?.textContent).toContain('01M5')
+  })
+
+  it('reads "prompt signed" only for a verified annotation and "show reference" without a prompt', () => {
+    act(() => root.render(<RoomStreamRow message={shareMsg({ annotationVerified: true }, { hasPrompt: false, promptBytes: 0 })} />))
+    const card = container.querySelector('[data-share-card]')
+    expect(card?.textContent).toContain('sender verified')
+    expect(card?.textContent).not.toContain('prompt unsigned')
+    expect(card?.textContent).toContain('show reference')
+  })
+
+  it('requires an explicit click; nothing fires on mount', () => {
+    const calls: string[] = []
+    act(() => root.render(<RoomStreamRow message={shareMsg()} onAction={(a) => calls.push(a)} />))
+    expect(calls).toEqual([])
+    const compile = container.querySelector('[data-action="compile"]')
+    const open = container.querySelector('[data-action="open"]')
+    act(() => { (compile as HTMLButtonElement).click() })
+    act(() => { (open as HTMLButtonElement).click() })
+    expect(calls).toEqual(['compile', 'open'])
+  })
+
+  it('disables both actions without an output ref, with the ruled title', () => {
+    act(() => root.render(<RoomStreamRow message={shareMsg({}, { outputRef: undefined })} />))
+    for (const action of ['compile', 'open']) {
+      const button = container.querySelector(`[data-action="${action}"]`) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.getAttribute('title')).toBe('open a show first')
+    }
+  })
+})
+
 describe('RoomStreamRow', () => {
   it('renders room, sender, kind and seq around the text', () => {
     act(() => root.render(<RoomStreamRow message={message()} />))

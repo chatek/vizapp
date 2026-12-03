@@ -207,13 +207,13 @@ describe('rooms routes — send body validation', () => {
     ['oversized text', { text: 'x'.repeat(4097) }, 'text_too_large'],
     ['bad class', { text: 'hi', class: 'shout' }, 'invalid_body'],
     ['non-share annotation', { text: 'hi', annotation: { kind: 'msg', prompt: 'p' } }, 'invalid_annotation'],
-    ['annotation without prompt', { text: 'hi', annotation: { kind: 'share' } }, 'invalid_annotation'],
+    ['empty annotation', { text: 'hi', annotation: { kind: 'share' } }, 'invalid_annotation'],
     ['annotation unknown key', { text: 'hi', annotation: { kind: 'share', prompt: 'p', extra: 1 } }, 'invalid_annotation'],
     ['output unknown key', { text: 'hi', annotation: { kind: 'share', prompt: 'p', output: { ref: 'r', x: 1 } } }, 'invalid_annotation'],
     [
       'prompt over ceiling',
       { text: 'hi', annotation: { kind: 'share', prompt: 'p'.repeat(8193) } },
-      'annotation_too_large',
+      'prompt_too_large',
     ],
     [
       'whole annotation over ceiling',

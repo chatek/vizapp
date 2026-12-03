@@ -79,6 +79,9 @@ function metaFor(rooms: RoomsBackend | undefined, version: string): PeopleUiMeta
     version,
     rooms: snapshot?.state ?? 'off',
     webDoorUrl: PEOPLE_WEB_DOOR_URL,
+    // RULED 2026-12-03: sig2 is mandatory for prompt-bearing frames; the pinned
+    // SDK has none, so only show-reference shares ship. DM rooms are deferred.
+    sharing: { sig2: false, promptShares: false, roomOnly: true },
   }
   if (snapshot?.degraded !== undefined) meta.degraded = snapshot.degraded
   return meta

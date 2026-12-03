@@ -201,6 +201,59 @@ describe('S1 rooms: two real clients on a throwaway JetStream broker', () => {
     })}`)
   }, 40_000)
 
+  it('S4 share: prompt refused without sig2; a show-reference ships as a pointer frame and replays in order', async (testContext) => {
+    if (broker === null) testContext.skip(brokerRefusal ?? 'broker unavailable')
+    const room = 'vcc-s4-share'
+    const homeA = await writeIdentityHome('s4-a', 'alice@example.test')
+    const homeB = await writeIdentityHome('s4-b', 'bob@example.test')
+    const capturedA: { client: ArcClient | null } = { client: null }
+    const capturedB: { client: ArcClient | null } = { client: null }
+    const serviceA = await startRoomsService({ flag: '1', homeDir: homeA, createClient: clientFactory(capturedA) })
+    const serviceB = await startRoomsService({ flag: '1', homeDir: homeB, createClient: clientFactory(capturedB) })
+    services.push(serviceA, serviceB)
+    await serviceA.join(room)
+    await serviceB.join(room)
+
+    // 1. A prompt share is refused by the gate, with the typed code, and
+    // publishes nothing (B's line list stays empty for a bounded wait).
+    await expect(
+      serviceA.send(room, { class: 'notice', text: 'share', annotation: { kind: 'share', prompt: 'do-not-send-sentinel' } }),
+    ).rejects.toMatchObject({ code: 'prompt_requires_sig2' })
+    await delay(600)
+    expect(serviceB.snapshot().lines[room] ?? []).toEqual([])
+    // The refusal is audited with its code (never a silent drop).
+    expect(serviceA.auditLines().some((line) => line.refusal === 'prompt_requires_sig2')).toBe(true)
+
+    // 2. A show-reference share (pointer only, no prompt) ships as a plain
+    // frame; the pointer survives in the ref tag and the projection exposes it
+    // with hasPrompt:false and no sig2.
+    const pointer = 'vizshow:01M5KWV60WXJS93067E7MYVZ7P'
+    await serviceA.send(room, { class: 'notice', text: 'show reference', annotation: { kind: 'share', output: { ref: pointer } } })
+    const linesB = await waitUntil(
+      () => serviceB.snapshot().lines[room] ?? [],
+      (lines) => lines.length >= 1,
+      10_000,
+      () => `B never saw the share; snapshot=${JSON.stringify(serviceB.snapshot())}`,
+    )
+    const shareLine = linesB[0]
+    expect(shareLine?.text).toBe('show reference')
+    expect(shareLine?.share).toMatchObject({ hasPrompt: false, promptBytes: 0, registryId: pointer, hasSig2: false })
+    expect(shareLine?.annotationVerified).toBeNull()
+    // The refused prompt text never reaches the room projection.
+    expect(JSON.stringify(linesB)).not.toContain('do-not-send-sentinel')
+
+    // 3. Ordered replay from 0 on B returns the share in seq order.
+    const replay = serviceB.replay(room, 0)
+    expect(replay.lines.map((line) => line.text)).toEqual(['show reference'])
+    expect(replay.lines.map((line) => line.seq)).toEqual([shareLine?.seq])
+
+    // 4. Text boundary: 8191-byte text frame accepted (the ceiling is 4096 for
+    //    text; assert the refusal above it instead of silently truncating).
+    await expect(serviceA.send(room, { class: 'msg', text: 'x'.repeat(4097) })).rejects.toMatchObject({ code: 'text_too_large' })
+
+    console.info(`[s4-share] ${JSON.stringify({ shareSeq: shareLine?.seq, share: shareLine?.share, replay: replay.lines.map((line) => line.text) })}`)
+  }, 40_000)
+
   it('flag off: snapshot is off and no client is created', async () => {
     let created = 0
     const createClient: RoomsClientFactory = () => {

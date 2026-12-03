@@ -338,12 +338,34 @@ async function readTranscriptWithDialect(dialect: TranscriptDialect, filePath: s
         const roomKind = details?.kind === 'human' || details?.kind === 'agent' ? details.kind : 'unknown'
         const seq = typeof details?.seq === 'number' && Number.isFinite(details.seq) ? details.seq : undefined
         const roomTimestamp = typeof entry.timestamp === 'string' ? boundedString(entry.timestamp, 128) : undefined
+        const frameVerified = typeof details?.frameVerified === 'boolean' ? details.frameVerified : undefined
+        const annotationVerified = details?.annotationVerified === null || typeof details?.annotationVerified === 'boolean'
+          ? details.annotationVerified
+          : undefined
+        const rawShare = isRecord(details?.share) ? details.share : undefined
+        const share = rawShare === undefined
+          ? undefined
+          : {
+              hasPrompt: rawShare.hasPrompt === true,
+              promptBytes: typeof rawShare.promptBytes === 'number' && Number.isFinite(rawShare.promptBytes) ? rawShare.promptBytes : 0,
+              ...(typeof rawShare.registryId === 'string' ? { registryId: boundedString(rawShare.registryId, 200) } : {}),
+              ...(typeof rawShare.outputRef === 'string' ? { outputRef: boundedString(rawShare.outputRef, 200) } : {}),
+              hasSig2: rawShare.hasSig2 === true,
+            }
         transcript.push({
           id: safeId,
           role: 'system',
           kind: 'vclaw_room',
           timestamp: roomTimestamp,
-          room: { roomId, from: sender, kind: roomKind, seq },
+          room: {
+            roomId,
+            from: sender,
+            kind: roomKind,
+            seq,
+            ...(frameVerified !== undefined ? { frameVerified } : {}),
+            ...(annotationVerified !== undefined ? { annotationVerified } : {}),
+            ...(share !== undefined ? { share } : {}),
+          },
           parts: [{ type: 'text', text: boundedString(textFromContent(entry.content), MAX_PART_TEXT_CHARS) }],
         })
         activeAssistant = undefined

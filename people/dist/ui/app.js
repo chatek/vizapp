@@ -135,6 +135,14 @@ function createPeopleUi(root, deps) {
     scope: null,
     collapsed: /* @__PURE__ */ new Set(),
     preview: null,
+    showId: (() => {
+      try {
+        const raw = new URLSearchParams(location.search).get("show");
+        return raw !== null && /^[A-Za-z0-9._-]{1,64}$/.test(raw) ? raw : null;
+      } catch {
+        return null;
+      }
+    })(),
     sending: false,
     notice: null,
     spoolRead: /* @__PURE__ */ new Set(),
@@ -381,16 +389,22 @@ function createPeopleUi(root, deps) {
       render();
     }
   };
+  const promptSharesAllowed = () => state.meta?.sharing?.promptShares === true;
   const sendPreview = async () => {
     const preview = state.preview;
     if (preview === null || preview.roomId === null || state.sending) return;
     if (!peopleVisible()) return;
+    if (state.showId === null) return;
     state.sending = true;
     render();
-    const body = {
+    const body = promptSharesAllowed() ? {
       text: `VizShow share for @${stableName(preview.peer.handle)}`,
       class: "notice",
-      annotation: { kind: "share", prompt: preview.prompt }
+      annotation: { kind: "share", prompt: preview.prompt, output: { ref: `vizshow:${state.showId}` } }
+    } : {
+      text: `show reference ${state.showId} for @${stableName(preview.peer.handle)}`,
+      class: "notice",
+      annotation: { kind: "share", output: { ref: `vizshow:${state.showId}` } }
     };
     try {
       await postJson(ROUTE.send(preview.roomId), body);
@@ -696,18 +710,23 @@ function createPeopleUi(root, deps) {
   const renderPreview = () => {
     const preview = state.preview;
     if (preview === null) return "";
+    const withPrompt = promptSharesAllowed();
     const bytes = new TextEncoder().encode(preview.prompt).length;
-    const canSend = preview.roomId !== null && !state.sending && peopleVisible() && spoolState() !== "CACHED";
+    const canSend = preview.roomId !== null && state.showId !== null && !state.sending && peopleVisible() && spoolState() !== "CACHED";
     const target = preview.roomId === null ? "no room joined" : roomLabel(preview.roomId);
+    const sendTitle = state.showId === null ? "open a show first" : void 0;
+    const body = withPrompt ? `<p class="preview-label">prompt (room data)</p>
+      <textarea class="preview-prompt-input" data-act="prompt-input" rows="3" aria-label="Prompt to share">${esc(preview.prompt)}</textarea>
+      <p class="preview-meta">${bytes} / 8192 B \xB7 target ${esc(target)}</p>
+      <p class="preview-warning">readable by members \xB7 replayable \xB7 not revocable</p>` : `<p class="preview-note" role="note">Prompt sharing requires sig2 \u2014 not available yet. This share sends a show reference only.</p>
+      <p class="preview-meta">reference ${state.showId === null ? "\u2014" : esc(state.showId)} \xB7 target ${esc(target)}</p>
+      <p class="preview-warning">readable by members \xB7 replayable \xB7 not revocable</p>`;
     return `<div class="preview" role="dialog" aria-label="Share preview">
       <div class="preview-head"><span>Share Show \xB7 @${esc(stableName(preview.peer.handle))}</span><button class="preview-close" type="button" data-act="cancel" aria-label="Close preview">\u2715</button></div>
-      <p class="preview-label">prompt (room data)</p>
-      <p class="preview-prompt">${esc(preview.prompt)}</p>
-      <p class="preview-meta">${bytes} bytes \xB7 target ${esc(target)}</p>
-      <p class="preview-warning">readable by members \xB7 replayable \xB7 not revocable</p>
+      ${body}
       <div class="preview-actions">
         <button class="cancel" type="button" data-act="cancel">Cancel</button>
-        <button class="send" type="button" data-act="send"${canSend ? "" : " disabled"}>Send</button>
+        <button class="send" type="button" data-act="send"${sendTitle === void 0 ? "" : ` title="${sendTitle}"`}${canSend ? "" : " disabled"}>Send</button>
       </div>
     </div>`;
   };

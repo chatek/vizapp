@@ -47,6 +47,18 @@ export interface FocusFramePayload {
   ts: string
   frameVerified: boolean
   annotationVerified: boolean | null
+  /**
+   * Present when the frame carries an `annotation.share`: enough to render the
+   * received card (prompt present/size, pointer id) without re-sending bytes.
+   */
+  share?: {
+    hasPrompt: boolean
+    promptBytes: number
+    registryId?: string
+    outputRef?: string
+    /** Whether the sender's frame carried `sig2` at all. */
+    hasSig2: boolean
+  }
 }
 
 /**

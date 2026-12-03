@@ -57,6 +57,7 @@ import {
   type RoomView,
   type RosterSnapshot,
 } from './rooms-contract'
+import { PINNED_SHARE_POLICY, planShare } from './share-frame'
 
 /** The flag is opt-IN: only the literal `1` enables the seam. */
 export const ROOMS_FLAG = 'VIZMASTER_ROOMS'
@@ -324,18 +325,33 @@ class ArcRoomsService implements RoomsService {
     }
     if (!this.rooms.get(id)?.joined) refuse('room_not_joined')
 
+    // RULED 2026-12-03: the share gate decides annotation vs plain frame.
+    // Prompt shares are refused without sig2 (never silently stripped);
+    // show-reference shares ship as a plain frame with the pointer tag.
+    const share = input.annotation === undefined
+      ? undefined
+      : planShare(
+          {
+            ...(input.annotation.prompt !== undefined ? { prompt: input.annotation.prompt } : {}),
+            ...(input.annotation.registryId !== undefined ? { registryId: input.annotation.registryId } : {}),
+            ...(input.annotation.output !== undefined ? { outputRef: input.annotation.output.ref } : {}),
+          },
+          PINNED_SHARE_POLICY,
+          this.identity?.name ?? 'human',
+        )
+    if (share !== undefined && !share.ok) refuse(share.refusal)
+    const annotation = share?.ok ? share.plan.annotation : undefined
+    const tags = share?.ok ? { ...share.plan.tags, ...(input.tags ?? {}) } : input.tags
+    // Bounds after the gate: a prompt without sig2 is refused for that reason,
+    // not misreported as a size problem.
     const refusal = checkBounds(input)
     if (refusal !== null && refusal !== undefined) refuse(refusal)
-
-    const annotation = input.annotation === undefined
-      ? undefined
-      : toShareAnnotation(input.annotation, this.identity)
     try {
       const result = await client.send(id, {
         class: sdkFrameClass(lineClass),
         text: input.text,
         ...(annotation !== undefined ? { annotation } : {}),
-        ...(input.tags !== undefined ? { tags: input.tags } : {}),
+        ...(tags !== undefined ? { tags } : {}),
       })
       this.audit.push({ ...base, frameId: result.id })
       return { frameId: result.id }
@@ -630,12 +646,30 @@ function sdkFrameClass(lineClass: RoomLineClass): RoomFrameClass {
   return lineClass
 }
 
+const REF_TAG = '+arc.tikoly.com/ref'
+
+function projectShare(frame: FrameWithSig2): RoomLineView['share'] {
+  const annotation = frame.annotation
+  if (annotation !== undefined) {
+    return {
+      hasPrompt: true,
+      promptBytes: utf8Bytes(annotation.prompt),
+      ...(annotation.registryId !== undefined ? { registryId: annotation.registryId } : {}),
+      hasSig2: frame.sig2Verified === true,
+    }
+  }
+  const ref = frame.tags?.[REF_TAG]
+  if (ref === undefined) return undefined
+  return { hasPrompt: false, promptBytes: 0, registryId: ref, hasSig2: false }
+}
+
 function projectFrame(roomId: string, frame: FrameWithSig2): RoomLineView {
   const verdicts = verdictsFor({
     annotation: frame.annotation,
     verified: frame.verified,
     sig2Verified: frame.sig2Verified,
   })
+  const share = projectShare(frame)
   return {
     seq: frame.seq,
     roomId,
@@ -643,29 +677,11 @@ function projectFrame(roomId: string, frame: FrameWithSig2): RoomLineView {
     kind: frame.from.endsWith('-h') ? 'human' : 'agent',
     text: boundedText(frame.text, ROOM_LIMITS.textMaxBytes),
     ts: frame.ts,
+    ...(share !== undefined ? { share } : {}),
     ...verdicts,
   }
 }
 
-function toShareAnnotation(
-  input: NonNullable<RoomSendRequest['annotation']>,
-  identity: HumanIdentity | null,
-): ShareAnnotation {
-  const annotation: ShareAnnotation = {
-    kind: 'share',
-    prompt: input.prompt,
-    provenance: {
-      agent: 'vizmaster',
-      owner: identity?.name ?? 'human',
-      verified: false,
-    },
-  }
-  if (input.output !== undefined) {
-    annotation.output = { ref: parseRef(input.output.ref) }
-  }
-  if (input.registryId !== undefined) annotation.registryId = input.registryId
-  return annotation
-}
 
 const REF_SCHEME = /^(vizshow|build|poster):(.+)$/
 

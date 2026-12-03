@@ -99,7 +99,7 @@ function fixture(overrides: Partial<Fixture> = {}): Fixture {
   return {
     rooms: roomsSnapshot(),
     roster: rosterSnapshot(),
-    meta: { version: '0.0.1', rooms: 'live', webDoorUrl: 'https://arc.vclawhub.com' },
+    meta: { version: '0.0.1', rooms: 'live', webDoorUrl: 'https://arc.vclawhub.com', sharing: { sig2: false, promptShares: false, roomOnly: true } },
     inbox: inboxSnapshot(),
     ...overrides,
   }
@@ -181,7 +181,7 @@ describe('People & Rooms parity', () => {
       fixture({
         rooms: roomsSnapshot({ state: 'off', rooms: [], lines: {} }),
         roster: rosterSnapshot({ state: 'off', peers: [] }),
-        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com' },
+        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com', sharing: { sig2: false, promptShares: false, roomOnly: true } },
       })
     )
     expect(signedOut.root.querySelector('.count-pill')).toBeNull()
@@ -321,7 +321,7 @@ describe('People & Rooms parity', () => {
       fixture({
         rooms: roomsSnapshot({ state: 'off', rooms: [], lines: {} }),
         roster: rosterSnapshot({ state: 'off', peers: [] }),
-        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com' },
+        meta: { version: '0.0.1', rooms: 'off', webDoorUrl: 'https://arc.vclawhub.com', sharing: { sig2: false, promptShares: false, roomOnly: true } },
       })
     )
     expect(text(root.querySelector('.banner'))).toBe('Roster and inbox are unavailable until you sign in.')
@@ -334,7 +334,7 @@ describe('People & Rooms parity', () => {
     const { root } = await render(
       fixture({
         roster: rosterSnapshot({ state: 'degraded', degraded: 'roster key missing' }),
-        meta: { version: '0.0.1', rooms: 'degraded', degraded: 'roster key missing', webDoorUrl: 'https://arc.vclawhub.com' },
+        meta: { version: '0.0.1', rooms: 'degraded', degraded: 'roster key missing', webDoorUrl: 'https://arc.vclawhub.com', sharing: { sig2: false, promptShares: false, roomOnly: true } },
         inbox: inboxSnapshot({ state: 'cached' }),
       })
     )
@@ -380,32 +380,92 @@ describe('People & Rooms parity', () => {
     expect(openExternal).toHaveBeenCalledWith('https://arc.vclawhub.com')
   })
 
-  it('preview is two-step: opening sends nothing, Send posts the room annotation exactly once', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ frameId: 'f1' }) }))
-    vi.stubGlobal('fetch', fetchMock)
-    const { root } = await render(fixture())
+  it('S4: without sig2 the preview is show-reference only — no prompt input, annotation carries no prompt', async () => {
+    window.history.replaceState(null, '', '/?show=01M5KWV60WXJS93067E7MYVZ7P')
+    try {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ frameId: 'f1' }) }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { root } = await render(fixture())
 
-    click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
-    const preview = root.querySelector('.preview')
-    expect(preview).not.toBeNull()
-    expect(text(preview)).toContain('readable by members · replayable · not revocable')
-    expect(text(preview)).toContain('prompt (room data)')
-    expect(text(preview)).toContain('#vcc-viz')
-    expect(fetchMock).not.toHaveBeenCalled()
+      click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
+      const preview = root.querySelector('.preview')
+      expect(preview).not.toBeNull()
+      expect(text(preview)).toContain('Prompt sharing requires sig2 — not available yet. This share sends a show reference only.')
+      expect(text(preview)).toContain('readable by members · replayable · not revocable')
+      expect(text(preview)).toContain('#vcc-viz')
+      expect(preview?.querySelector('textarea')).toBeNull()
+      expect(fetchMock).not.toHaveBeenCalled()
 
-    click(root.querySelector('.preview .send'))
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(path).toBe('/api/room/vcc-viz/send')
-    expect(init.method).toBe('POST')
-    const body = JSON.parse(String(init.body)) as {
-      class: string
-      annotation: { kind: string; prompt: string }
+      click(root.querySelector('.preview .send'))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect(path).toBe('/api/room/vcc-viz/send')
+      expect(init.method).toBe('POST')
+      const body = JSON.parse(String(init.body)) as { class: string; text: string; annotation: { kind: string; prompt?: string; output?: { ref: string } } }
+      expect(body.class).toBe('notice')
+      expect(body.annotation.kind).toBe('share')
+      expect(body.annotation.prompt).toBeUndefined()
+      expect(body.annotation.output?.ref).toBe('vizshow:01M5KWV60WXJS93067E7MYVZ7P')
+      expect(body.text).toContain('show reference')
+      await vi.waitFor(() => expect(root.querySelector('.preview')).toBeNull())
+    } finally {
+      window.history.replaceState(null, '', '/')
     }
-    expect(body.class).toBe('notice')
-    expect(body.annotation.kind).toBe('share')
-    expect(body.annotation.prompt).toContain('@ada')
-    await vi.waitFor(() => expect(root.querySelector('.preview')).toBeNull())
+  })
+
+  it('S4: Send is disabled with "open a show first" when no show id is known', async () => {
+    const { root } = await render(fixture())
+    click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
+    const send = root.querySelector('.preview .send') as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    expect(send.getAttribute('title')).toBe('open a show first')
+  })
+
+  it('S4: with promptShares allowed the preview shows the prompt verbatim and posts it', async () => {
+    window.history.replaceState(null, '', '/?show=01M5KWV60WXJS93067E7MYVZ7P')
+    try {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ frameId: 'f1' }) }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { root } = await render(fixture({
+        meta: { version: '0.0.1', rooms: 'live', webDoorUrl: 'https://arc.vclawhub.com', sharing: { sig2: true, promptShares: true, roomOnly: true } },
+      }))
+      click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
+      const preview = root.querySelector('.preview')
+      expect(preview?.querySelector('textarea')).not.toBeNull()
+      expect(text(preview)).toContain('readable by members · replayable · not revocable')
+      click(root.querySelector('.preview .send'))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      const body = JSON.parse(String(init.body)) as { annotation: { prompt?: string } }
+      expect(body.annotation.prompt).toContain('@ada')
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('S4: a failed meta fetch fails closed to show-reference mode', async () => {
+    window.history.replaceState(null, '', '/?show=01M5KWV60WXJS93067E7MYVZ7P')
+    try {
+      const failing = vi.fn(async (path: string) => {
+        if (path === '/api/people/meta') throw new Error('meta down')
+        if (path === '/api/rooms') return { snapshot: fixture().rooms }
+        if (path === '/api/roster') return { roster: fixture().roster }
+        if (path === '/api/inbox') return { snapshot: fixture().inbox }
+        return {}
+      })
+      const root = document.createElement('main')
+      root.id = 'root'
+      document.body.appendChild(root)
+      roots.push(root)
+      const ui = createPeopleUi(root, { fetchJson: failing, openExternal: vi.fn() })
+      await ui.refresh()
+      click(peerRow(root, 'ada')?.querySelector('.cta') ?? null)
+      const preview = root.querySelector('.preview')
+      expect(text(preview)).toContain('Prompt sharing requires sig2 — not available yet.')
+      expect(preview?.querySelector('textarea')).toBeNull()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('J/K move row selection, Enter opens the preview, U toggles read, Esc clears', async () => {

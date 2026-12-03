@@ -434,7 +434,24 @@ export interface TranscriptMessage {
   /** Lightweight renderer-only boundary showing where an accepted steer was consumed. */
   kind?: 'steer-read-marker' | 'vclaw_room'
   /** Display-only room-stream row metadata (`vclaw_room` entries, never a prompt). */
-  room?: { roomId?: string; from?: string; kind?: 'human' | 'agent' | 'unknown'; seq?: number }
+  room?: {
+    roomId?: string
+    from?: string
+    kind?: 'human' | 'agent' | 'unknown'
+    seq?: number
+    /** `sig` verdict for the frame (local-only upstream, never on the wire). */
+    frameVerified?: boolean
+    /** Annotation verdict: null = no annotation; false = unsigned prompt. */
+    annotationVerified?: boolean | null
+    /** Present when the frame carried a share pointer (annotation or ref tag). */
+    share?: {
+      hasPrompt: boolean
+      promptBytes: number
+      registryId?: string
+      outputRef?: string
+      hasSig2: boolean
+    }
+  }
   timestamp?: string | number
   agentName?: string
   startedAt?: string | number

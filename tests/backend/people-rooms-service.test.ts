@@ -368,16 +368,21 @@ describe('rooms service derivation and verbs', () => {
       frameId: 'frame-1',
     })
 
-    await service.send('r1', {
+    // S4 gate: a prompt share is refused (pinned SDK has no sig2) — never a
+    // silent strip. A show-reference share ships as a plain frame + pointer tag.
+    await expect(service.send('r1', {
       text: 'share',
       annotation: { kind: 'share', prompt: 'p', output: { ref: 'build:b-1' }, registryId: 'reg-1' },
+    })).rejects.toMatchObject({ code: 'prompt_requires_sig2' })
+    expect(fake.sendCalls).toHaveLength(1)
+    await service.send('r1', {
+      text: 'share',
+      annotation: { kind: 'share', output: { ref: 'build:b-1' }, registryId: 'reg-1' },
     })
-    expect(fake.sendCalls[1]?.frame.annotation).toMatchObject({
-      kind: 'share',
-      prompt: 'p',
-      provenance: { agent: 'vizmaster', owner: 'alice-h', verified: false },
-      output: { ref: { scheme: 'build', id: 'b-1' } },
-      registryId: 'reg-1',
+    expect(fake.sendCalls[1]?.frame.annotation).toBeUndefined()
+    expect(fake.sendCalls[1]?.frame.tags).toMatchObject({
+      '+arc.tikoly.com/tip': 'share',
+      '+arc.tikoly.com/ref': 'reg-1',
     })
     expect(service.auditLines().at(-1)).toMatchObject({ hasAnnotation: true, bytes: utf8Bytes('share') })
   })
@@ -411,11 +416,11 @@ describe('rooms service derivation and verbs', () => {
     await expect(service.send('r1', {
       text: 'summary',
       annotation: { kind: 'share', prompt: 'p'.repeat(8193) },
-    })).rejects.toMatchObject({ code: 'annotation_too_large' })
+    })).rejects.toMatchObject({ code: 'prompt_requires_sig2' })
     await expect(service.send('r1', {
       text: 'summary',
-      annotation: { kind: 'share', prompt: 'small', registryId: 'x'.repeat(17_000) },
-    })).rejects.toMatchObject({ code: 'annotation_too_large' })
+      annotation: { kind: 'share', registryId: 'x'.repeat(17_000) },
+    })).rejects.toMatchObject({ code: 'registry_id_invalid' })
     await expect(service.send('r1', {
       text: 'summary',
       annotation: { kind: 'not-share' } as never,
@@ -423,10 +428,13 @@ describe('rooms service derivation and verbs', () => {
     await expect(service.send('unjoined', { text: 'hi' })).rejects.toMatchObject({ code: 'room_not_joined' })
 
     expect(fake.sendCalls).toHaveLength(0)
+    // Order of refusals: the share gate runs before size checks, so a prompt
+    // without sig2 reports the gate reason; an oversized registry id is its own
+    // code; the serialized-annotation cap is covered in people-share-frame.
     expect(service.auditLines().map((line) => line.refusal)).toEqual([
       'text_too_large',
-      'annotation_too_large',
-      'annotation_too_large',
+      'prompt_requires_sig2',
+      'registry_id_invalid',
       'invalid_annotation',
       'room_not_joined',
     ])
