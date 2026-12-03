@@ -2,8 +2,8 @@
 
 **Status (2026-12-03):** the package is not self-contained yet. The extension (S3 focus +
 Ask) and the prebuilt People & Rooms UI (S2 pane, S4 sharing, S5 scheduler view) are in
-this tree. The S1–S4 backend is FLAG-OFF in Electron main (`VIZMASTER_ROOMS`), and S5's
-scheduler engine is in flight. S6 delegation is TARGET. The loopback server still lives in
+this tree. The S1–S5 backend is FLAG-OFF in Electron main (`VIZMASTER_ROOMS` /
+`VIZMASTER_SCHEDULER`); the S5 scheduler engine has landed. S6 delegation is TARGET. The loopback server still lives in
 Electron main; moving it here is an open decision (PRD §8.5). Prompt shares are refused
 until the SDK ships `sig2`; show-reference shares ship pointer-only.
 
