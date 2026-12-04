@@ -106,6 +106,15 @@ const writeSurface = (state: SurfaceState): void => {
   try { window.sessionStorage.setItem(SURFACE_KEY, JSON.stringify(state)) } catch { /* storage may be unavailable */ }
 }
 
+/** Event used by the composer's VizShow pill: open the existing VizShows tab in Browse. */
+export const VIZSHOWS_BROWSE_EVENT = 'prime:vizshows-browse'
+
+/** Persist Browse for the next mount and nudge a mounted surface immediately. */
+export function requestVizShowsBrowse(): void {
+  writeSurface({ ...readSurface(), mode: 'browse' })
+  try { window.dispatchEvent(new Event(VIZSHOWS_BROWSE_EVENT)) } catch { /* no window */ }
+}
+
 const readFocusKey = (): string | null => {
   try {
     const key = window.sessionStorage.getItem(FOCUS_KEY)

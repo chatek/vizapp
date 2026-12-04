@@ -2,7 +2,7 @@ import { Layers, Users } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
 
 interface VizshowChipProps {
-  /** Navigates the Browser inspector to the local VizShow server's root hub. */
+  /** Opens the inspector's VizShows tab on Browse. */
   onOpenVizShow(): void
   /** Opens the inspector's People tab (revealing the inspector when hidden). */
   onOpenPeople(): void
