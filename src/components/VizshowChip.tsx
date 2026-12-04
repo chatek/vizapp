@@ -10,7 +10,7 @@ interface VizshowChipProps {
 
 /**
  * Two always-visible entry points, deliberately not merged:
- *   · VizShow — the local VizShow server's hub (`http://127.0.0.1:<port>/`), never a build.
+ *   · VizShow — the inspector's VizShows tab, always starting on Browse.
  *   · People  — the inspector's People surface (roster, inbox), no preview spawn.
  * Clicking either works regardless of build state; neither opens a new window.
  */

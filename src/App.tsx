@@ -509,6 +509,11 @@ export default function App() {
   // Stable identity: transcript-link effects install this as the vizshow
   // navigator and the inbox login jump depends on it; a new callback every
   // sidebar toggle would replay those effects.
+  const openVizShowsBrowse = useCallback(() => {
+    requestVizShowsBrowse()
+    openInspectorTab('vizshows')
+  }, [openInspectorTab])
+
   const enterVizFocus = useStableCallback((next: VizFocusState) => {
     // Compact layout auto-closes one of two visible panes; close the sidebar first so it
     // cannot steal the inspector the focus frame needs.

@@ -239,6 +239,12 @@ export function VizShowsIndex({
   }, [view])
 
   useEffect(() => {
+    const onBrowse = () => setMode('browse')
+    window.addEventListener(VIZSHOWS_BROWSE_EVENT, onBrowse)
+    return () => window.removeEventListener(VIZSHOWS_BROWSE_EVENT, onBrowse)
+  }, [])
+
+  useEffect(() => {
     writeSurface({ mode, tab, query, scrollTop: browseScrollRef.current })
   }, [mode, tab, query])
 
