@@ -221,6 +221,17 @@ function parseProject(value: unknown, preHarnessState: boolean): PersistedProjec
   }
 }
 
+/** A stored loopback Browser home is leftover dev-server state, never a choice (see parseSettings). */
+function isLoopbackHome(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  try {
+    const host = new URL(value).hostname
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+  } catch {
+    return false
+  }
+}
+
 function parseSettings(value: unknown, legacyState = false): AppSettings {
   const defaults = defaultSettings()
   if (!isRecord(value)) return defaults
@@ -275,7 +286,12 @@ function parseSettings(value: unknown, legacyState = false): AppSettings {
   // OLD default was persisted and a stored value always beats a default. A stored value
   // that is EXACTLY the previous default therefore means "never chosen": move it to the
   // new default. Any other value is a deliberate choice and is left alone.
-  browserHome: value.browserHome === 'https://www.google.com/' ? defaults.browserHome
+  // LOOPBACK SELF-HEAL (2026-12-05, operator ask): a stored loopback home
+  // (localhost / 127.0.0.1 / ::1) is a leftover dev-server URL, not a choice —
+  // the Browser pane's job is the public site; local servers are reached by
+  // typing their URL. Such homes self-heal to the default on every parse.
+  browserHome: value.browserHome === 'https://www.google.com/' || isLoopbackHome(value.browserHome)
+    ? defaults.browserHome
     : typeof value.browserHome === 'string' ? value.browserHome
     : defaults.browserHome,
     browserAskForDownloads: typeof value.browserAskForDownloads === 'boolean' ? value.browserAskForDownloads : defaults.browserAskForDownloads,
