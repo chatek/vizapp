@@ -171,6 +171,30 @@ function verifyDashboardPayload(context) {
 
 exports.verifyDashboardPayload = verifyDashboardPayload
 
+// A packaged member payload without Resources/product.json silently behaves as the
+// generic VClaw app: loadProductProfile falls back to the built-in id `vclaw`, which
+// deliberately keeps host ~/.omp / ~/.pi state and all host projects. That is how a
+// manual electron-builder run can undo VizMaster's isolation. Official packaging
+// (scripts/release/package.mjs) stages product/profile.active.json here; fail loudly
+// when a payload is present without it.
+function verifyPackagedProfile(context) {
+  const { appOutDir, packager } = context
+  const productFilename = packager.appInfo.productFilename
+  const resources = context.electronPlatformName === 'darwin'
+    ? join(appOutDir, `${productFilename}.app`, 'Contents', 'Resources')
+    : join(appOutDir, 'resources')
+  const payload = join(resources, 'product', 'payload')
+  if (!fs.existsSync(payload)) return
+  const profile = join(resources, 'product.json')
+  if (!fs.existsSync(profile)) {
+    throw new Error(
+      `packaged product payload is present but ${profile} is missing — stage product/profile.active.json via scripts/release/package.mjs; without it VizMaster falls back to the generic vclaw profile and host ~/.omp/~/.pi/projects`,
+    )
+  }
+}
+
+exports.verifyPackagedProfile = verifyPackagedProfile
+
 function executablePath(context, platform = process.platform) {
   const { appOutDir, packager } = context
   const { productFilename } = packager.appInfo
@@ -184,6 +208,7 @@ exports.executablePath = executablePath
 
 exports.default = async function hardenElectron(context) {
   verifyDashboardPayload(context)
+  verifyPackagedProfile(context)
   verifyBundledOmp(context)
   await flipFuses(executablePath(context), {
     version: FuseVersion.V1,
