@@ -6,7 +6,6 @@ import type {
   CheckoutAction,
   CheckoutCatalog,
   HarnessId,
-  InspectorTab,
   MessageEnterAction,
   PrimeContextUsage,
   PrimeModelDescriptor,
