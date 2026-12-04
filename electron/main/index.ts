@@ -258,6 +258,12 @@ export function hardenRenderer(window: BrowserWindow, trustedUrl: () => string =
   })
   window.webContents.on('did-attach-webview', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // The Canvas focus frame lives in this guest, so the host window never sees
+    // its Escape key. Forward it; the renderer only listens while focus is on.
+    contents.on('before-input-event', (_inputEvent, input) => {
+      if (input.type !== 'keyDown' || input.key !== 'Escape') return
+      if (!window.isDestroyed()) window.webContents.send('vizfocus:escape')
+    })
     contents.on('will-navigate', (event, target) => {
       // D3: sign-in / renewal goes to a child tab in the same partition so
       // /play state survives; sign-out stays a top-level action.

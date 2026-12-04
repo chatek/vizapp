@@ -567,13 +567,17 @@ export default function App() {
 
   useEffect(() => {
     if (!vizFocus) return
+    const offEscape = window.prime?.app.onVizFocusEscape?.(() => exitVizFocus())
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
       exitVizFocus()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      offEscape?.()
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [exitVizFocus, vizFocus])
 
   // Registry sync is optional: a preload without the service leaves the index purely local.
