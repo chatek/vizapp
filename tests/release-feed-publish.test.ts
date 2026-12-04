@@ -210,7 +210,7 @@ describe('runPublish', () => {
     const uploadedBodies: Record<string, string> = {}
     const tempFactory = () => {
       let n = 0
-      return { dir: '/tmp/feed-fake', cleanup: () => {} , get name() { return `f${(n += 1)}` } }
+      return { dir: '/tmp/feed-fake', cleanup: () => {}, get name() { n += 1; return `f${n}` } }
     }
     try {
       const result = await runPublish([
