@@ -13,3 +13,13 @@
 @import './styles/settings.css';
 @import './styles/overlays.css';
 @import './styles/responsive.css';
+
+/* Mini-app prompt hint — quiet starter row above the composer. */
+.composer-miniapp-hint { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0 2px; color: var(--text-secondary); font-size: 11px; }
+.composer-miniapp-hint__rule { margin: 0; color: var(--text-tertiary); font-size: 10.5px; line-height: 1.4; }
+.composer-miniapp-hint__actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.composer-miniapp-hint__button { min-height: 26px; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 5px; padding: 4px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-secondary); background: var(--surface-subtle); font: inherit; font-size: 11px; line-height: 1.25; text-align: left; cursor: pointer; }
+.composer-miniapp-hint__button:hover { color: var(--text); background: var(--surface-hover); }
+.composer-miniapp-hint__button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.composer-miniapp-hint__button strong { color: var(--text); font-weight: 600; }
+.composer-miniapp-hint__note { color: var(--text-tertiary); font-size: 10px; }

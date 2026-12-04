@@ -27,6 +27,7 @@ import type {
 import { useI18n } from '@/lib/i18n'
 import { appendAnnotationsToPrompt } from '@/lib/browser-annotations'
 import { appendCapabilityRouting } from '@/lib/capability-mentions'
+import { appendMiniappRoutingBlock, detectMiniappIntent } from '@/lib/miniapp-intent'
 import { appendTerminalContextToPrompt } from '@/lib/terminal-context'
 import { appendSessionRouting, findSessionMentions } from '@/lib/session-mentions'
 import { clearComposerDraft, readComposerDraft, saveComposerDraft, takeComposerDraft } from '@/lib/composer-draft'
@@ -42,6 +43,7 @@ import { IconButton, SelectControl } from './ui'
 import { ExecutingModelChip, type ExecutingModelChipProps } from './ExecutingModelChip'
 import { ModelPicker } from './ModelPicker'
 import { CheckoutPicker } from './CheckoutPicker'
+import { MiniAppPromptHint } from './MiniAppPromptHint'
 import { expectVizshowForPrompt } from '@/lib/vizshow-open'
 
 interface ComposerProps {
@@ -383,7 +385,8 @@ export const Composer = memo(function Composer({
     // If a session and capability share a display name, the session chosen
     // from the combined menu wins instead of silently routing both.
     const promptWithCapabilities = appendCapabilityRouting(promptWithSessions, enabledSkills.filter((skill) => !sessionTitles.has(skill.name.trim().toLocaleLowerCase())))
-    const promptWithAnnotations = appendAnnotationsToPrompt(promptWithCapabilities, currentAnnotations)
+    const promptWithMiniApp = appendMiniappRoutingBlock(promptWithCapabilities, detectMiniappIntent(prompt))
+    const promptWithAnnotations = appendAnnotationsToPrompt(promptWithMiniApp, currentAnnotations)
     const promptWithContext = appendTerminalContextToPrompt(promptWithAnnotations, currentTerminalContext)
     const frame = `${JSON.stringify({ type: intent === 'steer' ? 'steer' : 'follow_up', message: promptWithContext, ...(submittedImages.length ? { images: submittedImages } : {}), id: '00000000-0000-0000-0000-000000000000' })}\n`
     if (new TextEncoder().encode(frame).byteLength > MAX_IMAGE_PROMPT_BYTES) {
@@ -647,6 +650,12 @@ export const Composer = memo(function Composer({
             ) : null}
           </div>
         </section>
+      ) : null}
+      {!value.trim() && !disabled && !loading && !busy ? (
+        <MiniAppPromptHint onPick={(text) => {
+          setValue(text)
+          requestAnimationFrame(() => textareaRef.current?.focus())
+        }} />
       ) : null}
       <div
         className={`composer ${busy || submitting ? 'composer--busy' : ''} ${imageAttachments.dragging ? 'composer--image-dragging' : ''}`}
