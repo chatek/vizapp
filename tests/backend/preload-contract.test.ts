@@ -108,6 +108,8 @@ const INVOKE_CASES: Array<[domain: string, method: string, channel: string, args
   ['roster', 'read', 'vclaw-roster:read', []],
   ['roster', 'refresh', 'vclaw-roster:refresh', []],
   ['vclawIdentity', 'connect', 'vclaw-identity:connect', []],
+  ['registry', 'state', 'vclaw-registry:state', []],
+  ['registry', 'sync', 'vclaw-registry:sync', []],
   ['vizshow', 'state', 'vclaw-vizshow:state', []],
   ['vizshow', 'forSession', 'vclaw-vizshow:for-session', ['/session.jsonl']],
   ['vizshow', 'shows', 'vclaw-vizshow:shows', []],
@@ -229,6 +231,19 @@ describe('preload bridge contract', () => {
     expect(callback).toHaveBeenCalledWith(payload)
     unsubscribe()
     expect(electronMocks.ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener)
+  })
+
+
+  it('app.onVizFocusEscape subscribes, forwards payloads and unsubscribes', () => {
+    const api = electronMocks.api as { app: { onVizFocusEscape(callback: () => void): () => void } }
+    const callback = vi.fn()
+    expect(() => api.app.onVizFocusEscape(undefined)).toThrow('callback must be a function')
+    const unsubscribe = api.app.onVizFocusEscape(callback)
+    const listener = electronMocks.ipcRenderer.on.mock.calls.at(-1)?.[1] as ((event: unknown, payload: unknown) => void)
+    listener({}, { reason: 'escape' })
+    expect(callback).toHaveBeenCalledOnce()
+    unsubscribe()
+    expect(electronMocks.ipcRenderer.removeListener).toHaveBeenCalledWith('vizfocus:escape', listener)
   })
 
 
