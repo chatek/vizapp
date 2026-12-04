@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Layers, PanelRightClose, Users } from 'lucide-react'
+import { Globe, Layers, PanelRightClose, Users } from 'lucide-react'
 import type { BrowserAnnotationsApi } from '@/hooks/useBrowserAnnotations'
 import type { StampedPointerEvent } from '@/hooks/useAgentBrowserTabs'
 import type { AgentBrowserTabRecord, AutomationScheduleRecord, GitStatus, InspectorTab, NativeHeartbeatRecord, ProjectRecord, RuntimeInfo, TranscriptMessage } from '@/types/api'
@@ -58,13 +58,14 @@ export interface InspectorProps {
   overlay?: boolean
 }
 
-// vizmaster posture (operator 2026-11-05): People first, then VizShows, Files,
-// Summary. The Changes tab is hidden — the transcript still surfaces file changes
-// through the changes popup and git rows, and 'changes' remains a valid stored
-// defaultInspectorTab value so old state files keep parsing (it falls back to the
-// first tab when selected). 'browser' is not user-selectable: it stays a valid
-// active tab so Canvas/focus and agent previews can select it programmatically.
-const tabs: Array<{ id: InspectorTab; label: string; icon?: typeof Users }> = [{ id: 'people', label: 'People', icon: Users }, { id: 'vizshows', label: 'VizShows', icon: Layers }, { id: 'files', label: 'Files' }, { id: 'summary', label: 'Summary' }]
+// vizmaster posture (operator 2026-11-05): People first, then VizShows, Browser,
+// Files, Summary. The Changes tab is hidden — the transcript still surfaces file
+// changes through the changes popup and git rows, and 'changes' remains a valid
+// stored defaultInspectorTab value so old state files keep parsing (it falls back
+// to the first tab when selected). The Browser tab is normal user-selectable UI:
+// session selection previews a local build here, and Canvas/focus and agent
+// previews also select it programmatically.
+const tabs: Array<{ id: InspectorTab; label: string; icon?: typeof Users }> = [{ id: 'people', label: 'People', icon: Users }, { id: 'vizshows', label: 'VizShows', icon: Layers }, { id: 'browser', label: 'Browser', icon: Globe }, { id: 'files', label: 'Files' }, { id: 'summary', label: 'Summary' }]
 
 /** Memoized so streaming transcript updates (which this component no longer consumes outside the Summary tab) do not re-render the inspector shell. */
 export const Inspector = memo(function Inspector({ activeTab, onTabChange, onClose, agentName, shortName, project, cwd, runtime, messages, git, automations, heartbeats, onOpenAutomation, browserHome, browserNavigationRequest, onBrowserNavigationRequestHandled, browserAnnotations, agentBrowserTabs, activeAgentTabId, agentPreviewSelected, onSelectAgentTab, onCloseAgentTab, onShowBrowserPreview, onAgentSlotRect, agentSessionKey, onPreviewContext, previewPointerEvent, onNavigateAgentTab, onRefreshGit, onOpenExternal, onRevealPath, onGrantProject, shareShowId, vizShows, overlay = false, platform = 'darwin', appThemeMode = 'light' }: InspectorProps) {

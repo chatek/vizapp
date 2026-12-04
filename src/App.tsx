@@ -157,7 +157,7 @@ export default function App() {
   const [browserNavigationRequest, setBrowserNavigationRequest] = useState<{ id: number; url: string }>()
   const [vizFocus, setVizFocus] = useState<VizFocusState | null>(null)
   const vizFocusSidebarRestoreRef = useRef(false)
-  const vizBrowserTabMigratedRef = useRef(false)
+  const sessionPreviewRequestRef = useRef(0)
   const [registryState, setRegistryState] = useState<RegistryState | null>(null)
   const [registrySyncPending, setRegistrySyncPending] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -514,7 +514,25 @@ export default function App() {
     openInspectorTab('vizshows')
   }, [openInspectorTab])
 
+  // Clicking a session row previews that session's local build in the right-pane
+  // Browser tab — selection never takes over the window. Resolution is
+  // best-effort: a session with no build leaves whatever the pane was showing.
+  const previewSessionBuild = useCallback((session: SessionRecord) => {
+    const requestId = ++sessionPreviewRequestRef.current
+    void selectSession(session)
+    const api = window.prime?.vizshow
+    if (!api?.forSession) return
+    void api.forSession(session.filePath).then((result) => {
+      if (!result.ok || sessionPreviewRequestRef.current !== requestId) return
+      setAgentPreviewSelected(true)
+      openInspectorTab('browser')
+      setBrowserNavigationRequest((current) => ({ id: (current?.id ?? 0) + 1, url: result.url }))
+    }).catch(() => undefined)
+  }, [openInspectorTab, selectSession])
+
   const enterVizFocus = useStableCallback((next: VizFocusState) => {
+    // A pending session preview must not overwrite an explicit focus navigation.
+    sessionPreviewRequestRef.current += 1
     // Compact layout auto-closes one of two visible panes; close the sidebar first so it
     // cannot steal the inspector the focus frame needs.
     if (layout.compactLayout && settingsState.sidebarOpen) {
@@ -531,9 +549,9 @@ export default function App() {
     enterVizFocus({ title, source: 'web', url, externalUrl: url })
   }, [enterVizFocus])
 
-  // In-app transcript links belong to the focus frame now: the Browser pane is
-  // the focus surface, never a normal-mode inspector tab. External links still
-  // leave the app.
+  // In-app transcript links take over the window via the focus frame; the Browser
+  // pane is also a normal inspector tab for previews. External links still leave
+  // the app.
   const openTerminalLink = useCallback((url: string, external: boolean) => {
     if (external) {
       openExternal(url)
@@ -942,7 +960,7 @@ export default function App() {
   }, [activeProject?.id, activeProject?.scripts, activeProjectScriptRun, reportError, startProjectScript])
   const sidebarActions = useSidebarActions({
     onSelectProject: selectProject,
-    onSelectSession: selectSession,
+    onSelectSession: previewSessionBuild,
     onNavigate: navigate,
     onNewSession: newSession,
     onAddProject: () => { void addProject() },
@@ -1007,18 +1025,6 @@ export default function App() {
     if (settingsState.inspectorTab !== 'vizshows') return
     void refreshRegistry()
   }, [settingsState.inspectorTab, refreshRegistry, vizshowBuilds.length])
-  // The Browser pane now lives only inside the VizShow focus frame. A tab left
-  // selected by an older build (or a stale panel setting) falls back to the
-  // shelf once settings hydrate. Deliberately one-shot: agent previews still
-  // select 'browser' programmatically at runtime, and those must survive.
-  // Focus and agent tabs own the pane while they are up; wait for them.
-  useEffect(() => {
-    if (!settingsState.initialized || vizBrowserTabMigratedRef.current) return
-    if (vizFocus || agentTabVisible) return
-    vizBrowserTabMigratedRef.current = true
-    if (settingsState.inspectorTab !== 'browser') return
-    settingsState.selectInspectorTab('vizshows')
-  }, [agentTabVisible, settingsState.initialized, settingsState.inspectorTab, settingsState.selectInspectorTab, vizFocus])
   const page = view === 'projects' ? <ProjectsPage projects={projects} sortMode={settingsState.settings.projectSortMode} onAdd={() => void addProject()} onOpen={selectProject} onRemove={(project) => void removeProject(project)} onTogglePin={(project) => void togglePinProject(project)} />
     : view === 'activity' ? <ActivityPage sessions={sessions} projects={projects} clearedActivity={clearedActivity} onOpen={selectSession} onClear={clearActivity} />
     : view === 'scheduled' ? <ScheduledPage harness={activeHarness} schedules={schedules} nativeHeartbeats={activeHarness === 'prime' ? heartbeats : []} projects={projects} sessions={sessions} models={provider.catalog?.models ?? EMPTY_MODELS} lastSelectedModel={provider.model} error={scheduleError} initialProjectId={activeProject?.id} initialSessionId={activeSession?.id} selectedScheduleId={scheduleFocusId} onCreate={createSchedule} onUpdate={updateSchedule} onPause={(id: string) => mutateSchedule(() => bridge!.schedules.pause(id))} onResume={(id: string) => mutateSchedule(() => bridge!.schedules.resume(id))} onDelete={(id: string) => mutateSchedule(() => bridge!.schedules.delete(id))} onRunNow={(id: string) => mutateSchedule(() => bridge!.schedules.runNow(id))} onPreview={async (timing: ScheduleTiming) => bridge ? bridge.schedules.preview(timing, 3) : { timing, occurrences: [] }} onOpenSession={openScheduledSession} onManageHeartbeat={manageHeartbeat} />

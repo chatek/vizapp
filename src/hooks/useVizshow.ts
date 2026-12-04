@@ -91,24 +91,5 @@ export function useVizshow(sessionFile?: string | null): UseVizshow {
     }).catch(() => undefined)
   }, [sessionFile, openLatest])
 
-  // Selecting a session shows ITS VizShow in the Browser — or the local status page when the
-  // build is not ready. Runs once per session identity; a re-render never re-navigates.
-  const lastSessionRef = useRef<string | null>(null)
-  useEffect(() => {
-    const api = window.prime?.vizshow
-    const file = sessionFile ?? null
-    if (!file) {
-      lastSessionRef.current = null
-      return
-    }
-    if (!api?.forSession || file === lastSessionRef.current) return
-    lastSessionRef.current = file
-    let live = true
-    void api.forSession(file).then((result) => {
-      if (live && result.ok) navigateVizshowUrl(result.url)
-    }).catch(() => undefined)
-    return () => { live = false }
-  }, [sessionFile])
-
   return { snapshot, fresh, pending, openLatest, openSession, openPreview, dismiss }
 }
