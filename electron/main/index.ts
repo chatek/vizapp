@@ -21,6 +21,7 @@ import { isTrustedRendererUrl, registerIpc, type IpcRegistration } from './ipc'
 import { HarnessDiscoveryService, reconcileActiveHarness } from './harness-discovery'
 import { offeredHarnesses } from './harness-offering'
 import { ompStateDirectory, setOmpStateDirectory } from './harness'
+import { setOsSandboxEnabled, shouldEnableOsSandbox } from './os-sandbox'
 import { setVclawSdkRootDirectory, vclawSdkRootDirectory } from './vclaw-sdk-root'
 import { beginProcessShutdown, runProcess, stopChildProcesses } from './process-utils'
 import { PluginService, beginPluginDiscoveryShutdown } from './plugins'
@@ -738,6 +739,15 @@ async function bootstrap(): Promise<void> {
   // (PI_CONFIG_DIR at spawn) — under ~/.<profile-id> instead of host ~/.omp.
   // Must run before any harness state is resolved; the generic build is a no-op.
   setOmpStateDirectory(productProfile.id)
+  // OS-level containment: a packaged member build launches every harness child
+  // through sandbox-exec so a harness (or a tool it runs) cannot read or write
+  // the host's ~/.omp, ~/.pi, ~/.vclaw, ~/.config or Documents. This must be
+  // decided right after the profile load and before the first harness spawns;
+  // dev and generic builds stay off.
+  setOsSandboxEnabled(shouldEnableOsSandbox({
+    isPackaged: app.isPackaged,
+    stateDirectory: ompStateDirectory(),
+  }))
   // Product-scoped agent-sdk root: a member product's spool and credentials live
   // under ~/.<profile-id> (read here, and written by the child via VCLAW_HOME).
   setVclawSdkRootDirectory(productProfile.id)

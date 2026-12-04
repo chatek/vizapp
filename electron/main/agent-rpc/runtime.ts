@@ -5,6 +5,7 @@ import type { PrimeContextUsage, PrimeEventEnvelope, PrimeModelDescriptor, Prime
 import { emptySessionActionSnapshot, parseSessionActionSnapshot } from '../../../src/lib/session-actions'
 import { RPC_READ_FRAME_LIMIT_BYTES } from '../jsonl-limits'
 import { killProcessTree, prepareExecutableSpawn, safeChildEnvironment, waitForProcessExit } from '../process-utils'
+import { wrapHarnessInvocation } from '../os-sandbox'
 import { canonicalSessionPath } from '../session-paths'
 import { errorMessage, isRecord } from '../validation'
 import { redactedStderrTail } from '../lib/process-detail'
@@ -136,7 +137,10 @@ export class RpcRuntime {
     // Every harness child is spawned with the authorized cwd as its working
     // directory. Adapters that declare spawnsInCwd (pi has no --cwd flag and
     // buckets its sessions by the process working directory) depend on this.
-    const invocation = prepareExecutableSpawn(executable, args, safeChildEnvironment(extraEnvironment))
+    const prepared = prepareExecutableSpawn(executable, args, safeChildEnvironment(extraEnvironment))
+    // A packaged member build re-launches the harness under sandbox-exec; the
+    // wrapper preserves cwd/env/stdio and resolves the real executable path.
+    const invocation = wrapHarnessInvocation(prepared.file, prepared.args, prepared.env)
     this.child = spawn(invocation.file, invocation.args, { cwd, env: invocation.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' })
     this.transport = new FramedRpcTransport(
       this.child,
