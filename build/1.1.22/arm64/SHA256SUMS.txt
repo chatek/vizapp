@@ -1,0 +1,5 @@
+d24c1ead1b0b2a65a7edf0eb2417fb8702b3ff56e45a26e9892469cf9a6dedd3 VizMaster-1.1.22-vizmaster-arm64.dmg
+f28d1f297d3e0d06a774eb2b1e353515afc1d48cbda7d4aa26c16e528be03627 VizMaster-1.1.22-vizmaster-arm64.zip
+5f76e59e14c9a00009494e5b189c226fbb02d4725b20a36fdf0624621665b589 VizMaster-1.1.22-vizmaster-arm64.dmg.blockmap
+78ed84783b379bbdd3dfee5482ef3b5738fd0ced563f6a793e80b031d12b3542 VizMaster-1.1.22-vizmaster-arm64.zip.blockmap
+07710d33f65c03f98b2f7cebaf2b01666bb8f99437a25fd3ae2bc8d827237505 latest-mac.yml
