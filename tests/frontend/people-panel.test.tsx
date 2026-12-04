@@ -108,7 +108,7 @@ describe('People is the single social surface (tab strip)', () => {
     await act(async () => {})
     const labels = $('.inspector__tabs [role="tab"]').map((button) => button.textContent ?? '')
     expect(labels.some((label) => /inbox/i.test(label))).toBe(false)
-    expect(labels).toEqual(['Browser', 'Summary', 'Files', 'People'])
+    expect(labels).toEqual(['Browser', 'People', 'Files', 'Summary'])
     const peopleTab = container.querySelector<HTMLElement>('#inspector-tab-people')!
     expect(peopleTab.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('#inspector-panel-people')).not.toBeNull()
