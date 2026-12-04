@@ -142,9 +142,7 @@ export function uploadFeed(
 export async function runPublish(argv, deps = {}) {
   // parseArgs throws for every missing required field; the cast tells TS what
   // the validation already guarantees (JS has no type narrowing across calls).
-  const options = /** @type {{ version: string, publicBase: string, bucket: string, endpoint: string, mac: string[], winExe: string, releasePrefix: string, feedPrefix: string }} */ (
-    parseArgs(argv)
-  )
+  const options = /** @type {{ version: string, publicBase: string, bucket: string, endpoint: string, mac: string[], winExe: string, releasePrefix: string, feedPrefix: string }} */ (parseArgs(argv))
   const digestOfImpl = deps.digestOf ?? digestOf
   const runner = deps.runner ?? spawnSync
   const fetchImpl = deps.fetchImpl ?? fetch

@@ -49,7 +49,10 @@ function verifyBundledOmp(context) {
   for (const set of sets) {
     const sumsPath = join(releasesRoot, set.name, 'SHA256SUMS.txt')
     if (!fs.existsSync(sumsPath)) continue
-    const line = fs.readFileSync(sumsPath, 'utf8').split('\n').find((l) => l.trimEnd().endsWith(ompName))
+    const line = fs
+      .readFileSync(sumsPath, 'utf8')
+      .split('\n')
+      .find((l) => l.trimEnd().endsWith(ompName))
     if (!line) continue
     const candidate = line.trim().split(/\s+/)[0].toLowerCase()
     if (candidate === actual) {
@@ -180,9 +183,7 @@ exports.verifyDashboardPayload = verifyDashboardPayload
 function verifyPackagedProfile(context) {
   const { appOutDir, packager } = context
   const productFilename = packager.appInfo.productFilename
-  const resources = context.electronPlatformName === 'darwin'
-    ? join(appOutDir, `${productFilename}.app`, 'Contents', 'Resources')
-    : join(appOutDir, 'resources')
+  const resources = context.electronPlatformName === 'darwin' ? join(appOutDir, `${productFilename}.app`, 'Contents', 'Resources') : join(appOutDir, 'resources')
   const payload = join(resources, 'product', 'payload')
   if (!fs.existsSync(payload)) return
   const profile = join(resources, 'product.json')

@@ -17,9 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const shared = resolve(here, '..', '..', '..', 'scripts', 'miniapp', 'sdk.mjs')
 
 if (!existsSync(shared)) {
-  console.error(
-    `sync-vclaw-sdk: shared flow not found at ${shared} — run from the VizMaster estate checkout (VizApp is a submodule).`,
-  )
+  console.error(`sync-vclaw-sdk: shared flow not found at ${shared} — run from the VizMaster estate checkout (VizApp is a submodule).`)
   process.exit(1)
 }
 

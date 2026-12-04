@@ -110,7 +110,15 @@ import {
 } from '../scripts/release/prepare-github-release.mjs'
 import { assertTagMove, tagMoveVerdict } from '../scripts/release/assert-tag-move.mjs'
 import { invokedAsScript as pruneScriptInvocation, parseDraftAssetNames, staleDraftReleaseAssets } from '../scripts/release/prune-draft-release-assets.mjs'
-import { assertBundleSizeBudgets, assertPackageSizeBudgets, BUNDLE_SIZE_BUDGETS, collectBundleSizeMetrics, collectPackageSizeMetrics, describeSizeMetrics, PACKAGE_SIZE_BUDGETS } from '../scripts/release/size-budgets.mjs'
+import {
+  assertBundleSizeBudgets,
+  assertPackageSizeBudgets,
+  BUNDLE_SIZE_BUDGETS,
+  collectBundleSizeMetrics,
+  collectPackageSizeMetrics,
+  describeSizeMetrics,
+  PACKAGE_SIZE_BUDGETS,
+} from '../scripts/release/size-budgets.mjs'
 import { assertReleaseTag } from '../scripts/release/validate-release-tag.mjs'
 import { assertCleanBuild, handoffManifest, handoffTuple, runStaging, stagingPrefix } from '../scripts/release/publish-member-staging.mjs'
 // after-pack.cjs is CommonJS; the interop layer exposes module.exports properties as named exports.
@@ -125,20 +133,8 @@ import {
   nativeRuntimeDirectory,
   zeroMqAddonPattern,
 } from '../scripts/release/verify-cross-platform-package.mjs'
-import {
-  findUnpackedDirectory as crossFindUnpackedDirectory,
-  packagedExecutablePath,
-  verifyPackage as verifyCrossPlatformPackage,
-} from '../scripts/release/verify-cross-platform-package.mjs'
-import {
-  boundedDiagnostics,
-  killProcessTree,
-  killTreeCommand,
-  launchCommand,
-  parseReadinessMarker,
-  smokeArguments,
-  smokePackagedApp,
-} from '../scripts/release/smoke-packaged-app.mjs'
+import { findUnpackedDirectory as crossFindUnpackedDirectory, packagedExecutablePath, verifyPackage as verifyCrossPlatformPackage } from '../scripts/release/verify-cross-platform-package.mjs'
+import { boundedDiagnostics, killProcessTree, killTreeCommand, launchCommand, parseReadinessMarker, smokeArguments, smokePackagedApp } from '../scripts/release/smoke-packaged-app.mjs'
 // @ts-expect-error the runtime export MEMBER_SEAMS_V2 exists; the JS inference misses it
 import { MEMBER_SEAMS_V2, reportMemberSeams, verifyMemberSeams } from '../scripts/release/member-seams.mjs'
 
@@ -2581,10 +2577,7 @@ describe('member-seam contract verification', () => {
     const mainDirectory = join(root, 'electron', 'main')
     mkdirSync(mainDirectory, { recursive: true })
     mkdirSync(join(root, 'product'), { recursive: true })
-    writeFileSync(
-      join(mainDirectory, 'index.ts'),
-      withAnchor ? "import { type JsonStateStore, openDesktopStateStore, StateCompatibilityError, StateMigrationError } from './store'\n" : 'export {}\n',
-    )
+    writeFileSync(join(mainDirectory, 'index.ts'), withAnchor ? "import { type JsonStateStore, openDesktopStateStore, StateCompatibilityError, StateMigrationError } from './store'\n" : 'export {}\n')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ build: { extraResources: [] } }))
     writeFileSync(join(root, 'product', 'profile.json'), '{}')
     return root
@@ -2755,10 +2748,7 @@ describe('packaged smoke helpers', () => {
   })
 
   test('smoke arguments carry the marker path and an isolated user-data directory', () => {
-    expect(smokeArguments('/tmp/marker.json', '/tmp/user-data')).toEqual([
-      '--packaged-smoke=/tmp/marker.json',
-      '--user-data-dir=/tmp/user-data',
-    ])
+    expect(smokeArguments('/tmp/marker.json', '/tmp/user-data')).toEqual(['--packaged-smoke=/tmp/marker.json', '--user-data-dir=/tmp/user-data'])
   })
 
   test('kill-tree commands use taskkill on Windows and process groups elsewhere', () => {
@@ -2925,13 +2915,16 @@ describe('publish staging credentials gate', () => {
     writeFileSync(join(directory, dmg), 'dmg bytes')
     writeFileSync(join(directory, zip), 'zip bytes')
     const sums = [dmg, zip, 'BUILD.json']
-      .map((name) => `${createHash('sha256').update(readFileSync(join(directory, name))).digest('hex')}  ./${name}`)
+      .map(
+        (name) =>
+          `${createHash('sha256')
+            .update(readFileSync(join(directory, name)))
+            .digest('hex')}  ./${name}`,
+      )
       .join('\n')
     writeFileSync(join(directory, 'SHA256SUMS'), `${sums}\n`)
     try {
-      await expect(
-        runStaging(['--dir', directory, '--member', 'vizmaster', '--arch', 'arm64', '--vclaw-sha', sha, '--branch', 'main'], {}),
-      ).rejects.toThrow(/staging credentials are incomplete/)
+      await expect(runStaging(['--dir', directory, '--member', 'vizmaster', '--arch', 'arm64', '--vclaw-sha', sha, '--branch', 'main'], {})).rejects.toThrow(/staging credentials are incomplete/)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -3019,9 +3012,7 @@ describe('remaining release helper coverage', () => {
     const afterPack = await import('../scripts/release/after-pack.cjs')
     const empty = mkdtempSync(join(tmpdir(), 'vclaw-afterpack-'))
     try {
-      await expect(
-        (afterPack.default as unknown as (context: unknown) => Promise<unknown>)({ appOutDir: empty, packager: { appInfo: { productFilename: 'VizMaster' } } }),
-      ).rejects.toThrow()
+      await expect((afterPack.default as unknown as (context: unknown) => Promise<unknown>)({ appOutDir: empty, packager: { appInfo: { productFilename: 'VizMaster' } } })).rejects.toThrow()
     } finally {
       rmSync(empty, { recursive: true, force: true })
     }
@@ -3222,7 +3213,7 @@ describe('final branch hits', () => {
   test('member seams accept any one of the declared anchors (v1 anyOf seams)', () => {
     const root = mkdtempSync(join(tmpdir(), 'vclaw-seams-anyof-'))
     mkdirSync(join(root, 'electron'), { recursive: true })
-    writeFileSync(join(root, 'electron', 'harness.ts'), "export const HarnessDiscoveryService = 1\n")
+    writeFileSync(join(root, 'electron', 'harness.ts'), 'export const HarnessDiscoveryService = 1\n')
     try {
       const contract = {
         version: 4,
