@@ -38,14 +38,27 @@ function verifyBundledOmp(context) {
     throw new Error(`bundled omp: resources/harness/bin/${isMac ? 'omp' : 'omp.exe'} is missing — was ${isMac ? 'mac' : 'win'}.extraResources applied?`)
   }
   const ompName = isMac ? `omp-darwin-${arch}` : `omp-windows-${arch}.exe`
-  const releaseDir = join(__dirname, '..', '..', '..', 'vendors', 'oh-my-pi', 'releases', 'v18.16.0')
-  const sums = fs.readFileSync(join(releaseDir, 'SHA256SUMS.txt'), 'utf8')
-  const line = sums.split('\n').find((l) => l.trimEnd().endsWith(ompName))
-  if (!line) throw new Error(`bundled omp: no SHA256SUMS entry for ${ompName}`)
-  const expected = line.trim().split(/\s+/)[0].toLowerCase()
   const actual = crypto.createHash('sha256').update(fs.readFileSync(bundled)).digest('hex')
-  if (actual !== expected) {
-    throw new Error(`bundled omp: sha256 mismatch — expected ${expected.slice(0, 12)}…, got ${actual.slice(0, 12)}…`)
+  // The omp pin lives in package.json's extraResources, so never hardcode a
+  // release directory here: a stale pin silently rejects the binary it just
+  // copied. Find the release set whose SHA256SUMS names this exact file and
+  // digest; that proves the bundled bytes belong to a published set.
+  const releasesRoot = join(__dirname, '..', '..', '..', 'vendors', 'oh-my-pi', 'releases')
+  const sets = fs.readdirSync(releasesRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+  let expected
+  for (const set of sets) {
+    const sumsPath = join(releasesRoot, set.name, 'SHA256SUMS.txt')
+    if (!fs.existsSync(sumsPath)) continue
+    const line = fs.readFileSync(sumsPath, 'utf8').split('\n').find((l) => l.trimEnd().endsWith(ompName))
+    if (!line) continue
+    const candidate = line.trim().split(/\s+/)[0].toLowerCase()
+    if (candidate === actual) {
+      expected = actual
+      break
+    }
+  }
+  if (expected === undefined) {
+    throw new Error(`bundled omp: sha256 ${actual.slice(0, 12)}… does not match any ${ompName} in ${releasesRoot}`)
   }
   if (isMac) {
     const lipo = execFileSync('lipo', ['-archs', bundled], { encoding: 'utf8' })
