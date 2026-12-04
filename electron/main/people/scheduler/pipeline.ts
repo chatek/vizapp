@@ -11,7 +11,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, type Dirent } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
@@ -174,7 +174,7 @@ async function scanFiles(globs: readonly string[], root: string, options: ScanOp
   const found: ScannedFile[] = []
 
   const visit = async (dir: string): Promise<void> => {
-    let entries
+    let entries: Dirent[]
     try {
       entries = await readdir(dir, { withFileTypes: true })
     } catch {

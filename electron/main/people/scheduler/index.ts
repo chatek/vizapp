@@ -53,7 +53,9 @@ export function tokenize(
   const lower = text.toLowerCase()
   TERM_PATTERN.lastIndex = 0
   let match: RegExpExecArray | null
-  while ((match = TERM_PATTERN.exec(lower)) !== null) {
+  while (true) {
+    match = TERM_PATTERN.exec(lower)
+    if (match === null) break
     const term = match[0]
     if (seen.has(term)) continue
     seen.add(term)

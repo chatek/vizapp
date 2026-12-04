@@ -122,7 +122,9 @@ async function fullSignIn(harness: Harness, overrides: { payload?: Record<string
   const state = authorizeUrl.searchParams.get('state') ?? ''
   const nonce = authorizeUrl.searchParams.get('nonce') ?? ''
   // Pushed per call: each verification consumes one JWKS fetch unless cached.
-  ;(harness.routes[OIDC_JWKS_URI] ??= []).push(jwksDocument([signingJwk]))
+  const jwks = harness.routes[OIDC_JWKS_URI] ?? []
+  jwks.push(jwksDocument([signingJwk]))
+  harness.routes[OIDC_JWKS_URI] = jwks
   harness.routes[OIDC_TOKEN_ENDPOINT] = [
     {
       access_token: 'at-1',

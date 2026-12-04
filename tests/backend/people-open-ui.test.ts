@@ -142,7 +142,7 @@ describe('openPeopleUiWindow', () => {
     const h = harness()
     await openPeopleUiWindow(h.deps)
     const first = h.windows[0]
-    first?.closedListeners.splice(0).forEach((listener) => listener())
+    first?.closedListeners.splice(0).forEach((listener) => { listener() })
 
     const result = await openPeopleUiWindow(h.deps)
 

@@ -398,7 +398,7 @@ describe('arc client lifecycle', () => {
       publishPresence: true,
       agentParticle: 'vizmaster',
     })
-    expect(typeof (client?.options.identity as { sessionId: string }).sessionId).toBe('string')
+    expect(typeof (client?.options.identity as { sessionId: string } | undefined)?.sessionId).toBe('string')
     expect(logs.join('\n')).toContain('presence publishing as agents.hb.vizmaster.vcc.chance-h via nats://127.0.0.1:14222')
     await publisher.stop()
     expect(client?.stop).toHaveBeenCalledTimes(1)
