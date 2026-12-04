@@ -1,4 +1,4 @@
-import { Bookmark, Clock3, ExternalLink, Grid2x2, Layers, List, RefreshCw, Search } from 'lucide-react'
+import { Bookmark, Clock3, ExternalLink, Globe, Grid2x2, Layers, List, Monitor, Plus, RefreshCw, Search, Store } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { RegistryEligibleBuild, RegistryLink, RegistryState, VizshowBuild } from '@/types/api'
@@ -22,6 +22,14 @@ export interface VizShowsIndexProps {
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
   onSync?(): void | Promise<unknown>
+  /** Starts a fresh session (Create mode). */
+  onCreate?(): void
+  /** Opens the hosted web surface (Create / Manage modes). */
+  onOpenWeb?(): void
+  /** Opens this desktop's local VizMaster app (Create / Manage modes). */
+  onOpenLocalApp?(): void
+  /** Opens the hosted gallery (Manage mode). */
+  onOpenHosted?(): void
   /** Renders inside the inspector pane: no page max-width, tighter card grid. */
   compact?: boolean
 }
@@ -30,6 +38,14 @@ const TAB_OPTIONS: Array<{ value: VizShowsTab; label: string }> = [
   { value: 'mine', label: 'Mine' },
   { value: 'published', label: 'Published' },
   { value: 'public', label: 'Public' },
+]
+
+type VizShowsMode = 'browse' | 'create' | 'manage'
+
+const MODE_OPTIONS: Array<{ value: VizShowsMode; label: string }> = [
+  { value: 'browse', label: 'Browse' },
+  { value: 'create', label: 'Create' },
+  { value: 'manage', label: 'Manage' },
 ]
 
 type SyncBadge = 'local' | 'draft' | 'submitted' | 'published' | 'auth_required' | 'conflict'
@@ -139,8 +155,13 @@ export function VizShowsIndex({
   onOpenPublished,
   onOpenExternal,
   onSync,
+  onCreate,
+  onOpenWeb,
+  onOpenLocalApp,
+  onOpenHosted,
   compact = false,
 }: VizShowsIndexProps) {
+  const [mode, setMode] = useState<VizShowsMode>('browse')
   const [tab, setTab] = useState<VizShowsTab>('mine')
   const [query, setQuery] = useState('')
   const [view, setView] = useState<ShelfView>(readShelfView)
@@ -224,12 +245,26 @@ export function VizShowsIndex({
 
   return <div className={`page scroll-area${compact ? ' vizshows-panel' : ''}`}>
     <div className="page-container">
+      <nav className="vizshows-mode-nav" aria-label="VizShows sections">
+        {MODE_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={`vizshows-mode-btn${mode === option.value ? ' is-active' : ''}`}
+            aria-current={mode === option.value ? 'page' : undefined}
+            onClick={() => setMode(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </nav>
       <header className="page-header">
         <div>
           <h1>VizShows</h1>
           <p>Interactive builds made on this desktop. Open one in the Browser pane; sync shares it as a registry draft.</p>
         </div>
       </header>
+      {mode === 'browse' ? (<>
       <div className="page-tools">
         <div className="segmented" role="tablist" aria-label="VizShows catalog">
           {TAB_OPTIONS.map((option) => (
@@ -408,6 +443,108 @@ export function VizShowsIndex({
         </EmptyState>
       )}
       </div>
+      </>) : mode === 'create' ? (
+        <section className="vizshows-section" aria-labelledby="vizshows-create-title">
+          <h2 className="vizshows-section__title" id="vizshows-create-title">Create a VizShow</h2>
+          <p className="vizshows-section__copy">Start a session, or open the surfaces that build and preview VizShows.</p>
+          <div className="vizshows-actions">
+            <button
+              type="button"
+              className="vizshows-action vizshows-action--primary"
+              disabled={!onCreate}
+              onClick={() => { onCreate?.() }}
+            >
+              <span className="vizshows-action__icon" aria-hidden="true"><Plus size={15} /></span>
+              <span className="vizshows-action__text">
+                <strong>New session</strong>
+                <small>Start a prompt that produces a VizShow.</small>
+              </span>
+            </button>
+            {onOpenLocalApp ? (
+              <button type="button" className="vizshows-action" onClick={() => { onOpenLocalApp() }}>
+                <span className="vizshows-action__icon" aria-hidden="true"><Monitor size={15} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Open local app</strong>
+                  <small>Work in this desktop's VizMaster app.</small>
+                </span>
+              </button>
+            ) : null}
+            {onOpenWeb ? (
+              <button type="button" className="vizshows-action" onClick={() => { onOpenWeb() }}>
+                <span className="vizshows-action__icon" aria-hidden="true"><Globe size={15} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Open web</strong>
+                  <small>Open the hosted VizShows entry.</small>
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : (
+        <section className="vizshows-section" aria-labelledby="vizshows-manage-title">
+          <h2 className="vizshows-section__title" id="vizshows-manage-title">Manage registry</h2>
+          <p className="vizshows-section__copy">Sync local builds as registry drafts and open the hosted surfaces.</p>
+          <dl className="vizshows-status">
+            <div className="vizshows-status__row">
+              <dt>Last sync</dt>
+              <dd>{registry?.lastSyncedAt ? formatRelative(registry.lastSyncedAt) || 'Unknown' : 'Never'}</dd>
+            </div>
+            <div className="vizshows-status__row">
+              <dt>Session</dt>
+              <dd>{registry?.authRequired ? 'Sign-in required' : registry ? 'Available' : 'No registry snapshot'}</dd>
+            </div>
+            {registry?.error ? (
+              <div className="vizshows-status__row vizshows-status__row--error">
+                <dt>Error</dt>
+                <dd>{registry.error}</dd>
+              </div>
+            ) : null}
+          </dl>
+          <div className="vizshows-actions">
+            {onSync ? (
+              <button
+                type="button"
+                className="vizshows-action vizshows-action--primary"
+                disabled={syncPending}
+                onClick={() => { void onSync() }}
+              >
+                <span className="vizshows-action__icon" aria-hidden="true"><RefreshCw size={15} className={syncPending ? 'spin' : undefined} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Sync registry</strong>
+                  <small>{syncPending ? 'Syncing…' : 'Upload eligible builds as drafts.'}</small>
+                </span>
+              </button>
+            ) : null}
+            {onOpenWeb ? (
+              <button type="button" className="vizshows-action" onClick={() => { onOpenWeb() }}>
+                <span className="vizshows-action__icon" aria-hidden="true"><Globe size={15} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Open web</strong>
+                  <small>Open the hosted VizShows entry.</small>
+                </span>
+              </button>
+            ) : null}
+            {onOpenHosted ? (
+              <button type="button" className="vizshows-action" onClick={() => { onOpenHosted() }}>
+                <span className="vizshows-action__icon" aria-hidden="true"><Store size={15} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Open hosted gallery</strong>
+                  <small>Browse published shows in the hosted gallery.</small>
+                </span>
+              </button>
+            ) : null}
+            {onOpenLocalApp ? (
+              <button type="button" className="vizshows-action" onClick={() => { onOpenLocalApp() }}>
+                <span className="vizshows-action__icon" aria-hidden="true"><Monitor size={15} /></span>
+                <span className="vizshows-action__text">
+                  <strong>Open local app</strong>
+                  <small>Work in this desktop's VizMaster app.</small>
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </section>
+      )}
     </div>
   </div>
 }
