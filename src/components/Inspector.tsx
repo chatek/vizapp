@@ -53,6 +53,8 @@ export interface InspectorProps {
   onGrantProject(): Promise<void> | void
   /** Current composed show id, for the People tab's Share Show intent. */
   shareShowId?: string | null
+  /** Shelf data for the VizShows tab. */
+  vizShows?: VizShowsIndexProps
   overlay?: boolean
 }
 
@@ -94,6 +96,7 @@ export const Inspector = memo(function Inspector({ activeTab, onTabChange, onClo
       {resolvedTab === 'browser' ? <BrowserPanel platform={platform} home={browserHome} appThemeMode={appThemeMode} navigationRequest={browserNavigationRequest} onNavigationRequestHandled={onBrowserNavigationRequestHandled} onOpenExternal={onOpenExternal} annotations={browserAnnotations} agentTabs={agentBrowserTabs} activeAgentTabId={activeAgentTabId} previewSelected={agentPreviewSelected} onSelectAgentTab={onSelectAgentTab} onCloseAgentTab={onCloseAgentTab} onShowPreview={onShowBrowserPreview} onAgentSlotRect={onAgentSlotRect} agentSessionKey={agentSessionKey} onPreviewContext={onPreviewContext} previewPointerEvent={previewPointerEvent} onNavigateAgentTab={onNavigateAgentTab}/> : null}
       {resolvedTab === 'files' ? <FilesPanel project={project} git={git} onReveal={onRevealPath}/> : null}
       {resolvedTab === 'people' ? <PeoplePanel showId={shareShowId ?? null}/> : null}
+      {resolvedTab === 'vizshows' && vizShows ? <VizShowsIndex {...vizShows} compact /> : null}
     </div>
   </aside>
 })

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "builtAt": "2026-11-30T10:57:43Z",
+  "driver": "scripts/release/vizapp-remote-build.sh",
+  "host": "mac-m4-zhou",
+  "source": {
+    "vizmasterCommit": "485fcad420623fc9d8fd52d63a5dbefd5d1667a6",
+    "vizAppCommit": "0d833ef9d7664b3dcffc3df027e380d474ed7f87",
+    "vizAppBranch": "main",
+    "delivery": "tar of git-archive HEAD + product/payload overlay over ssh (host has no forgejo/github access)"
+  },
+  "arch": "arm64",
+  "artifact": {
+    "file": "VizMaster-1.1.22-vizmaster-arm64.dmg",
+    "bytes": 257230738,
+    "sha256": "d24c1ead1b0b2a65a7edf0eb2417fb8702b3ff56e45a26e9892469cf9a6dedd3",
+    "hdiutilVerify": "VALID (host and workstation)"
+  },
+  "zip": {
+    "file": "VizMaster-1.1.22-vizmaster-arm64.zip",
+    "bytes": 249166063,
+    "sha256": "f28d1f297d3e0d06a774eb2b1e353515afc1d48cbda7d4aa26c16e528be03627"
+  },
+  "identity": {
+    "CFBundleIdentifier": "com.vclaw.desktop",
+    "productJsonId": "vizmaster",
+    "executableSlices": "arm64",
+    "ompSlices": "arm64"
+  },
+  "omp": {
+    "release": "v18.16.0",
+    "binary": "omp-darwin-arm64",
+    "sha256": "d4a10d97488d6054d2b18198bd24f461079952c7e0fb75ba66336ca0df0cb99e"
+  },
+  "packageRc": 1,
+  "acceptedReds": [
+    "app.asar exceeds its size budget: 145916412 bytes (139.16 MiB) > 131072000 bytes (125.00 MiB);"
+  ],
+  "electronMirror": "https://npmmirror.com/mirrors/electron/"
+}
