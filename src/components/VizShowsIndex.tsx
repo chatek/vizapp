@@ -1,6 +1,6 @@
 import { Bookmark, Clock3, ExternalLink, Globe, Grid2x2, Layers, List, Monitor, Plus, RefreshCw, Search, Store } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, UIEvent } from 'react'
 import type { RegistryEligibleBuild, RegistryLink, RegistryState, VizshowBuild } from '@/types/api'
 import { formatRelative } from '@/lib/data'
 import { EmptyState, IconButton } from './ui'
@@ -54,6 +54,18 @@ type VizSource = 'local' | 'published' | 'public'
 
 const SHELF_VIEW_KEY = 'prime-work.vizshows-view'
 const PINNED_KEY = 'prime-work.vizshows-pinned'
+const SURFACE_KEY = 'prime-work.vizshows-surface.v1'
+const FOCUS_KEY = 'prime-work.vizshows-focus.v1'
+
+const MODE_VALUES: readonly VizShowsMode[] = ['browse', 'create', 'manage']
+const TAB_VALUES: readonly VizShowsTab[] = ['mine', 'published', 'public']
+
+interface SurfaceState {
+  mode: VizShowsMode
+  tab: VizShowsTab
+  query: string
+  scrollTop: number
+}
 
 const readShelfView = (): ShelfView => {
   try {
@@ -70,6 +82,41 @@ const readPinned = (): Set<string> => {
   } catch {
     return new Set()
   }
+}
+
+/** Surface state lives in sessionStorage: it survives the focus canvas, not a full restart. */
+const readSurface = (): SurfaceState => {
+  const fallback: SurfaceState = { mode: 'browse', tab: 'mine', query: '', scrollTop: 0 }
+  try {
+    const parsed: unknown = JSON.parse(window.sessionStorage.getItem(SURFACE_KEY) ?? 'null')
+    if (typeof parsed !== 'object' || parsed === null) return fallback
+    const raw = parsed as Record<string, unknown>
+    return {
+      mode: MODE_VALUES.includes(raw.mode as VizShowsMode) ? raw.mode as VizShowsMode : fallback.mode,
+      tab: TAB_VALUES.includes(raw.tab as VizShowsTab) ? raw.tab as VizShowsTab : fallback.tab,
+      query: typeof raw.query === 'string' ? raw.query : fallback.query,
+      scrollTop: typeof raw.scrollTop === 'number' && Number.isFinite(raw.scrollTop) && raw.scrollTop > 0 ? raw.scrollTop : 0,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+const writeSurface = (state: SurfaceState): void => {
+  try { window.sessionStorage.setItem(SURFACE_KEY, JSON.stringify(state)) } catch { /* storage may be unavailable */ }
+}
+
+const readFocusKey = (): string | null => {
+  try {
+    const key = window.sessionStorage.getItem(FOCUS_KEY)
+    return key ? key : null
+  } catch {
+    return null
+  }
+}
+
+const writeFocusKey = (cardKey: string): void => {
+  try { window.sessionStorage.setItem(FOCUS_KEY, cardKey) } catch { /* storage may be unavailable */ }
 }
 
 /** Stable hue pair per build: the card art is derived, never an image asset. */
@@ -94,6 +141,7 @@ const sourceLabel: Record<VizSource, string> = { local: 'Local', published: 'Pub
 const buildTitle = (build: VizshowBuild): string => build.prompt?.trim() || build.id
 
 interface ShelfCardProps {
+  cardKey: string
   seed: string
   title: string
   subtitle: string
@@ -105,8 +153,8 @@ interface ShelfCardProps {
   onTogglePin(): void
 }
 
-function ShelfCard({ seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin }: ShelfCardProps) {
-  return <article className={`viz-card${pinned ? ' is-saved' : ''}`}>
+function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin }: ShelfCardProps) {
+  return <article className={`viz-card${pinned ? ' is-saved' : ''}`} data-viz-card={cardKey}>
     <button type="button" className="viz-card__open" aria-label={`Open ${title}`} title={subtitle} onClick={onOpen}>
       <span className={`viz-card__art viz-card__art--${kind}`} style={artVars(seed)} aria-hidden="true" />
       <span className="viz-card__body">
@@ -161,11 +209,16 @@ export function VizShowsIndex({
   onOpenHosted,
   compact = false,
 }: VizShowsIndexProps) {
-  const [mode, setMode] = useState<VizShowsMode>('browse')
-  const [tab, setTab] = useState<VizShowsTab>('mine')
-  const [query, setQuery] = useState('')
+  const [restored] = useState(readSurface)
+  const [mode, setMode] = useState<VizShowsMode>(restored.mode)
+  const [tab, setTab] = useState<VizShowsTab>(restored.tab)
+  const [query, setQuery] = useState(restored.query)
   const [view, setView] = useState<ShelfView>(readShelfView)
   const [pinned, setPinned] = useState<Set<string>>(readPinned)
+  const [focusKey] = useState(readFocusKey)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const browseScrollRef = useRef(restored.scrollTop)
+  const focusDoneRef = useRef(false)
   const normalized = query.trim().toLowerCase()
   const mine = useMemo(
     () => builds.filter((build) => !normalized || `${build.prompt ?? ''} ${build.id}`.toLowerCase().includes(normalized)),
@@ -175,6 +228,56 @@ export function VizShowsIndex({
   useEffect(() => {
     try { window.localStorage.setItem(SHELF_VIEW_KEY, view) } catch { /* storage may be unavailable */ }
   }, [view])
+
+  useEffect(() => {
+    writeSurface({ mode, tab, query, scrollTop: browseScrollRef.current })
+  }, [mode, tab, query])
+
+  // The first frame lets the restored tab and filters lay out; keep trying
+  // until the scroll height can hold the saved offset so it is not clamped.
+  // Reapplied when Browse comes back.
+  useEffect(() => {
+    if (mode !== 'browse') return
+    const root = rootRef.current
+    const target = browseScrollRef.current
+    if (!root || target <= 0) return
+    let frame = 0
+    let attempts = 0
+    const apply = () => {
+      if (root.scrollHeight - root.clientHeight >= target) {
+        root.scrollTop = target
+        return
+      }
+      attempts += 1
+      if (attempts < 30) frame = window.requestAnimationFrame(apply)
+    }
+    frame = window.requestAnimationFrame(apply)
+    return () => window.cancelAnimationFrame(frame)
+  }, [mode])
+
+  // A remount after the focus canvas is a return to this shelf: focus the card
+  // that was opened, once, without disturbing the restored scroll position.
+  useEffect(() => {
+    if (focusKey === null || focusDoneRef.current) return
+    let frame = 0
+    let attempts = 0
+    const attempt = () => {
+      const root = rootRef.current
+      if (root) {
+        for (const element of root.querySelectorAll<HTMLElement>('[data-viz-card]')) {
+          if (element.dataset.vizCard !== focusKey) continue
+          const control = element.querySelector<HTMLElement>('button') ?? element
+          focusDoneRef.current = true
+          control.focus({ preventScroll: true })
+          return
+        }
+      }
+      attempts += 1
+      if (attempts < 30) frame = window.requestAnimationFrame(attempt)
+    }
+    frame = window.requestAnimationFrame(attempt)
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusKey])
 
   const togglePin = (key: string) => {
     setPinned((current) => {
@@ -220,6 +323,19 @@ export function VizShowsIndex({
     else if (localBuildId) onOpen(localBuildId)
   }
 
+  const onScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (mode !== 'browse') return
+    const scrollTop = event.currentTarget.scrollTop
+    browseScrollRef.current = scrollTop
+    writeSurface({ mode, tab, query, scrollTop })
+  }
+
+  /** Remember which card was opened so the remounted shelf can restore focus. */
+  const openCard = (cardKey: string, action: () => void) => {
+    writeFocusKey(cardKey)
+    action()
+  }
+
   const viewToggle = <div className="segmented viz-view-toggle" role="group" aria-label="Shelf layout">
     <button
       type="button"
@@ -243,7 +359,7 @@ export function VizShowsIndex({
     </button>
   </div>
 
-  return <div className={`page scroll-area${compact ? ' vizshows-panel' : ''}`}>
+  return <div ref={rootRef} onScroll={onScroll} className={`page scroll-area${compact ? ' vizshows-panel' : ''}`}>
     <div className="page-container">
       <nav className="vizshows-mode-nav" aria-label="VizShows sections">
         {MODE_OPTIONS.map((option) => (
@@ -314,6 +430,7 @@ export function VizShowsIndex({
               const source: VizSource = badge === 'published' ? 'published' : 'local'
               return <li key={build.id}>
                 <ShelfCard
+                  cardKey={build.id}
                   seed={`${kind}:${build.id}`}
                   title={title}
                   subtitle={build.id}
@@ -321,7 +438,7 @@ export function VizShowsIndex({
                   source={source}
                   badge={badge}
                   pinned={pinned.has(build.id)}
-                  onOpen={() => { void onOpen(build.id) }}
+                  onOpen={() => openCard(build.id, () => { void onOpen(build.id) })}
                   onTogglePin={() => togglePin(build.id)}
                 />
               </li>
@@ -335,17 +452,17 @@ export function VizShowsIndex({
               const kind = build.intent?.kind ?? eligibleByBuild.get(build.id)?.kind ?? 'unknown'
               const link = linkByBuild.get(build.id)
               const canSync = kind !== 'deck' && kind !== 'unknown' && eligibleByBuild.has(build.id) && onSync !== undefined && (link === undefined || linkHasConflict(link))
-              return <li key={build.id} className="activity-row">
+              return <li key={build.id} className="activity-row" data-viz-card={build.id}>
                 <button
                   type="button"
                   className="activity-row__main"
                   aria-label={`Open ${title}`}
                   title={build.id}
-                  onClick={() => { void onOpen(build.id) }}
+                  onClick={() => openCard(build.id, () => { void onOpen(build.id) })}
                   onKeyDown={(event) => {
                     if (event.key !== 'Enter') return
                     event.preventDefault()
-                    void onOpen(build.id)
+                    openCard(build.id, () => { void onOpen(build.id) })
                   }}
                 >
                   <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
@@ -399,6 +516,7 @@ export function VizShowsIndex({
               const badge: SyncBadge = linkHasConflict(link) ? 'conflict' : link.status
               return <li key={link.buildId}>
                 <ShelfCard
+                  cardKey={`ulid:${link.ulid}`}
                   seed={`${kind}:${link.ulid}`}
                   title={title}
                   subtitle={link.ulid}
@@ -406,7 +524,7 @@ export function VizShowsIndex({
                   source="published"
                   badge={badge}
                   pinned={pinned.has(`ulid:${link.ulid}`)}
-                  onOpen={() => openPublished(link.ulid, title, local?.id)}
+                  onOpen={() => openCard(`ulid:${link.ulid}`, () => openPublished(link.ulid, title, local?.id))}
                   onTogglePin={() => togglePin(`ulid:${link.ulid}`)}
                 />
               </li>
@@ -417,12 +535,12 @@ export function VizShowsIndex({
             {links.map((link) => {
               const local = builds.find((build) => build.id === link.buildId)
               const title = local ? buildTitle(local) : link.buildId
-              return <li key={link.buildId} className="activity-row">
+              return <li key={link.buildId} className="activity-row" data-viz-card={`ulid:${link.ulid}`}>
                 <button
                   type="button"
                   className="activity-row__main"
                   aria-label={`Open published build ${title}`}
-                  onClick={() => openPublished(link.ulid, title, local?.id)}
+                  onClick={() => openCard(`ulid:${link.ulid}`, () => openPublished(link.ulid, title, local?.id))}
                 >
                   <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
                   <span className="activity-main">
