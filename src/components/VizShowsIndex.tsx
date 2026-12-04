@@ -416,7 +416,6 @@ export function VizShowsIndex({
               onClick={() => setTab(option.value)}
             >
               {option.label}
-              {option.value === 'shared' ? <small className="viz-tab__hint">Members-only</small> : null}
             </button>
           ))}
         </div>
