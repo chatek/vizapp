@@ -83,6 +83,7 @@ function brokerOptions(overrides: Partial<VizShareBrokerOptions> = {}): VizShare
     },
     api: {
       listMine: async () => [],
+      listSharedWithMe: async () => ({ ok: true, shows: [] }),
       withdraw: async () => ({ revision: 2 }),
       createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
       uploadPoster: async () => ({ revision: 2 }),
@@ -105,6 +106,7 @@ describe('GET /v1/mine', () => {
           port: brokerPort,
           api: {
             listMine: async () => [mineRecord()],
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
             uploadPoster: async () => ({ revision: 2 }),
@@ -160,6 +162,7 @@ describe('GET /v1/mine', () => {
           port: brokerPort,
           api: {
             listMine: async () => [mineRecord()],
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
             uploadPoster: async () => ({ revision: 2 }),
@@ -241,6 +244,7 @@ describe('GET /v1/mine', () => {
           port: brokerPort,
           api: {
             listMine: async () => source,
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
             uploadPoster: async () => ({ revision: 2 }),

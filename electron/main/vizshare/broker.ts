@@ -40,7 +40,7 @@ export interface CaptureRect {
 export interface VizShareBrokerOptions {
   port: number
   oidc: Pick<OidcClient, 'status' | 'beginSignIn' | 'completeSignIn'>
-  api: Pick<VizShowApi, 'listMine' | 'submitViz' | 'withdraw' | 'createDraftOnly' | 'uploadPoster' | 'submitDraft'>
+  api: Pick<VizShowApi, 'listMine' | 'submitViz' | 'withdraw' | 'createDraftOnly' | 'uploadPoster' | 'submitDraft' | 'listSharedWithMe'>
   openExternal: (url: string) => Promise<void>
   isCapValid: (cap: string) => boolean
   /** File-delivered same-user agent capability; replaces Origin only for the two API routes. */
@@ -185,6 +185,7 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       options.isAgentCapValid?.(agentCap) === true &&
       ((url.pathname === '/v1/draft' && method === 'POST') ||
         (url.pathname === '/v1/mine' && method === 'GET') ||
+        (url.pathname === '/v1/shared-with-me' && method === 'GET') ||
         (url.pathname === '/v1/agent-assertion' && method === 'POST'))
 
     // Browser requests keep the Origin allow-list and CORS response. A valid
@@ -268,6 +269,16 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       sendJson(response, 200, {
         shows: agentDirect ? list.map((record) => projectRecordForAgent(record)) : list,
       })
+      return
+    }
+    if (url.pathname === '/v1/shared-with-me') {
+      requireMethod(response, method, 'GET')
+      if (method !== 'GET') return
+      // Members-only read the registry answers with its own sanitized shape:
+      // the desktop only ever sees `shows` or a coarse reason — a raw registry
+      // error body never crosses this loopback.
+      const result = await options.api.listSharedWithMe().catch(() => ({ ok: false as const, reason: 'error' as const }))
+      sendJson(response, 200, result.ok ? { shows: result.shows } : { ok: false, reason: result.reason })
       return
     }
     if (url.pathname === '/v1/agent-assertion') {

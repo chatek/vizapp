@@ -173,7 +173,7 @@ describe('RegistrySyncService.syncAll', () => {
     expect(stub.calls).toHaveLength(1)
     expect(readLink('build-a', registry)).toBeNull()
     expect(listDue(Date.now(), registry)).toEqual([])
-    expect(sync.state()).toMatchObject({ links: [], authRequired: true })
+    expect(await sync.state()).toMatchObject({ links: [], authRequired: true })
   })
 
   it('enqueues an upsert and reports pending on any other failure', async () => {
@@ -224,7 +224,7 @@ describe('RegistrySyncService.syncAll', () => {
     expect(stub.calls).toHaveLength(0)
     expect(readLink('build-a', registry)).toEqual(existing)
 
-    const state = sync.state()
+    const state = await sync.state()
     expect(state.links).toHaveLength(1)
     expect(state.eligible).toEqual([{ buildId: 'build-a', kind: 'vectorplay', prompt: PROMPT }])
     expect(state.lastSyncedAt).toBe(existing.lastSyncedAt)
@@ -275,7 +275,7 @@ describe('draft copy bounds', () => {
 })
 
 describe('eligibility', () => {
-  it('ignores unfinished builds, missing intents, and non-render kinds', () => {
+  it('ignores unfinished builds, missing intents, and non-render kinds', async () => {
     const builds = tempDir()
     const registry = tempDir()
     const capPath = join(tempDir(), 'cap')
@@ -304,16 +304,16 @@ describe('eligibility', () => {
 
     const sync = service({ builds, registry, capPath })
     expect(sync.scanEligible().map((build) => build.buildId)).toEqual(['done-render'])
-    expect(sync.state().eligible).toEqual([{ buildId: 'done-render', kind: 'three', prompt: PROMPT }])
+    expect((await sync.state()).eligible).toEqual([{ buildId: 'done-render', kind: 'three', prompt: PROMPT }])
   })
 
-  it('returns an empty state when the build root does not exist', () => {
+  it('returns an empty state when the build root does not exist', async () => {
     const builds = join(tempDir(), 'missing')
     const registry = tempDir()
     const capPath = join(tempDir(), 'cap')
     const sync = service({ builds, registry, capPath })
 
     expect(sync.scanEligible()).toEqual([])
-    expect(sync.state()).toEqual({ links: [], eligible: [], lastSyncedAt: null })
+    expect(await sync.state()).toEqual({ links: [], eligible: [], lastSyncedAt: null })
   })
 })

@@ -32,6 +32,7 @@ function broker(overrides: Partial<VizShareBrokerOptions> = {}): { handle: (requ
     },
     api: {
       listMine: async () => [],
+      listSharedWithMe: async () => ({ ok: true, shows: [] }),
       submitViz: async () => { throw new Error('not used') },
       withdraw: async () => { throw new Error('not used') },
       createDraftOnly: async () => { throw new Error('not used') },

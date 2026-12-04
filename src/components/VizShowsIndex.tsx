@@ -1,11 +1,11 @@
 import { Bookmark, Clock3, ExternalLink, Globe, Grid2x2, Layers, List, Monitor, Plus, RefreshCw, Search, Store } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, UIEvent } from 'react'
-import type { RegistryEligibleBuild, RegistryLink, RegistryState, VizshowBuild } from '@/types/api'
+import type { RegistryEligibleBuild, RegistryLink, RegistryState, SharedVizShow, VizshowBuild } from '@/types/api'
 import { formatRelative } from '@/lib/data'
 import { EmptyState, IconButton } from './ui'
 
-export type VizShowsTab = 'mine' | 'published' | 'public'
+export type VizShowsTab = 'mine' | 'published' | 'shared'
 
 export interface VizShowsIndexProps {
   /** Ready local builds, newest change first. */
@@ -18,6 +18,10 @@ export interface VizShowsIndexProps {
   onOpen(buildId: string): void
   /** Opens a published registry link on the hosted play surface. */
   onOpenPublished?(ulid: string, title: string): void
+  /** VizShows other members shared with the signed-in account (snapshot display projection). */
+  shared?: SharedVizShow[]
+  /** Sign-in state behind the shared list; absent before the first snapshot arrives. */
+  sharedAuth?: 'ok' | 'signed_out' | 'error'
   /** Optional: opens a build outside the app (the caller resolves the loopback URL). */
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
@@ -37,7 +41,7 @@ export interface VizShowsIndexProps {
 const TAB_OPTIONS: Array<{ value: VizShowsTab; label: string }> = [
   { value: 'mine', label: 'Mine' },
   { value: 'published', label: 'Published' },
-  { value: 'public', label: 'Public' },
+  { value: 'shared', label: 'Shared' },
 ]
 
 type VizShowsMode = 'browse' | 'create' | 'manage'
@@ -50,7 +54,7 @@ const MODE_OPTIONS: Array<{ value: VizShowsMode; label: string }> = [
 
 type SyncBadge = 'local' | 'draft' | 'submitted' | 'published' | 'auth_required' | 'conflict'
 type ShelfView = 'cards' | 'list'
-type VizSource = 'local' | 'published' | 'public'
+type VizSource = 'local' | 'published' | 'shared'
 
 const SHELF_VIEW_KEY = 'prime-work.vizshows-view'
 const PINNED_KEY = 'prime-work.vizshows-pinned'
@@ -58,7 +62,7 @@ const SURFACE_KEY = 'prime-work.vizshows-surface.v1'
 const FOCUS_KEY = 'prime-work.vizshows-focus.v1'
 
 const MODE_VALUES: readonly VizShowsMode[] = ['browse', 'create', 'manage']
-const TAB_VALUES: readonly VizShowsTab[] = ['mine', 'published', 'public']
+const TAB_VALUES: readonly VizShowsTab[] = ['mine', 'published', 'shared']
 
 interface SurfaceState {
   mode: VizShowsMode
@@ -146,7 +150,7 @@ const artVars = (seed: string): CSSProperties => {
   } as CSSProperties
 }
 
-const sourceLabel: Record<VizSource, string> = { local: 'Local', published: 'Published', public: 'Public' }
+const sourceLabel: Record<VizSource, string> = { local: 'Local', published: 'Published', shared: 'Shared' }
 const buildTitle = (build: VizshowBuild): string => build.prompt?.trim() || build.id
 
 interface ShelfCardProps {
@@ -156,7 +160,7 @@ interface ShelfCardProps {
   subtitle: string
   kind: string
   source: VizSource
-  badge: SyncBadge
+  badge: SyncBadge | 'shared'
   pinned: boolean
   onOpen(): void
   onTogglePin(): void
@@ -210,6 +214,8 @@ export function VizShowsIndex({
   syncPending = false,
   onOpen,
   onOpenPublished,
+  shared,
+  sharedAuth,
   onOpenExternal,
   onSync,
   onCreate,
@@ -337,6 +343,8 @@ export function VizShowsIndex({
     if (onOpenPublished) onOpenPublished(ulid, title)
     else if (localBuildId) onOpen(localBuildId)
   }
+  const sharedShows = useMemo(() => shared ?? [], [shared])
+  const openShared = (show: SharedVizShow) => { openPublished(show.id, show.title) }
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     if (mode !== 'browse') return
@@ -408,6 +416,7 @@ export function VizShowsIndex({
               onClick={() => setTab(option.value)}
             >
               {option.label}
+              {option.value === 'shared' ? <small className="viz-tab__hint">Members-only</small> : null}
             </button>
           ))}
         </div>
@@ -571,9 +580,66 @@ export function VizShowsIndex({
           </ul>
         )
       ) : (
-        <EmptyState icon={<Layers size={24} />} title="No public catalog yet">
-          Hosted catalog connects in the sync sprint
-        </EmptyState>
+        sharedAuth === 'signed_out' ? (
+          <EmptyState icon={<Layers size={24} />} title="Sign in to see shared VizShows">
+            Shares from other members need a registry session. Sign in on the Published tab, then come back — everything shared with your account appears here.
+          </EmptyState>
+        ) : sharedAuth === 'error' ? (
+          <EmptyState icon={<Layers size={24} />} title="Could not load shared VizShows">
+            The registry could not be reached. Check the connection and try again — the list returns once the registry answers.
+          </EmptyState>
+        ) : sharedShows.length === 0 ? (
+          <EmptyState icon={<Layers size={24} />} title="Nothing shared with you yet">
+            Shares from other members appear here.
+          </EmptyState>
+        ) : view === 'cards' ? (
+          <ul className="viz-shelf" aria-label="VizShows shared with you">
+            {sharedShows.map((show) => {
+              return <li key={show.id}>
+                <ShelfCard
+                  cardKey={`shared:${show.id}`}
+                  seed={`${show.kind}:${show.id}`}
+                  title={show.title}
+                  subtitle={show.blurb || show.id}
+                  kind={show.kind}
+                  source="shared"
+                  badge="shared"
+                  pinned={pinned.has(`shared:${show.id}`)}
+                  onOpen={() => openCard(`shared:${show.id}`, () => openShared(show))}
+                  onTogglePin={() => togglePin(`shared:${show.id}`)}
+                />
+              </li>
+            })}
+          </ul>
+        ) : (
+          <ul className="activity-list" style={{ margin: 0, padding: 0, listStyle: 'none' }} aria-label="VizShows shared with you">
+            {sharedShows.map((show) => {
+              return <li key={show.id} className="activity-row" data-viz-card={`shared:${show.id}`}>
+                <button
+                  type="button"
+                  className="activity-row__main"
+                  aria-label={`Open shared VizShow ${show.title}`}
+                  onClick={() => openCard(`shared:${show.id}`, () => openShared(show))}
+                >
+                  <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
+                  <span className="activity-main">
+                    <span>
+                      <strong>{show.title}</strong>
+                      <span className="activity-status" title="Shared by another member">Members-only</span>
+                      <span className="activity-status" title="Show kind">{show.kind}</span>
+                    </span>
+                    <small>{show.blurb || show.id}</small>
+                    <span>
+                      <span>{show.id.length <= 18 ? show.id : `…${show.id.slice(-16)}`}</span>
+                      <span><Clock3 size={11} />{formatRelative(show.updatedAt) || 'Unknown time'}</span>
+                      <span title="Granted">Shared {formatRelative(show.grantedAt) || 'recently'}</span>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            })}
+          </ul>
+        )
       )}
       </div>
       </>) : mode === 'create' ? (

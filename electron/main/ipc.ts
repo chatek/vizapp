@@ -662,7 +662,7 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   })
   handle('vclaw-vizshow:shows', () => services.shows.snapshot())
   // Local registry sync: reads the dataset cache, POSTs eligible builds through the broker.
-  handle('vclaw-registry:state', () => services.registry?.state() ?? { links: [], eligible: [], lastSyncedAt: null })
+  handle('vclaw-registry:state', async () => (await services.registry?.state()) ?? { links: [], eligible: [], lastSyncedAt: null })
   handle('vclaw-registry:sync', async () => {
     const service = services.registry
     if (!service) return { status: 'error' as const, synced: 0, skipped: 0, failed: 0, error: 'Registry sync is not available' }
@@ -677,7 +677,7 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       else if (item.status === 'pending') failed += 1
       if (firstError === undefined && item.error !== undefined) firstError = item.error
     }
-    const state = service.state()
+    const state = await service.state()
     const error = firstError ?? state.error
     const authRequired = state.authRequired === true || items.some((item) => item.status === 'auth_required')
     const status = authRequired ? 'auth_required' as const : failed > 0 || error !== undefined ? 'error' as const : 'ok' as const

@@ -504,12 +504,29 @@ export interface VizShowApiOptions {
   baseUrl?: string
 }
 
+/**
+ * The broker's sanitized view of `GET /api/vizshows/shared-with-me`: the
+ * registry's verbatim display rows on success, otherwise only a coarse reason
+ * (`signed_out` for the registry's 401, `error` for anything else) — a raw
+ * registry error body never crosses to the desktop or renderer.
+ */
+export type SharedWithMeResult =
+  | { ok: true; shows: unknown[] }
+  | { ok: false; reason: 'signed_out' | 'error' }
+
 export interface VizShowApi {
   createDraft(submission: VizShareSubmission): Promise<{ id: string; revision: number }>
   createDraftOnly(draft: VizShowDraft): Promise<{ id: string; revision: number }>
   uploadPoster(id: string, poster: VizPoster, ifMatch?: string): Promise<{ revision: number }>
   submit(id: string, ifMatch?: string, consentReceipt?: string): Promise<{ revision: number }>
   listMine(): Promise<unknown>
+  /**
+   * Members-only read: the registry's `shared-with-me` display projection,
+   * through the same bearer token every other call uses. Never leaks registry
+   * error bodies to the caller — a 401 collapses to `signed_out`, every other
+   * failure to `error`.
+   */
+  listSharedWithMe(): Promise<SharedWithMeResult>
   withdraw(id: string, revision?: number): Promise<{ revision: number }>
   submitViz(
     submission: VizShareSubmission,
@@ -607,6 +624,21 @@ class VizShowApiClient implements VizShowApi {
 
   async listMine(): Promise<unknown> {
     return (await this.request('/api/vizshows/mine')).body
+  }
+
+  async listSharedWithMe(): Promise<SharedWithMeResult> {
+    try {
+      const { body } = await this.request('/api/vizshows/shared-with-me')
+      const shows =
+        typeof body === 'object' && body !== null && 'shows' in body && Array.isArray(body.shows)
+          ? body.shows
+          : null
+      return shows === null ? { ok: false, reason: 'error' } : { ok: true, shows }
+    } catch (error) {
+      return error instanceof VizShowApiError && error.status === 401
+        ? { ok: false, reason: 'signed_out' }
+        : { ok: false, reason: 'error' }
+    }
   }
 
   async withdraw(id: string, revision?: number): Promise<{ revision: number }> {

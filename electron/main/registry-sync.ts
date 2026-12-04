@@ -315,13 +315,14 @@ export class RegistrySyncService {
     return results
   }
 
-  /** Local links plus the builds that would be drafted, and the newest sync time. */
-  state(): RegistryState {
+  /** Local links plus the builds that would be drafted, the newest sync time, and the shared-with-me listing. */
+  async state(): Promise<RegistryState> {
     const links = this.listLinks()
     let lastSyncedAt: string | null = null
     for (const link of links) {
       if (lastSyncedAt === null || link.lastSyncedAt > lastSyncedAt) lastSyncedAt = link.lastSyncedAt
     }
+    const shared = await this.fetchShared()
     return {
       links,
       eligible: this.scanEligible().map(({ buildId, intent, prompt }) => ({
@@ -332,6 +333,37 @@ export class RegistrySyncService {
       lastSyncedAt,
       ...(this.lastAuthRequired ? { authRequired: true } : {}),
       ...(this.lastError === undefined ? {} : { error: this.lastError }),
+      ...shared,
+    }
+  }
+
+  /**
+   * Members-only read through the broker loopback (the broker owns the OIDC
+   * token and the registry base URL). Refreshed on every `state()` — the same
+   * cadence the renderer's registry poll already serves — and never throws:
+   * any failure collapses to `signed_out` (the registry's 401) or `error`.
+   */
+  private async fetchShared(): Promise<Pick<RegistryState, 'shared' | 'sharedAuth'>> {
+    let cap: string
+    try {
+      cap = readCapability(this.capPath)
+    } catch {
+      return { sharedAuth: 'error' }
+    }
+    try {
+      const response = await this.fetchImpl(`${this.brokerUrl}/v1/shared-with-me`, {
+        headers: { accept: 'application/json', 'x-vizshare-cap': cap },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+      if (response.status === 401) return { sharedAuth: 'signed_out' }
+      if (response.status !== 200) return { sharedAuth: 'error' }
+      const body = await readJsonResponse(response)
+      const shows = typeof body === 'object' && body !== null && 'shows' in body && Array.isArray(body.shows)
+        ? body.shows
+        : null
+      return shows === null ? { sharedAuth: 'error' } : { shared: shows as RegistryState['shared'], sharedAuth: 'ok' }
+    } catch {
+      return { sharedAuth: 'error' }
     }
   }
 

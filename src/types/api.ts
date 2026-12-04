@@ -116,6 +116,23 @@ export interface RegistryEligibleBuild {
   prompt?: string
 }
 
+/** One VizShow another member shared with this account (registry display projection). */
+export interface SharedVizShow {
+  id: string
+  title: string
+  blurb: string
+  tutorialId?: string
+  kind: string
+  lang?: string
+  tags?: string[]
+  subject?: string
+  grade?: string
+  revision?: number
+  createdAt?: string
+  updatedAt: string
+  grantedAt: string
+}
+
 export interface RegistryState {
   links: RegistryLink[]
   eligible: RegistryEligibleBuild[]
@@ -123,6 +140,10 @@ export interface RegistryState {
   /** True when the last sync needed a sign-in the desktop does not have. */
   authRequired?: boolean
   error?: string
+  /** VizShows other members shared with the signed-in account, newest update first. */
+  shared?: SharedVizShow[]
+  /** Sign-in state behind the shared list: ok, signed out, or snapshot fetch error. */
+  sharedAuth?: 'ok' | 'signed_out' | 'error'
 }
 
 export interface RegistrySyncResult {

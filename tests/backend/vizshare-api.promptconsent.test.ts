@@ -104,6 +104,7 @@ function brokerOptions(overrides: Partial<VizShareBrokerOptions> = {}): VizShare
     },
     api: {
       listMine: async () => [],
+      listSharedWithMe: async () => ({ ok: true, shows: [] }),
       withdraw: async () => ({ revision: 2 }),
       createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
       uploadPoster: async () => ({ revision: 2 }),
@@ -192,6 +193,7 @@ describe('broker prompt consent wiring', () => {
           port: brokerPort,
           api: {
             listMine: async () => [],
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
             uploadPoster: async () => ({ revision: 2 }),
@@ -317,6 +319,7 @@ describe('broker prompt consent wiring', () => {
           port: brokerPort,
           api: {
             listMine: async () => [],
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async (received: VizShowDraft) => {
               seenDraft = received
@@ -357,6 +360,7 @@ describe('broker prompt consent wiring', () => {
           port: brokerPort,
           api: {
             listMine: async () => [{ id: DRAFT_ID, revision: 1, status: 'draft', tutorialId: 'unit-circle' }],
+            listSharedWithMe: async () => ({ ok: true, shows: [] }),
             withdraw: async () => ({ revision: 2 }),
             createDraftOnly: async () => ({ id: DRAFT_ID, revision: 1 }),
             uploadPoster: async () => ({ revision: 2 }),
