@@ -110,6 +110,33 @@ describe('renderStatusPage', () => {
 })
 
 describe('VizshowService status route', () => {
+  it('redirects a ready build status URL to the build instead of stranding the pane', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vizshow-root-'))
+    paths.push(root)
+    const id = '20261122T100001Z-ready-bbbb'
+    const directory = join(root, id)
+    mkdirSync(directory)
+    writeFileSync(join(directory, 'index.html'), '<!doctype html><title>ready</title>')
+    writeFileSync(join(directory, 'BUILD.json'), JSON.stringify({
+      id,
+      prompt: 'ready prompt',
+      createdAt: '2026-11-22T10:00:01.000Z',
+      entry: 'index.html',
+      status: 'done',
+    }))
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      const resolved = await service.statusUrl(id)
+      expect(resolved.ok).toBe(true)
+      if (!resolved.ok) return
+      const response = await fetch(resolved.url, { redirect: 'manual' })
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(`/${id}/`)
+    } finally {
+      await service.stop()
+    }
+  })
+
   it('serves the status page for a broken build directory over loopback', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vizshow-root-'))
     paths.push(root)

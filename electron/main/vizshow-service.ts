@@ -673,6 +673,16 @@ export class VizshowService {
     if (statusMatch) {
       const requested = (statusMatch[1] ?? '').replace(/\/$/, '')
       const entry = requested ? this.scanAll().find((candidate) => candidate.id === requested) : undefined
+      // A stale status URL for a build that has since finished must not strand the
+      // pane on a "ready, reopen from the pill" page. Send the visitor to the build.
+      if (entry?.status === 'done') {
+        response.writeHead(302, {
+          location: `/${encodeURIComponent(entry.id)}/`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        }).end()
+        return
+      }
       this.#sendChromeDocument(request, response, renderStatusPage(entry ?? null, requested || null, { port: this.#port, identity: this.#identity() }), STATUS_DOCUMENT_CSP)
       return
     }
