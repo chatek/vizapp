@@ -7,7 +7,6 @@ import type { ProjectScriptKind } from '@/components/ProjectRunControl'
 import { ChangesCard } from '@/components/ChangesCard'
 import { Composer } from '@/components/Composer'
 import { VizshowChip } from '@/components/VizshowChip'
-import { VizShowsIndex } from '@/components/VizShowsIndex'
 import type { TerminalDrawerHandle } from '@/components/TerminalDrawer'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { NoHarnessPrompt } from '@/components/NoHarnessPrompt'
@@ -530,10 +529,12 @@ export default function App() {
 
   const exitVizFocus = useCallback(() => {
     setVizFocus(null)
+    settingsState.selectInspectorTab('vizshows')
+    settingsState.setInspectorOpen(true)
     if (!vizFocusSidebarRestoreRef.current) return
     vizFocusSidebarRestoreRef.current = false
     settingsState.setSidebarOpen(true)
-  }, [settingsState.setSidebarOpen])
+  }, [settingsState.selectInspectorTab, settingsState.setInspectorOpen, settingsState.setSidebarOpen])
 
   const openVizshowBuild = useCallback((buildId: string) => {
     const api = window.prime?.vizshow
@@ -574,9 +575,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [exitVizFocus, vizFocus])
-  useEffect(() => {
-    if (vizFocus && view !== 'vizshows') exitVizFocus()
-  }, [exitVizFocus, view, vizFocus])
 
   // Registry sync is optional: a preload without the service leaves the index purely local.
   const refreshRegistry = useCallback(() => {
@@ -979,11 +977,11 @@ export default function App() {
   }, [bridge, busy, externalSessionRunning, queuedMessages, sendPrompt, submitting])
 
   const vizshowBuilds = vizshow.snapshot?.builds ?? EMPTY_BUILDS
-  // Fetch links/eligibility when the index opens and whenever the build list gains or loses a row.
+  // Fetch links/eligibility when the shelf tab opens and whenever the build list gains or loses a row.
   useEffect(() => {
-    if (view !== 'vizshows') return
+    if (settingsState.inspectorTab !== 'vizshows') return
     void refreshRegistry()
-  }, [view, refreshRegistry, vizshowBuilds.length])
+  }, [settingsState.inspectorTab, refreshRegistry, vizshowBuilds.length])
   const page = view === 'projects' ? <ProjectsPage projects={projects} sortMode={settingsState.settings.projectSortMode} onAdd={() => void addProject()} onOpen={selectProject} onRemove={(project) => void removeProject(project)} onTogglePin={(project) => void togglePinProject(project)} />
     : view === 'activity' ? <ActivityPage sessions={sessions} projects={projects} clearedActivity={clearedActivity} onOpen={selectSession} onClear={clearActivity} />
     : view === 'scheduled' ? <ScheduledPage harness={activeHarness} schedules={schedules} nativeHeartbeats={activeHarness === 'prime' ? heartbeats : []} projects={projects} sessions={sessions} models={provider.catalog?.models ?? EMPTY_MODELS} lastSelectedModel={provider.model} error={scheduleError} initialProjectId={activeProject?.id} initialSessionId={activeSession?.id} selectedScheduleId={scheduleFocusId} onCreate={createSchedule} onUpdate={updateSchedule} onPause={(id: string) => mutateSchedule(() => bridge!.schedules.pause(id))} onResume={(id: string) => mutateSchedule(() => bridge!.schedules.resume(id))} onDelete={(id: string) => mutateSchedule(() => bridge!.schedules.delete(id))} onRunNow={(id: string) => mutateSchedule(() => bridge!.schedules.runNow(id))} onPreview={async (timing: ScheduleTiming) => bridge ? bridge.schedules.preview(timing, 3) : { timing, occurrences: [] }} onOpenSession={openScheduledSession} onManageHeartbeat={manageHeartbeat} />
@@ -994,10 +992,10 @@ export default function App() {
         setBrowserGeneration((value) => value + 1)
       }} onOpenDocs={(providerId) => openExternal(PROVIDER_SUBSCRIBE_URLS[providerId ?? ''] ?? HARNESS_PROVIDER_DOCS[activeHarness])} /> : null
 
-  const vizFocusActive = view === 'vizshows' && vizFocus !== null
+  const vizFocusActive = vizFocus !== null
   const inspectorPane = inspectorVisible ? <>
     <ResizeHandle orientation="vertical" label="Resize inspector" value={layout.inspectorWidth} min={INSPECTOR_MIN} max={layout.inspectorMax} defaultValue={INSPECTOR_DEFAULT} onChange={layout.setInspectorWidth} />
-    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={settingsState.selectInspectorTab} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} overlay={layout.compactLayout} platform={platform} /></Suspense>
+    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={(tab) => { if (tab === 'vizshows') openInspectorTab(tab); else settingsState.selectInspectorTab(tab) }} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} vizShows={{ builds: vizshowBuilds, registry: registryState, syncPending: registrySyncPending, onOpen: openVizshowBuild, onOpenPublished: openVizshowPublished, onOpenExternal: openVizshowBuildExternal, onSync: syncRegistry }} overlay={layout.compactLayout} platform={platform} /></Suspense>
     <button type="button" className="panel-scrim panel-scrim--inspector" aria-label="Close inspector" onClick={toggleInspector} />
   </> : null
 
@@ -1006,7 +1004,7 @@ export default function App() {
     {sidebarVisible && initialized && !vizFocusActive ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
     <div className="workbench" inert={!vizFocusActive && layout.compactLayout && sidebarVisible ? true : undefined}>
       {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openBrowser} platform={platform} />}
-      <div className="workbench__content">{view === 'session' ? <div ref={layout.workspaceRowRef} className="session-workspace" style={{ '--inspector-width': `${layout.inspectorWidth}px`, '--terminal-height': `${layout.terminalHeight}px` } as CSSProperties}>
+      <div className="workbench__content">{view === 'session' ? <div ref={layout.workspaceRowRef} className={`session-workspace${vizFocusActive ? ' is-viz-focus' : ''}`} style={{ '--inspector-width': `${layout.inspectorWidth}px`, '--terminal-height': `${layout.terminalHeight}px` } as CSSProperties}>
         <div ref={layout.sessionWorkspaceRef} className="conversation-column">
           <main className="conversation-pane">
             <Suspense fallback={<LoadingPanel label="conversation" />}><Transcript key={workspace.activeSessionId ?? 'new-session'} messages={workspace.messages} git={git} harness={activeHarness} loading={workspace.loadingSession} active={busy || activeSession?.status === 'running'} showReasoning={settingsState.settings.showReasoningSummaries} showTools={settingsState.settings.showToolCalls} onOpenChanges={openChanges} onSuggestion={(prompt) => { void sendPrompt(prompt).catch(() => undefined) }} suggestionsDisabled={!activeProject || workspace.loadingSession || submitting} showPinnedChanges={false} bottomDockHasChanges={Boolean(git.files.length && settingsState.settings.showFileChangesPopup && !changesCardDismissed)} queuedMessageCount={queuedMessages.length + harnessQueuedMessageCount} onOpenSessionReference={(sessionId, harness) => { const session = sessions.find((candidate) => candidate.id === sessionId && candidate.harness === harness && !candidate.archived && candidate.depth === 0); if (session) void selectSession(session); else setToast('That referenced session is archived or no longer available.') }} /></Suspense>
@@ -1019,15 +1017,6 @@ export default function App() {
           {terminalSessions.map((terminal) => <Suspense key={terminal.id} fallback={terminal.id === activeTerminalSession?.id ? <TerminalLoadingPanel /> : null}><TerminalDrawer ref={(handle) => { if (handle) terminalDrawerRefs.current.set(terminal.id, handle); else terminalDrawerRefs.current.delete(terminal.id) }} visible={terminal.id === activeTerminalSession?.id} cwd={terminal.cwd} sessionPath={terminal.sessionPath} shell={settingsState.settings.terminalShell} initialCommand={terminal.initialCommand} height={layout.terminalHeight} minHeight={TERMINAL_MIN} maxHeight={layout.terminalMax} defaultHeight={TERMINAL_DEFAULT} onHeightChange={layout.setTerminalHeight} onClose={() => closeTerminal(terminal.id)} onError={reportError} onInitialCommandConsumed={() => setTerminalSessions((current) => current.map((item) => item.id === terminal.id ? { ...item, initialCommand: undefined } : item))} onOpenLink={openTerminalLink} onReady={() => setTerminalDrawerRevision((revision) => revision + 1)} onSelectionChange={(selection) => { if (terminal.id === activeTerminalSession?.id) setTerminalSelection(selection) }} /></Suspense>)}
         </div>
           {inspectorPane}
-      </div> : view === 'vizshows' ? <div ref={layout.workspaceRowRef} className={`session-workspace${vizFocusActive ? ' is-viz-focus' : ''}`} style={{ '--inspector-width': `${layout.inspectorWidth}px` } as CSSProperties}>
-        <div ref={layout.sessionWorkspaceRef} className="conversation-column">
-          <main className="conversation-pane">
-            <Suspense fallback={<LoadingPanel label="VizShows" />}>
-              <VizShowsIndex builds={vizshowBuilds} registry={registryState} syncPending={registrySyncPending} onOpen={openVizshowBuild} onOpenPublished={openVizshowPublished} onOpenExternal={openVizshowBuildExternal} onSync={syncRegistry} />
-            </Suspense>
-          </main>
-        </div>
-        {inspectorPane}
         {vizFocusActive && vizFocus ? <div className="viz-focus-bar" role="region" aria-label="VizShow focus">
           <button type="button" className="viz-focus-bar__back" onClick={exitVizFocus}><ArrowLeft size={14} /> Shelf</button>
           <strong title={vizFocus.title}>{vizFocus.title}</strong>

@@ -22,6 +22,8 @@ export interface VizShowsIndexProps {
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
   onSync?(): void | Promise<unknown>
+  /** Renders inside the inspector pane: no page max-width, tighter card grid. */
+  compact?: boolean
 }
 
 const TAB_OPTIONS: Array<{ value: VizShowsTab; label: string }> = [
@@ -137,6 +139,7 @@ export function VizShowsIndex({
   onOpenPublished,
   onOpenExternal,
   onSync,
+  compact = false,
 }: VizShowsIndexProps) {
   const [tab, setTab] = useState<VizShowsTab>('mine')
   const [query, setQuery] = useState('')
@@ -219,7 +222,7 @@ export function VizShowsIndex({
     </button>
   </div>
 
-  return <div className="page scroll-area">
+  return <div className={`page scroll-area${compact ? ' vizshows-panel' : ''}`}>
     <div className="page-container">
       <header className="page-header">
         <div>
