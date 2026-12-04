@@ -567,6 +567,32 @@ export default function App() {
   }, [appUpdates.act, appUpdates.state.phase, openTerminalLink])
   // `vizshow://` transcript links and the VizShow chip both hand a resolved loopback URL here.
   const vizshow = useVizshow(activeSession?.filePath)
+  // The chip's VizShow button opens the loopback server's ROOT hub, never a build. A port is
+  // known once the server has bound; otherwise `url()` binds it lazily and `state()` re-reads
+  // the resolved base URL. The fixed fallback only applies when no bridge can answer.
+  const openVizShowHub = useCallback(() => {
+    setAgentPreviewSelected(true)
+    openInspectorTab('browser')
+    const navigateToHub = (baseUrl: string | null): void => {
+      const root = `${(baseUrl ?? 'http://127.0.0.1:47361').replace(/\/+$/, '')}/`
+      setBrowserNavigationRequest((current) => ({ id: (current?.id ?? 0) + 1, url: root }))
+    }
+    if (vizshow.snapshot?.baseUrl) {
+      navigateToHub(vizshow.snapshot.baseUrl)
+      return
+    }
+    const api = window.prime?.vizshow
+    if (!api) {
+      navigateToHub(null)
+      return
+    }
+    void (async () => {
+      // Binding is best-effort: even a failed build resolution leaves the server bound.
+      try { await api.url() } catch { /* fall through to a fresh state read */ }
+      const snapshot = await api.state().catch(() => null)
+      navigateToHub(snapshot?.baseUrl ?? null)
+    })()
+  }, [openInspectorTab, vizshow.snapshot])
   const currentShowId = useCurrentShow()
   useEffect(() => setVizshowNavigator((url) => openTerminalLink(url, false)), [openTerminalLink])
   // Play-streams delta 1 (login-jump, D5): when the desktop gains its vclaw identity
@@ -932,13 +958,7 @@ export default function App() {
             <Suspense fallback={<LoadingPanel label="conversation" />}><Transcript key={workspace.activeSessionId ?? 'new-session'} messages={workspace.messages} git={git} harness={activeHarness} loading={workspace.loadingSession} active={busy || activeSession?.status === 'running'} showReasoning={settingsState.settings.showReasoningSummaries} showTools={settingsState.settings.showToolCalls} onOpenChanges={openChanges} onSuggestion={(prompt) => { void sendPrompt(prompt).catch(() => undefined) }} suggestionsDisabled={!activeProject || workspace.loadingSession || submitting} showPinnedChanges={false} bottomDockHasChanges={Boolean(git.files.length && settingsState.settings.showFileChangesPopup && !changesCardDismissed)} queuedMessageCount={queuedMessages.length + harnessQueuedMessageCount} onOpenSessionReference={(sessionId, harness) => { const session = sessions.find((candidate) => candidate.id === sessionId && candidate.harness === harness && !candidate.archived && candidate.depth === 0); if (session) void selectSession(session); else setToast('That referenced session is archived or no longer available.') }} /></Suspense>
             <div className="conversation-bottom-dock">
               {git.files.length && settingsState.settings.showFileChangesPopup && !changesCardDismissed ? <ChangesCard git={git} onOpenChanges={openChanges} onClose={() => setChangesCardDismissed(true)} /> : null}
-              <VizshowChip
-                snapshot={vizshow.snapshot}
-                fresh={vizshow.fresh}
-                pending={vizshow.pending}
-                onOpenLatest={vizshow.openSession}
-                onOpenPreview={vizshow.openPreview}
-              />
+              <VizshowChip onOpenVizShow={openVizShowHub} onOpenPeople={() => openInspectorTab('people')} />
               <Composer key={workspace.activeSessionId ? `${activeProject?.id ?? 'no-project'}:${workspace.activeSessionId}` : `${activeProject?.id ?? 'no-project'}:new:${workspace.workspaceGeneration}`} draftKey={workspace.activeSessionId ? `${activeProject?.id ?? 'no-project'}:${workspace.activeSessionId}` : `${activeProject?.id ?? 'no-project'}:new`} busy={busy} submitting={submitting} loading={workspace.loadingSession} disabled={!activeProject} messageEnterAction={settingsState.settings.messageEnterAction} voice={bridge?.voice} transcriptionProvider={settingsState.settings.voiceTranscriptionProvider} model={provider.model} effort={provider.effort} modelsByProvider={provider.modelsByProvider} providers={provider.catalog?.providers ?? EMPTY_PROVIDERS} reasoningLevels={provider.reasoningLevels} fast={provider.fast} fastSupported={provider.selectedModel?.fastModeSupported ?? false} fastAvailable={workspace.runtime?.fastModeAvailable !== false} checkoutCatalog={checkoutCatalog} checkoutLabel={git.branch ?? activeProject?.gitBranch ?? activeProject?.name} checkoutsLoading={checkoutsLoading} onExecuteCheckout={bridge && activeProject && !activeProject.inferred && checkoutCatalog ? executeCheckout : undefined} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} harness={activeHarness} imageInputSupported={Boolean(provider.selectedModel?.input.includes('image'))} contextUsage={workspace.runtime?.contextUsage} sessionUsage={workspace.runtime?.sessionUsage} executingModel={workspace.runtime?.executingModel} skills={pluginSkills.skills} sessions={mentionableSessions} annotations={browserAnnotations.annotations} terminalSelection={terminalSelection} getTerminalContext={getTerminalContext} queuedMessages={queuedMessages} harnessQueuedMessageCount={harnessQueuedMessageCount} onDeleteQueuedMessage={removeQueuedMessage} onEditQueuedMessage={removeQueuedMessage} sendSignal={browserAnnotations.sendSignal} onModelChange={provider.changeModel} onEffortChange={provider.changeEffort} onFastChange={provider.changeFast} onSend={sendPrompt} onStop={stopRuntime} onRemoveAnnotation={browserAnnotations.remove} onClearAnnotations={browserAnnotations.clear} onClearTerminalSelection={clearTerminalSelection} extensionWidgets={extension.extensionWidgets} inspectorVisible={inspectorVisible} inspectorTab={settingsState.inspectorTab} onOpenInspector={openInspectorTab} />
             </div>
           </main>

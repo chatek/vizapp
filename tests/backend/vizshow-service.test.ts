@@ -178,6 +178,66 @@ describe('loopback server', () => {
   })
 })
 
+describe('hub page', () => {
+  it('lists local builds and the hosted gallery with no script', async () => {
+    const root = tempRoot()
+    writeBuild(root, 'older-show', { id: 'older-show', status: 'done', prompt: 'Older show', createdAt: '2026-11-01T00:00:00Z' })
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done', prompt: 'Graph the parabola', createdAt: '2026-11-02T00:00:00Z' })
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      const resolved = await service.urlFor('show-1')
+      if (!resolved.ok) throw new Error(resolved.error)
+      const base = resolved.url.replace(/show-1\/$/, '')
+
+      const response = await fetch(base)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      const csp = response.headers.get('content-security-policy') ?? ''
+      expect(csp).toContain("style-src 'unsafe-inline'")
+      expect(csp).toContain("default-src 'none'")
+
+      const html = await response.text()
+      expect(html).toContain('<title>VizShows</title>')
+      // The Local/Public switch is CSS-only radio tabs, not a script.
+      expect(html).toContain('for="tab-local">Local</label>')
+      expect(html).toContain('for="tab-public">Public</label>')
+      expect(html).not.toContain('<script')
+      // A servable build links to its shell by id, with the prompt as its title.
+      expect(html).toContain('href="/show-1/"')
+      expect(html).toContain('Graph the parabola')
+      // Newest first.
+      expect(html.indexOf('href="/show-1/"')).toBeLessThan(html.indexOf('href="/older-show/"'))
+      // Public tab points at the hosted catalogue.
+      expect(html).toContain('href="https://vizmaster.app/play/"')
+      expect(html).toContain('Open public gallery on vizmaster.app')
+
+      const head = await fetch(base, { method: 'HEAD' })
+      expect(head.status).toBe(200)
+      expect(head.headers.get('content-type')).toContain('text/html')
+      expect(await head.text()).toBe('')
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('shows an empty state when nothing is servable', async () => {
+    const root = tempRoot()
+    const service = new VizshowService({ root, port: 0 })
+    try {
+      const status = await service.statusUrl()
+      if (!status.ok) throw new Error(status.error)
+      const base = status.url.replace(/__status\/?$/, '')
+      const response = await fetch(base)
+      expect(response.status).toBe(200)
+      const html = await response.text()
+      expect(html).toContain('No local VizShows yet')
+      expect(html).toContain('href="https://vizmaster.app/play/"')
+    } finally {
+      await service.stop()
+    }
+  })
+})
+
 describe('local shell', () => {
   it('wraps the build without touching a byte of it', async () => {
     const root = tempRoot()

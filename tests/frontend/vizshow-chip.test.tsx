@@ -93,54 +93,35 @@ describe('vizshow links', () => {
 
 describe('vizshow chip', () => {
   const render = (props: Partial<Parameters<typeof VizshowChip>[0]> = {}) => act(() => root.render(
-    <VizshowChip
-      snapshot={snapshot()}
-      fresh={false}
-      pending={false}
-      onOpenLatest={vi.fn()}
-      onOpenPreview={vi.fn(async () => ({ ok: true as const, url: 'http://localhost:5174/' }))}
-      {...props}
-    />,
+    <VizshowChip onOpenVizShow={vi.fn()} onOpenPeople={vi.fn()} {...props} />,
   ))
 
-  it('names the latest build and announces a fresh one', () => {
-    render({ fresh: true })
-    const chip = container.querySelector('.vizshow-chip--build') as HTMLButtonElement
-    expect(chip.textContent).toContain('VizShow · …c-functions-9f2c')
-    expect(chip.className).toContain('is-fresh')
-    expect(chip.querySelector('.vizshow-chip__fresh')?.textContent).toBe('new')
-    expect(chip.getAttribute('title')).toBe('solve it')
+  it('always shows the VizShow and People buttons with compact labels', () => {
+    render()
+    const buttons = container.querySelectorAll('.vizshow-chip')
+    expect(buttons).toHaveLength(2)
+    const vizshow = container.querySelector('.vizshow-chip--build') as HTMLButtonElement
+    const people = container.querySelector('.vizshow-chip--preview') as HTMLButtonElement
+    expect(vizshow.textContent).toBe('VizShow')
+    expect(vizshow.getAttribute('aria-label')).toBe('Open the local VizShow hub')
+    expect(people.textContent).toBe('People')
+    expect(people.getAttribute('aria-label')).toBe('Open the People panel')
   })
 
-  it('offers the live project beside it and navigates on success', async () => {
+  it('opens the local hub and the People tab without spawning a preview', () => {
     const navigate = vi.fn()
     setVizshowNavigator(navigate)
-    render()
+    const onOpenVizShow = vi.fn()
+    const onOpenPeople = vi.fn()
+    render({ onOpenVizShow, onOpenPeople })
 
-    const preview = container.querySelector('.vizshow-chip--preview') as HTMLButtonElement
-    expect(preview.getAttribute('aria-label')).toBe('Open the public Viz preview')
+    const vizshow = container.querySelector('.vizshow-chip--build') as HTMLButtonElement
+    const people = container.querySelector('.vizshow-chip--preview') as HTMLButtonElement
+    vizshow.click()
+    people.click()
 
-    await act(async () => {
-      preview.click()
-      await Promise.resolve()
-    })
-    expect(navigate).toHaveBeenCalledWith('http://localhost:5174/')
-  })
-
-  it('shows a localized failure when the preview cannot start', async () => {
-    render({ onOpenPreview: vi.fn(async () => ({ ok: false as const, error: 'no_project' })) })
-    const preview = container.querySelector('.vizshow-chip--preview') as HTMLButtonElement
-
-    await act(async () => {
-      preview.click()
-      await Promise.resolve()
-    })
-    expect(container.querySelector('.vizshow-chip__error')?.textContent).toBe('The project preview did not start')
-  })
-
-  it('renders only the preview chip when no build exists yet', () => {
-    render({ snapshot: snapshot({ latest: null, builds: [] }) })
-    expect(container.querySelector('.vizshow-chip--build')).toBeNull()
-    expect(container.querySelectorAll('.vizshow-chip')).toHaveLength(1)
+    expect(onOpenVizShow).toHaveBeenCalledTimes(1)
+    expect(onOpenPeople).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
   })
 })

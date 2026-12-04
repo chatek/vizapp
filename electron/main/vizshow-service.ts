@@ -115,6 +115,80 @@ export function renderStatusPage(entry: VizshowScanEntry | null, requestedId: st
   })
 }
 
+/**
+ * The root hub: every servable local build (newest first, from the already-scanned set)
+ * plus the way out to the hosted gallery. It is OUR document — fully self-contained, no
+ * script — and the Local/Public switch is a pair of CSS-only radio tabs, so it stays
+ * usable with JavaScript disabled and works under `style-src 'unsafe-inline'`.
+ */
+export function renderHubPage(builds: readonly VizshowBuild[]): string {
+  const items = builds.length === 0
+    ? '<li class="hub-empty">No local VizShows yet</li>'
+    : builds.map((build) => {
+        const title = build.prompt ?? build.id
+        const meta = [build.id, build.createdAt?.slice(0, 10)].filter((part): part is string => Boolean(part)).join(' · ')
+        return `<li class="show-item"><a class="show-link" href="/${encodeURIComponent(build.id)}/">${escapeShell(title)}</a><span class="show-meta">${escapeShell(meta)}</span></li>`
+      }).join('')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VizShows</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f5fb; --panel: #ffffff; --ink: #1c1930; --muted: #625d78; --line: #e2def0; --accent: #6c5ce7; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14121d; --panel: #1c1930; --ink: #f2f0fa; --muted: #a9a3c2; --line: #2e2942; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .hub { max-width: 760px; margin: 0 auto; padding: 48px 20px 72px; }
+  .hub-head h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
+  .hub-head p { margin: 0 0 28px; color: var(--muted); }
+  .hub-tabs > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .hub-tablist { display: flex; gap: 8px; margin-bottom: 20px; }
+  .hub-tab { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; color: var(--muted); background: var(--panel); font-weight: 600; }
+  #tab-local:checked ~ .hub-tablist label[for="tab-local"],
+  #tab-public:checked ~ .hub-tablist label[for="tab-public"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #tab-local:focus-visible ~ .hub-tablist label[for="tab-local"],
+  #tab-public:focus-visible ~ .hub-tablist label[for="tab-public"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hub-panel { display: none; }
+  #tab-local:checked ~ .hub-panel-local,
+  #tab-public:checked ~ .hub-panel-public { display: block; }
+  .show-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .show-item { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .show-link { color: var(--ink); font-weight: 600; text-decoration: none; }
+  .show-link:hover { color: var(--accent); text-decoration: underline; }
+  .show-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; }
+  .hub-empty { margin: 0; background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 24px; text-align: center; color: var(--muted); }
+  .public-link { display: inline-block; background: var(--accent); color: #fff; border-radius: 10px; padding: 12px 18px; font-weight: 600; text-decoration: none; }
+  .public-note { margin: 10px 0 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="hub">
+  <header class="hub-head">
+    <h1>VizShows</h1>
+    <p>Local builds on this machine, plus the hosted gallery on vizmaster.app.</p>
+  </header>
+  <div class="hub-tabs">
+    <input type="radio" name="vizshows-tab" id="tab-local" checked>
+    <input type="radio" name="vizshows-tab" id="tab-public">
+    <nav class="hub-tablist" aria-label="VizShow source">
+      <label class="hub-tab" for="tab-local">Local</label>
+      <label class="hub-tab" for="tab-public">Public</label>
+    </nav>
+    <section class="hub-panel hub-panel-local" aria-label="Local VizShows">
+      <ul class="show-list">${items}</ul>
+    </section>
+    <section class="hub-panel hub-panel-public" aria-label="Public VizShows">
+      <a class="public-link" href="https://vizmaster.app/play/">Open public gallery on vizmaster.app</a>
+      <p class="public-note">Opens the hosted VizShow catalogue on vizmaster.app.</p>
+    </section>
+  </div>
+</main>
+</body>
+</html>`
+}
+
 export function mimeTypeFor(path: string): string {
   return MIME_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream'
 }
@@ -167,6 +241,12 @@ const STATUS_DOCUMENT_CSP = "default-src 'none'; style-src 'self'; script-src 's
 
 /** Untrusted page content: it may frame only itself and may not reach out. */
 const ARTEFACT_CSP = "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'"
+
+/**
+ * The root hub is OUR document, not build output: it is self-contained and carries no
+ * script (the Local/Public switch is CSS-only), so only inline style is admitted.
+ */
+const HUB_DOCUMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 /** Where the packages shipped inside the app live, packaged or in development. */
 async function bundledMiniAppsRoot(): Promise<string> {
@@ -523,6 +603,15 @@ export class VizshowService {
       pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://127.0.0.1').pathname)
     } catch {
       response.writeHead(400).end()
+      return
+    }
+
+    // Root hub: the local build index plus the hosted gallery, with no script. `start()`
+    // scans only when the class has no cached build list yet, so a request straight after
+    // listen still lists the builds without a second full pass when one was scanned.
+    if (pathname === '/' || pathname === '') {
+      if (this.#builds.length === 0) this.start()
+      this.#sendChromeDocument(request, response, renderHubPage(this.#builds), HUB_DOCUMENT_CSP)
       return
     }
 
