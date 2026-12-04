@@ -261,7 +261,7 @@ export function VizShowsIndex({
       <header className="page-header">
         <div>
           <h1>VizShows</h1>
-          <p>Interactive builds made on this desktop. Open one in the Browser pane; sync shares it as a registry draft.</p>
+          <p>Interactive builds made on this desktop. Open one in the focus canvas; sync shares it as a registry draft.</p>
         </div>
       </header>
       {mode === 'browse' ? (<>
