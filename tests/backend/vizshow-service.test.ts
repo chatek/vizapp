@@ -179,7 +179,7 @@ describe('loopback server', () => {
 })
 
 describe('hub page', () => {
-  it('lists local builds and the hosted gallery with no script', async () => {
+  it('lists local builds and the hosted gallery in the shared shell', async () => {
     const root = tempRoot()
     writeBuild(root, 'older-show', { id: 'older-show', status: 'done', prompt: 'Older show', createdAt: '2026-11-01T00:00:00Z' })
     writeBuild(root, 'show-1', { id: 'show-1', status: 'done', prompt: 'Graph the parabola', createdAt: '2026-11-02T00:00:00Z' })
@@ -193,21 +193,29 @@ describe('hub page', () => {
       expect(response.status).toBe(200)
       expect(response.headers.get('content-type')).toContain('text/html')
       const csp = response.headers.get('content-security-policy') ?? ''
-      expect(csp).toContain("style-src 'unsafe-inline'")
+      // The hub is a shell document now: same policy as a build scene.
+      expect(csp).toContain("style-src 'self' 'unsafe-inline'")
+      expect(csp).toContain("script-src 'self'")
       expect(csp).toContain("default-src 'none'")
 
       const html = await response.text()
       expect(html).toContain('<title>VizShows</title>')
-      // The Local/Public switch is CSS-only radio tabs, not a script.
-      expect(html).toContain('for="tab-local">Local</label>')
-      expect(html).toContain('for="tab-public">Public</label>')
-      expect(html).not.toContain('<script')
-      // A servable build links to its shell by id, with the prompt as its title.
+      // The shared topbar/drawer chrome, not a standalone page.
+      expect(html).toContain('class="nav-topbar"')
+      expect(html).toContain('href="/_shell/shell.css"')
+      expect(html).toContain('<a class="nav-item is-active" href="/" aria-current="page">')
+      expect(html).toContain('href="/miniapps/"')
+      expect(html).not.toContain('hub-tabs')
+      // A segmented Local/Public switch, as links.
+      expect(html).toContain('class="segmented-item is-active" href="#local"')
+      expect(html).toContain('class="segmented-item" href="#public"')
+      // A servable build is a card linking to its shell by id, with the prompt as its title.
+      expect(html).toContain('class="card-grid"')
       expect(html).toContain('href="/show-1/"')
       expect(html).toContain('Graph the parabola')
       // Newest first.
       expect(html.indexOf('href="/show-1/"')).toBeLessThan(html.indexOf('href="/older-show/"'))
-      // Public tab points at the hosted catalogue.
+      // Public section points at the hosted catalogue.
       expect(html).toContain('href="https://vizmaster.app/play/"')
       expect(html).toContain('Open public gallery on vizmaster.app')
 
@@ -232,6 +240,74 @@ describe('hub page', () => {
       const html = await response.text()
       expect(html).toContain('No local VizShows yet')
       expect(html).toContain('href="https://vizmaster.app/play/"')
+    } finally {
+      await service.stop()
+    }
+  })
+})
+
+describe('mini app index', () => {
+  const listings = [
+    { name: 'viz-math', scope: 'bundled' as const, kind: 'math', title: 'Viz Math' },
+    { name: 'deck-kit', scope: 'user' as const, kind: null, title: null },
+  ]
+
+  it('renders installed packages as shell cards and keeps a JSON variant', async () => {
+    const root = tempRoot()
+    const service = new VizshowService({ root, port: 0, miniApps: async () => listings })
+    try {
+      const status = await service.statusUrl()
+      if (!status.ok) throw new Error(status.error)
+      const base = status.url.replace(/__status\/?$/, '')
+
+      const response = await fetch(`${base}miniapps/`)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      expect(response.headers.get('content-security-policy')).toContain("script-src 'self'")
+      const html = await response.text()
+      expect(html).toContain('class="nav-topbar"')
+      expect(html).toContain('<a class="nav-item is-active" href="/miniapps/" aria-current="page">')
+      expect(html).toContain('class="card-grid"')
+      expect(html).toContain('href="/miniapps/viz-math/"')
+      expect(html).toContain('Viz Math')
+      expect(html).toContain('class="chip">math<')
+      // A package with no title or kind falls back to its name and scope.
+      expect(html).toContain('href="/miniapps/deck-kit/"')
+      expect(html).toContain('deck-kit')
+      expect(html).toContain('class="chip">user<')
+
+      const json = await fetch(`${base}miniapps.json`)
+      expect(json.status).toBe(200)
+      expect(json.headers.get('content-type')).toContain('application/json')
+      expect(await json.json()).toEqual({ miniapps: listings })
+
+      // Existing routes keep their shapes: the bare name redirects and the slash
+      // route still redirects to the package directory.
+      const redirect = await fetch(`${base}miniapps`, { redirect: 'manual' })
+      expect(redirect.status).toBe(301)
+      expect(redirect.headers.get('location')).toBe('/miniapps/')
+      const packageRedirect = await fetch(`${base}miniapps/viz-math`, { redirect: 'manual' })
+      expect(packageRedirect.status).toBe(301)
+      expect(packageRedirect.headers.get('location')).toBe('/miniapps/viz-math/')
+
+      const head = await fetch(`${base}miniapps/`, { method: 'HEAD' })
+      expect(head.status).toBe(200)
+      expect(await head.text()).toBe('')
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('shows an empty state when no package is installed', async () => {
+    const root = tempRoot()
+    const service = new VizshowService({ root, port: 0, miniApps: async () => [] })
+    try {
+      const status = await service.statusUrl()
+      if (!status.ok) throw new Error(status.error)
+      const base = status.url.replace(/__status\/?$/, '')
+      const html = await (await fetch(`${base}miniapps/`)).text()
+      expect(html).toContain('No mini apps installed')
+      expect(html).not.toContain('class="card-grid"')
     } finally {
       await service.stop()
     }

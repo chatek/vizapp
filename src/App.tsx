@@ -1,3 +1,4 @@
+import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Sidebar } from '@/components/Sidebar'
@@ -106,6 +107,15 @@ interface ActiveProjectScriptRun {
 }
 type ProjectScriptRunOutcome = { cancelled: true } | { exitCode: number }
 
+interface VizFocusState {
+  title: string
+  source: 'local' | 'hosted'
+  /** Pane URL: the raw artefact for local builds, the hosted play surface for published links. */
+  url: string
+  /** What the overlay's Open external action should open. */
+  externalUrl: string
+}
+
 // Pure phase→destination table for the sidebar's update control (wired in
 // handleUpdateAction): true means the phase's click opens the landing page in
 // the Browser pane via openTerminalLink — never appUpdates.act.
@@ -145,6 +155,8 @@ export default function App() {
   const [connectAgentBusy, setConnectAgentBusy] = useState(false)
   const [browserGeneration, setBrowserGeneration] = useState(0)
   const [browserNavigationRequest, setBrowserNavigationRequest] = useState<{ id: number; url: string }>()
+  const [vizFocus, setVizFocus] = useState<VizFocusState | null>(null)
+  const vizFocusSidebarRestoreRef = useRef(false)
   const [registryState, setRegistryState] = useState<RegistryState | null>(null)
   const [registrySyncPending, setRegistrySyncPending] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -503,6 +515,26 @@ export default function App() {
     if (!inspectorVisible) toggleInspector()
   }, [inspectorVisible, settingsState.selectInspectorTab, toggleInspector])
 
+  const enterVizFocus = useCallback((next: VizFocusState) => {
+    // Compact layout auto-closes one of two visible panes; close the sidebar first so it
+    // cannot steal the inspector the focus frame needs.
+    if (layout.compactLayout && settingsState.sidebarOpen) {
+      vizFocusSidebarRestoreRef.current = true
+      settingsState.setSidebarOpen(false)
+    }
+    setAgentPreviewSelected(true)
+    openInspectorTab('browser')
+    setVizFocus(next)
+    setBrowserNavigationRequest((current) => ({ id: (current?.id ?? 0) + 1, url: next.url }))
+  }, [layout.compactLayout, openInspectorTab, settingsState.setSidebarOpen, settingsState.sidebarOpen])
+
+  const exitVizFocus = useCallback(() => {
+    setVizFocus(null)
+    if (!vizFocusSidebarRestoreRef.current) return
+    vizFocusSidebarRestoreRef.current = false
+    settingsState.setSidebarOpen(true)
+  }, [settingsState.setSidebarOpen])
+
   const openVizshowBuild = useCallback((buildId: string) => {
     const api = window.prime?.vizshow
     if (!api) return
@@ -511,11 +543,18 @@ export default function App() {
         setToast(resolved.error === 'no_build' ? 'That VizShow build is no longer available.' : 'Could not open this VizShow build.')
         return
       }
-      setAgentPreviewSelected(true)
-      openInspectorTab('browser')
-      setBrowserNavigationRequest((current) => ({ id: (current?.id ?? 0) + 1, url: resolved.url }))
+      // The shell URL ends at the build directory; the raw artefact is the entry document
+      // beside it, so relative assets keep resolving exactly as they were built.
+      const entryPath = (resolved.build.entry || 'index.html').replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent).join('/')
+      const url = `${resolved.url.replace(/\/+$/, '')}/${entryPath || 'index.html'}`
+      enterVizFocus({ title: resolved.build.prompt?.trim() || resolved.build.id, source: 'local', url, externalUrl: resolved.url })
     }).catch(() => setToast('Could not open this VizShow build.'))
-  }, [openInspectorTab, setToast])
+  }, [enterVizFocus, setToast])
+
+  const openVizshowPublished = useCallback((ulid: string, title: string) => {
+    const url = `https://vizmaster.app/play/${encodeURIComponent(ulid)}?focus=1`
+    enterVizFocus({ title, source: 'hosted', url, externalUrl: url })
+  }, [enterVizFocus])
 
   const openVizshowBuildExternal = useCallback((buildId: string) => {
     const api = window.prime?.vizshow
@@ -524,6 +563,20 @@ export default function App() {
       if (resolved.ok) openExternal(resolved.url)
     }).catch(() => undefined)
   }, [openExternal])
+
+  useEffect(() => {
+    if (!vizFocus) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      exitVizFocus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [exitVizFocus, vizFocus])
+  useEffect(() => {
+    if (vizFocus && view !== 'vizshows') exitVizFocus()
+  }, [exitVizFocus, view, vizFocus])
 
   // Registry sync is optional: a preload without the service leaves the index purely local.
   const refreshRegistry = useCallback(() => {
@@ -941,6 +994,7 @@ export default function App() {
         setBrowserGeneration((value) => value + 1)
       }} onOpenDocs={(providerId) => openExternal(PROVIDER_SUBSCRIBE_URLS[providerId ?? ''] ?? HARNESS_PROVIDER_DOCS[activeHarness])} /> : null
 
+  const vizFocusActive = view === 'vizshows' && vizFocus !== null
   const inspectorPane = inspectorVisible ? <>
     <ResizeHandle orientation="vertical" label="Resize inspector" value={layout.inspectorWidth} min={INSPECTOR_MIN} max={layout.inspectorMax} defaultValue={INSPECTOR_DEFAULT} onChange={layout.setInspectorWidth} />
     <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={settingsState.selectInspectorTab} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} overlay={layout.compactLayout} platform={platform} /></Suspense>
@@ -948,10 +1002,10 @@ export default function App() {
   </> : null
 
   return <I18nProvider preference={settingsState.settings.locale}><div className="app-shell" aria-busy={!initialized} data-platform={platform} data-ready={initialized ? 'true' : 'false'}>
-    {sidebarVisible && initialized ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={handleUpdateAction} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
-    {sidebarVisible && initialized ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
-    <div className="workbench" inert={layout.compactLayout && sidebarVisible ? true : undefined}>
-      <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openBrowser} platform={platform} />
+    {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={handleUpdateAction} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
+    {sidebarVisible && initialized && !vizFocusActive ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
+    <div className="workbench" inert={!vizFocusActive && layout.compactLayout && sidebarVisible ? true : undefined}>
+      {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openBrowser} platform={platform} />}
       <div className="workbench__content">{view === 'session' ? <div ref={layout.workspaceRowRef} className="session-workspace" style={{ '--inspector-width': `${layout.inspectorWidth}px`, '--terminal-height': `${layout.terminalHeight}px` } as CSSProperties}>
         <div ref={layout.sessionWorkspaceRef} className="conversation-column">
           <main className="conversation-pane">
@@ -965,15 +1019,21 @@ export default function App() {
           {terminalSessions.map((terminal) => <Suspense key={terminal.id} fallback={terminal.id === activeTerminalSession?.id ? <TerminalLoadingPanel /> : null}><TerminalDrawer ref={(handle) => { if (handle) terminalDrawerRefs.current.set(terminal.id, handle); else terminalDrawerRefs.current.delete(terminal.id) }} visible={terminal.id === activeTerminalSession?.id} cwd={terminal.cwd} sessionPath={terminal.sessionPath} shell={settingsState.settings.terminalShell} initialCommand={terminal.initialCommand} height={layout.terminalHeight} minHeight={TERMINAL_MIN} maxHeight={layout.terminalMax} defaultHeight={TERMINAL_DEFAULT} onHeightChange={layout.setTerminalHeight} onClose={() => closeTerminal(terminal.id)} onError={reportError} onInitialCommandConsumed={() => setTerminalSessions((current) => current.map((item) => item.id === terminal.id ? { ...item, initialCommand: undefined } : item))} onOpenLink={openTerminalLink} onReady={() => setTerminalDrawerRevision((revision) => revision + 1)} onSelectionChange={(selection) => { if (terminal.id === activeTerminalSession?.id) setTerminalSelection(selection) }} /></Suspense>)}
         </div>
           {inspectorPane}
-      </div> : view === 'vizshows' ? <div ref={layout.workspaceRowRef} className="session-workspace" style={{ '--inspector-width': `${layout.inspectorWidth}px` } as CSSProperties}>
+      </div> : view === 'vizshows' ? <div ref={layout.workspaceRowRef} className={`session-workspace${vizFocusActive ? ' is-viz-focus' : ''}`} style={{ '--inspector-width': `${layout.inspectorWidth}px` } as CSSProperties}>
         <div ref={layout.sessionWorkspaceRef} className="conversation-column">
           <main className="conversation-pane">
             <Suspense fallback={<LoadingPanel label="VizShows" />}>
-              <VizShowsIndex builds={vizshowBuilds} registry={registryState} syncPending={registrySyncPending} onOpen={openVizshowBuild} onOpenExternal={openVizshowBuildExternal} onSync={syncRegistry} />
+              <VizShowsIndex builds={vizshowBuilds} registry={registryState} syncPending={registrySyncPending} onOpen={openVizshowBuild} onOpenPublished={openVizshowPublished} onOpenExternal={openVizshowBuildExternal} onSync={syncRegistry} />
             </Suspense>
           </main>
         </div>
         {inspectorPane}
+        {vizFocusActive && vizFocus ? <div className="viz-focus-bar" role="region" aria-label="VizShow focus">
+          <button type="button" className="viz-focus-bar__back" onClick={exitVizFocus}><ArrowLeft size={14} /> Shelf</button>
+          <strong title={vizFocus.title}>{vizFocus.title}</strong>
+          <span className={`viz-focus-bar__badge viz-focus-bar__badge--${vizFocus.source}`}>{vizFocus.source === 'local' ? 'Local' : 'Hosted'}</span>
+          <button type="button" className="viz-focus-bar__external" onClick={() => openExternal(vizFocus.externalUrl)}><ExternalLink size={12} /> Open external</button>
+        </div> : null}
       </div> : <Suspense fallback={<LoadingPanel label={view} />}>{page}</Suspense>}</div>
     </div>
     {voiceOrbOpen && bridge ? <Suspense fallback={null}><VoiceOrb voice={bridge.voice} harness={activeHarness} onClose={() => { setFocusPetVoiceControl(false); setVoiceOrbOpen(false); setRestorePetVoiceFocus(settingsState.settings.petEnabled) }} onTaskStarted={handleVoiceTaskStarted} pet={{ pets: bridge.pets, petId: settingsState.settings.petId, petSize: settingsState.settings.petSize, agentBusy: busy, reduceMotion: settingsState.settings.reduceMotion }} focusPetControl={focusPetVoiceControl} onPetControlFocused={() => setFocusPetVoiceControl(false)} /></Suspense> : null}

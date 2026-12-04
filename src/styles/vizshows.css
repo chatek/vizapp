@@ -1,0 +1,74 @@
+/* VizShows shelf: derived card art, hover actions, and the full-window focus frame. */
+
+.viz-tools__right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.viz-tools__hint { color: var(--text-tertiary); font-size: 10.5px; }
+.viz-view-toggle button { width: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.viz-view-toggle button svg { pointer-events: none; }
+
+.viz-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 15px; margin: 18px 0 0; padding: 0; list-style: none; }
+.viz-shelf > li { min-width: 0; display: flex; }
+.viz-card { position: relative; display: flex; flex: 1; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); transition: border-color 130ms ease-out, box-shadow 130ms ease-out, transform 130ms ease-out; }
+.viz-card:hover, .viz-card:focus-within { border-color: var(--border-strong); box-shadow: 0 7px 20px rgba(0, 0, 0, .09); transform: translateY(-1px); }
+.viz-card.is-saved { border-color: color-mix(in srgb, var(--prime) 45%, var(--border)); }
+.viz-card__open { width: 100%; display: flex; flex-direction: column; padding: 0; color: inherit; background: transparent; text-align: left; }
+.viz-card__open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.viz-card__art { position: relative; width: 100%; aspect-ratio: 16 / 10; display: block; overflow: hidden; background: linear-gradient(135deg, hsl(var(--viz-hue) 72% 58%), hsl(var(--viz-hue-2) 72% 42%)); }
+.viz-card__art::before, .viz-card__art::after { position: absolute; inset: 0; content: ""; }
+.viz-card__art::before { background-image: radial-gradient(circle at 24% 26%, rgba(255, 255, 255, .34), transparent 44%), radial-gradient(circle at 78% 74%, rgba(0, 0, 0, .24), transparent 55%), linear-gradient(115deg, transparent 0 41%, rgba(255, 255, 255, .12) 41% 43%, transparent 43% 59%, rgba(255, 255, 255, .08) 59% 61%, transparent 61%); }
+.viz-card__art::after { background: linear-gradient(180deg, transparent 44%, rgba(6, 10, 16, .28)); }
+.viz-card__art--deck::before { background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, .15) 0 1px, transparent 1px 14px), radial-gradient(circle at 24% 26%, rgba(255, 255, 255, .3), transparent 44%), radial-gradient(circle at 80% 72%, rgba(0, 0, 0, .24), transparent 56%); }
+.viz-card__art--elucim::before { background-image: radial-gradient(circle at 18% 72%, rgba(255, 255, 255, .32), transparent 38%), radial-gradient(circle at 72% 24%, rgba(255, 255, 255, .2), transparent 46%), radial-gradient(circle at 86% 84%, rgba(0, 0, 0, .25), transparent 52%); }
+.viz-card__art--vectorplay::before { background-image: linear-gradient(160deg, rgba(255, 255, 255, .22) 0 12%, transparent 12% 46%, rgba(0, 0, 0, .14) 46% 58%, transparent 58%), radial-gradient(circle at 78% 30%, rgba(255, 255, 255, .28), transparent 44%); }
+.viz-card__art--three::before { background-image: radial-gradient(ellipse at 50% 110%, rgba(0, 0, 0, .34), transparent 58%), repeating-radial-gradient(circle at 50% 42%, rgba(255, 255, 255, .16) 0 1px, transparent 1px 27px), radial-gradient(circle at 30% 26%, rgba(255, 255, 255, .3), transparent 40%); }
+.viz-card__body { min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 11px 13px 13px; }
+.viz-card__title { min-width: 0; overflow: hidden; color: var(--text); font-size: 12.5px; font-weight: 560; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.viz-card__meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.viz-card__source, .viz-card__sync, .viz-card__kind { padding: 1px 6px; border-radius: 5px; font-size: 9px; line-height: 1.55; text-transform: capitalize; }
+.viz-card__source--local { color: var(--text-secondary); background: var(--surface-hover); }
+.viz-card__source--published { color: var(--prime); background: var(--prime-soft); }
+.viz-card__source--public { color: var(--success); background: var(--success-soft); }
+.viz-card__sync { color: var(--text-tertiary); background: var(--surface-subtle); }
+.viz-card__sync--published { color: var(--success); background: var(--success-soft); }
+.viz-card__sync--submitted, .viz-card__sync--draft { color: var(--prime); background: var(--prime-soft); }
+.viz-card__sync--auth_required, .viz-card__sync--conflict { color: var(--warning); background: var(--warning-soft); }
+.viz-card__kind { color: var(--text-tertiary); background: transparent; padding-inline: 0; font: 9px/1.55 "SFMono-Regular", Menlo, monospace; }
+.viz-card__id { min-width: 0; overflow: hidden; color: var(--text-tertiary); font: 9px/1.4 "SFMono-Regular", Menlo, monospace; white-space: nowrap; text-overflow: ellipsis; }
+.viz-card__actions { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; gap: 5px; opacity: 0; pointer-events: none; transform: translateY(-2px); transition: opacity 110ms ease-out, transform 110ms ease-out; }
+.viz-card:hover .viz-card__actions, .viz-card:focus-within .viz-card__actions { opacity: 1; pointer-events: auto; transform: none; }
+.viz-card__action { min-height: 27px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 7px; color: #fff; background: rgba(8, 12, 18, .6); backdrop-filter: blur(8px); font-size: 10.5px; font-weight: 520; transition: background 110ms ease-out; }
+.viz-card__action:hover, .viz-card__action:focus-visible { background: rgba(8, 12, 18, .82); outline: 2px solid rgba(255, 255, 255, .55); outline-offset: 1px; }
+.viz-card__action.is-saved { color: #fff; background: color-mix(in srgb, var(--prime) 66%, rgba(8, 12, 18, .6)); }
+.viz-card__pin { position: absolute; z-index: 2; top: 10px; left: 10px; pointer-events: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: rgba(8, 12, 18, .58); backdrop-filter: blur(8px); }
+
+/* Full-window VizShow focus: the inspector is the only pane, with one slim floating bar. */
+.session-workspace.is-viz-focus { position: relative; }
+/* The pseudo spacer holds the shelf at its pre-focus width while the inspector overlays the
+   row, so hiding the shelf never reflows (and clamps) its scroll position. It is not a DOM
+   node, so toggling focus cannot remount the shelf or the inspector's webview. */
+.session-workspace.is-viz-focus::before { content: ""; flex: 0 0 calc(var(--inspector-width, 520px) + 1px); align-self: stretch; }
+.session-workspace.is-viz-focus > .conversation-column { visibility: hidden; pointer-events: none; }
+.session-workspace.is-viz-focus > .resize-handle,
+.session-workspace.is-viz-focus > .panel-scrim--inspector { display: none; }
+.session-workspace.is-viz-focus > .inspector { position: absolute; z-index: 60; inset: 0; width: auto; min-width: 0; max-width: none; height: 100%; flex: 1 1 auto; box-shadow: none; }
+.session-workspace.is-viz-focus .inspector__tabs,
+.session-workspace.is-viz-focus .browser-tabstrip,
+.session-workspace.is-viz-focus .browser-toolbar { display: none; }
+.session-workspace.is-viz-focus .browser-preview { min-height: 0; }
+.viz-focus-bar { position: absolute; z-index: 100; top: 10px; left: 50%; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 7px; border: 1px solid var(--border-strong); border-radius: 9px; background: color-mix(in srgb, var(--surface-raised) 90%, transparent); box-shadow: var(--shadow-popover); backdrop-filter: blur(14px); transform: translateX(-50%); }
+.viz-focus-bar strong { min-width: 0; max-width: min(46vw, 420px); overflow: hidden; color: var(--text); font-size: 11.5px; font-weight: 560; white-space: nowrap; text-overflow: ellipsis; }
+.viz-focus-bar__back, .viz-focus-bar__external { min-height: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 6px; color: var(--text-secondary); background: transparent; font-size: 10.5px; white-space: nowrap; }
+.viz-focus-bar__back:hover, .viz-focus-bar__external:hover { color: var(--text); background: var(--surface-hover); }
+.viz-focus-bar__back:focus-visible, .viz-focus-bar__external:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.viz-focus-bar__badge { padding: 2px 7px; border-radius: 5px; font-size: 9.5px; text-transform: capitalize; }
+.viz-focus-bar__badge--local { color: var(--text-secondary); background: var(--surface-hover); }
+.viz-focus-bar__badge--hosted { color: var(--prime); background: var(--prime-soft); }
+
+@media (max-width: 980px) {
+  .session-workspace.is-viz-focus::before { flex-basis: 0; }
+}
+
+@media (max-width: 720px) {
+  .viz-focus-bar { gap: 5px; }
+  .viz-focus-bar strong { max-width: 30vw; }
+  .viz-focus-bar__back, .viz-focus-bar__external { padding-inline: 6px; }
+}

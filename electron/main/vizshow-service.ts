@@ -5,7 +5,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 import type { VizshowBuild, VizshowSnapshot } from '../../src/types/api'
 import { listMiniApps, MINIAPP_NAME, miniappRoots, resolveMiniApp, type MiniAppRoot } from './miniapps'
 import { vclawIdentityState } from './vclaw-identity'
-import { escapeShell, renderShellPage, SHELL_ASSETS, SHELL_ASSET_PREFIX, type VizshowIdentity } from './vizshow/shell'
+import { escapeShell, LOCAL_SHELL_NAV, renderShellPage, SHELL_ASSETS, SHELL_ASSET_PREFIX, type VizshowIdentity } from './vizshow/shell'
 
 /**
  * The per-prompt VizShow surface: a loopback-only static server over
@@ -16,11 +16,13 @@ import { escapeShell, renderShellPage, SHELL_ASSETS, SHELL_ASSET_PREFIX, type Vi
  * prompt. The pane loads `http://127.0.0.1:<port>/<build-id>/` — never `file://`, which would
  * widen the browser pane's URL policy beyond credential-free http(s).
  *
- * ROUTES. `/<build-id>/` answers with the LOCAL SHELL (`vizshow/shell.ts`): vizmaster.app's
- * topbar + drawer chrome around an iframe of `/<build-id>/<entry>`. Every artefact path keeps
- * its old shape and bytes; the shell never rewrites a build. `/_shell/` is reserved for the
- * shell's own two assets and cannot collide with a build id (canonical ids start alphanumeric),
- * and `/__status/<id>` explains a build that cannot be served.
+ * ROUTES. `/` (the build hub) and `/miniapps/` (the installed package index) are content
+ * pages in that same LOCAL SHELL (`vizshow/shell.ts`), so every local surface shares one
+ * topbar + drawer; `/miniapps.json` keeps the listing available as JSON. `/<build-id>/`
+ * answers with the shell around an iframe of `/<build-id>/<entry>`. Every artefact path
+ * keeps its old shape and bytes; the shell never rewrites a build. `/_shell/` is reserved
+ * for the shell's own two assets and cannot collide with a build id (canonical ids start
+ * alphanumeric), and `/__status/<id>` explains a build that cannot be served.
  *
  * Three properties this server must never lose:
  *   1. LOOPBACK ONLY — a build artefact is user content; it must never be reachable off-host.
@@ -115,78 +117,110 @@ export function renderStatusPage(entry: VizshowScanEntry | null, requestedId: st
   })
 }
 
+/** One installed MiniApp as the local index lists it. */
+export interface MiniAppListing {
+  name: string
+  scope: 'user' | 'bundled'
+  kind: string | null
+  title: string | null
+}
+
+/** The poster-ish card shared by the hub and the mini app index. */
+function renderCard(input: { href: string; title: string; chip: string; sub: string; extraClass?: string }): string {
+  return `<a class="card${input.extraClass === undefined ? '' : ` ${input.extraClass}`}" href="${escapeShell(input.href)}">
+  <span class="card-visual" aria-hidden="true"></span>
+  <span class="card-body">
+    <span class="card-title">${escapeShell(input.title)}</span>
+    <span class="card-meta"><span class="chip">${escapeShell(input.chip)}</span><span class="card-sub">${escapeShell(input.sub)}</span></span>
+  </span>
+</a>`
+}
+
+function renderEmptyState(title: string, detail: string): string {
+  return `<div class="empty-state"><strong>${escapeShell(title)}</strong><span>${escapeShell(detail)}</span></div>`
+}
+
 /**
  * The root hub: every servable local build (newest first, from the already-scanned set)
  * plus the way out to the hosted gallery. It is OUR document — fully self-contained, no
- * script — and the Local/Public switch is a pair of CSS-only radio tabs, so it stays
- * usable with JavaScript disabled and works under `style-src 'unsafe-inline'`.
+ * inline CSS or script — and it wears the same topbar/drawer chrome as every local page
+ * by rendering through the shared shell.
  */
-export function renderHubPage(builds: readonly VizshowBuild[]): string {
-  const items = builds.length === 0
-    ? '<li class="hub-empty">No local VizShows yet</li>'
-    : builds.map((build) => {
-        const title = build.prompt ?? build.id
-        const meta = [build.id, build.createdAt?.slice(0, 10)].filter((part): part is string => Boolean(part)).join(' · ')
-        return `<li class="show-item"><a class="show-link" href="/${encodeURIComponent(build.id)}/">${escapeShell(title)}</a><span class="show-meta">${escapeShell(meta)}</span></li>`
-      }).join('')
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VizShows</title>
-<style>
-  :root { color-scheme: light dark; --bg: #f6f5fb; --panel: #ffffff; --ink: #1c1930; --muted: #625d78; --line: #e2def0; --accent: #6c5ce7; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #14121d; --panel: #1c1930; --ink: #f2f0fa; --muted: #a9a3c2; --line: #2e2942; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  .hub { max-width: 760px; margin: 0 auto; padding: 48px 20px 72px; }
-  .hub-head h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
-  .hub-head p { margin: 0 0 28px; color: var(--muted); }
-  .hub-tabs > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-  .hub-tablist { display: flex; gap: 8px; margin-bottom: 20px; }
-  .hub-tab { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; color: var(--muted); background: var(--panel); font-weight: 600; }
-  #tab-local:checked ~ .hub-tablist label[for="tab-local"],
-  #tab-public:checked ~ .hub-tablist label[for="tab-public"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #tab-local:focus-visible ~ .hub-tablist label[for="tab-local"],
-  #tab-public:focus-visible ~ .hub-tablist label[for="tab-public"] { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .hub-panel { display: none; }
-  #tab-local:checked ~ .hub-panel-local,
-  #tab-public:checked ~ .hub-panel-public { display: block; }
-  .show-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  .show-item { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  .show-link { color: var(--ink); font-weight: 600; text-decoration: none; }
-  .show-link:hover { color: var(--accent); text-decoration: underline; }
-  .show-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; }
-  .hub-empty { margin: 0; background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 24px; text-align: center; color: var(--muted); }
-  .public-link { display: inline-block; background: var(--accent); color: #fff; border-radius: 10px; padding: 12px 18px; font-weight: 600; text-decoration: none; }
-  .public-note { margin: 10px 0 0; color: var(--muted); }
-</style>
-</head>
-<body>
-<main class="hub">
-  <header class="hub-head">
-    <h1>VizShows</h1>
-    <p>Local builds on this machine, plus the hosted gallery on vizmaster.app.</p>
+export function renderHubPage(builds: readonly VizshowBuild[], chrome: VizshowStatusChrome = {}): string {
+  const cards = builds.map((build) => renderCard({
+    href: `/${encodeURIComponent(build.id)}/`,
+    title: build.prompt ?? build.id,
+    chip: build.intent?.kind ?? build.status,
+    sub: [build.id, build.createdAt?.slice(0, 10)].filter((part): part is string => Boolean(part)).join(' · '),
+  })).join('\n')
+  const grid = builds.length === 0
+    ? renderEmptyState('No local VizShows yet', 'Build one with the agent; it appears here when it finishes.')
+    : `<div class="card-grid">${cards}</div>`
+
+  return renderShellPage({
+    buildId: null,
+    title: 'VizShows',
+    documentTitle: 'VizShows',
+    sceneUrl: null,
+    statusPath: null,
+    identity: chrome.identity ?? { linked: false },
+    port: chrome.port ?? null,
+    nav: LOCAL_SHELL_NAV,
+    active: 'shows',
+    content: `<div class="page">
+  <header class="page-head">
+    <h1 class="page-title">VizShows</h1>
+    <p class="page-sub">Local builds on this machine, plus the hosted gallery on vizmaster.app.</p>
   </header>
-  <div class="hub-tabs">
-    <input type="radio" name="vizshows-tab" id="tab-local" checked>
-    <input type="radio" name="vizshows-tab" id="tab-public">
-    <nav class="hub-tablist" aria-label="VizShow source">
-      <label class="hub-tab" for="tab-local">Local</label>
-      <label class="hub-tab" for="tab-public">Public</label>
-    </nav>
-    <section class="hub-panel hub-panel-local" aria-label="Local VizShows">
-      <ul class="show-list">${items}</ul>
-    </section>
-    <section class="hub-panel hub-panel-public" aria-label="Public VizShows">
-      <a class="public-link" href="https://vizmaster.app/play/">Open public gallery on vizmaster.app</a>
-      <p class="public-note">Opens the hosted VizShow catalogue on vizmaster.app.</p>
-    </section>
-  </div>
-</main>
-</body>
-</html>`
+  <nav class="segmented" aria-label="VizShow source">
+    <a class="segmented-item is-active" href="#local" aria-current="true">Local</a>
+    <a class="segmented-item" href="#public">Public</a>
+  </nav>
+  <section class="page-section" id="local" aria-label="Local VizShows">
+    <h2 class="section-title">Local</h2>
+    ${grid}
+  </section>
+  <section class="page-section" id="public" aria-label="Public VizShows">
+    <h2 class="section-title">Public</h2>
+    ${renderCard({ href: 'https://vizmaster.app/play/', title: 'Open public gallery on vizmaster.app', chip: 'hosted', sub: 'vizmaster.app/play', extraClass: 'public-card' })}
+    <p class="page-note">Opens the hosted VizShow catalogue on vizmaster.app.</p>
+  </section>
+</div>`,
+  })
+}
+
+/** The installed mini app index, in the same shell and card grid as the hub. */
+export function renderMiniAppsPage(apps: readonly MiniAppListing[], chrome: VizshowStatusChrome = {}): string {
+  const cards = apps.map((app) => renderCard({
+    href: `/miniapps/${encodeURIComponent(app.name)}/`,
+    title: app.title ?? app.name,
+    chip: app.kind ?? app.scope,
+    sub: app.name,
+  })).join('\n')
+  const grid = apps.length === 0
+    ? renderEmptyState('No mini apps installed', 'Packages installed for this device appear here.')
+    : `<div class="card-grid">${cards}</div>`
+
+  return renderShellPage({
+    buildId: null,
+    title: 'Mini apps',
+    documentTitle: 'Mini apps',
+    sceneUrl: null,
+    statusPath: null,
+    identity: chrome.identity ?? { linked: false },
+    port: chrome.port ?? null,
+    nav: LOCAL_SHELL_NAV,
+    active: 'miniapps',
+    content: `<div class="page">
+  <header class="page-head">
+    <h1 class="page-title">Mini apps</h1>
+    <p class="page-sub">Packages installed on this device.</p>
+  </header>
+  <section class="page-section" aria-label="Installed mini apps">
+    ${grid}
+  </section>
+</div>`,
+  })
 }
 
 export function mimeTypeFor(path: string): string {
@@ -241,12 +275,6 @@ const STATUS_DOCUMENT_CSP = "default-src 'none'; style-src 'self'; script-src 's
 
 /** Untrusted page content: it may frame only itself and may not reach out. */
 const ARTEFACT_CSP = "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'"
-
-/**
- * The root hub is OUR document, not build output: it is self-contained and carries no
- * script (the Local/Public switch is CSS-only), so only inline style is admitted.
- */
-const HUB_DOCUMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 /** Where the packages shipped inside the app live, packaged or in development. */
 async function bundledMiniAppsRoot(): Promise<string> {
@@ -318,6 +346,8 @@ export interface VizshowServiceOptions {
   readFile?: (path: string) => string
   /** The drawer's identity row. Defaults to the real local vclaw identity. */
   identity?: () => VizshowIdentity
+  /** The installed MiniApp listing, injectable so tests need no real filesystem. */
+  miniApps?: () => Promise<readonly MiniAppListing[]>
 }
 
 /**
@@ -337,6 +367,7 @@ export class VizshowService {
   #readdir: (path: string) => string[]
   #readFile: (path: string) => string
   #identityProvider: () => VizshowIdentity
+  #miniApps: () => Promise<readonly MiniAppListing[]>
   #listeners = new Set<(snapshot: VizshowSnapshot) => void>()
   #rescanTimer: ReturnType<typeof setTimeout> | null = null
   #stopped = false
@@ -349,6 +380,7 @@ export class VizshowService {
     // The local NKey is the only identity (no account, no login form): the row
     // reports "linked" or "not connected" and nothing more.
     this.#identityProvider = options.identity ?? (() => ({ linked: vclawIdentityState().linked }))
+    this.#miniApps = options.miniApps ?? (async () => listMiniApps(await this.#miniAppRoots()))
 
   }
 
@@ -606,12 +638,12 @@ export class VizshowService {
       return
     }
 
-    // Root hub: the local build index plus the hosted gallery, with no script. `start()`
-    // scans only when the class has no cached build list yet, so a request straight after
-    // listen still lists the builds without a second full pass when one was scanned.
+    // Root hub: the local build index plus the hosted gallery. It is a content page
+    // in the same shell as a build, so it carries the shared topbar/drawer and the
+    // same document policy. `start()` scans only when there is no cached build list.
     if (pathname === '/' || pathname === '') {
       if (this.#builds.length === 0) this.start()
-      this.#sendChromeDocument(request, response, renderHubPage(this.#builds), HUB_DOCUMENT_CSP)
+      this.#sendChromeDocument(request, response, renderHubPage(this.#builds, { port: this.#port, identity: this.#identity() }), SHELL_DOCUMENT_CSP)
       return
     }
 
@@ -645,14 +677,15 @@ export class VizshowService {
       return
     }
 
-    // Installed MiniApps: a listing, the slash redirects, and a traversal-proof static
-    // server scoped to one package root. None of these wear the VizShow shell.
+    // Installed MiniApps: a shell index, its JSON variant, the slash redirects, and a
+    // traversal-proof static server scoped to one package root. The index wears the
+    // shared chrome; the package files themselves keep their raw routes and bytes.
     if (pathname === '/miniapps') {
       response.writeHead(301, { location: '/miniapps/' }).end()
       return
     }
-    if (pathname === '/miniapps/') {
-      const body = JSON.stringify({ miniapps: listMiniApps(await this.#miniAppRoots()) })
+    if (pathname === '/miniapps.json') {
+      const body = JSON.stringify({ miniapps: await this.#miniApps() })
       response.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'content-length': Buffer.byteLength(body),
@@ -661,6 +694,15 @@ export class VizshowService {
       })
       if (request.method === 'HEAD') { response.end(); return }
       response.end(body)
+      return
+    }
+    if (pathname === '/miniapps/') {
+      this.#sendChromeDocument(
+        request,
+        response,
+        renderMiniAppsPage(await this.#miniApps(), { port: this.#port, identity: this.#identity() }),
+        SHELL_DOCUMENT_CSP,
+      )
       return
     }
     const miniAppDirRedirect = /^\/miniapps\/([^/]+)$/.exec(pathname)

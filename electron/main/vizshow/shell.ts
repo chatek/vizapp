@@ -36,6 +36,14 @@ export interface VizshowIdentity {
   linked: boolean
 }
 
+/** One destination in the drawer's local "Library" group. */
+export interface ShellNavItem {
+  /** Stable id, compared with `ShellPage.active`. */
+  id: string
+  label: string
+  href: string
+}
+
 export interface ShellPage {
   /** The build this page is about, or null when the session has no build at all. */
   buildId: string | null
@@ -51,7 +59,21 @@ export interface ShellPage {
   documentTitle?: string
   /** Rendered under the chrome when there is no scene (the diagnostic page). */
   content: string
+  /**
+   * Local destinations for the drawer's "Library" group. A page that passes this
+   * is a content page (hub, index), so the build-only Browse/Manage rows are
+   * replaced by the library rows; build and status pages keep their session rows.
+   */
+  nav?: readonly ShellNavItem[]
+  /** The `nav` id this page is; marks that row active. */
+  active?: string | null
 }
+
+/** The local content destinations every index page shares. */
+export const LOCAL_SHELL_NAV: readonly ShellNavItem[] = [
+  { id: 'shows', label: 'VizShows', href: '/' },
+  { id: 'miniapps', label: 'Mini apps', href: '/miniapps/' },
+]
 
 /** Chrome-only page title. Kept short so the topbar's one-line ellipsis rarely bites. */
 const TITLE_LIMIT = 72
@@ -86,6 +108,7 @@ const ICON_UPLOAD = ICON('<path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M
 const ICON_LIST = ICON('<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>')
 const ICON_COPY = ICON('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')
 const ICON_MENU = ICON('<path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/>')
+const ICON_GRID = ICON('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>')
 
 /** The cloud site, carrying the same `embed=vizapp` hint the renderer's links use. */
 const CLOUD_HOME = 'https://vizmaster.app/?embed=vizapp'
@@ -128,11 +151,24 @@ export function renderShellPage(page: ShellPage): string {
     page.buildId === null ? '' : `<button type="button" class="nav-item" data-action="copy-id">${ICON_COPY}<span data-shell="copy-label">Copy build id</span></button>`,
   ].join('')
 
-  const groups = [
-    navGroup('browse', 'Browse', true, browseRows),
-    navGroup('create', 'Create', true, createRows),
-    manageRows === '' ? '' : navGroup('manage', 'Manage', false, manageRows),
-  ].join('\n      ')
+  const libraryRows = (page.nav ?? []).map((item) => {
+    const isActive = page.active === item.id
+    return `<a class="nav-item${isActive ? ' is-active' : ''}" href="${escapeShell(item.href)}"${isActive ? ' aria-current="page"' : ''}>${ICON_GRID}${escapeShell(item.label)}</a>`
+  }).join('')
+
+  // A content page (hub, mini app index) is not about one build: its Browse/Manage
+  // rows would lie. It gets the local Library group instead, with the active
+  // destination marked; build and status pages keep their session rows verbatim.
+  const groups = (page.nav ?? []).length > 0
+    ? [
+        navGroup('library', 'Library', true, libraryRows),
+        navGroup('create', 'Create', true, createRows),
+      ].join('\n      ')
+    : [
+        navGroup('browse', 'Browse', true, browseRows),
+        navGroup('create', 'Create', true, createRows),
+        manageRows === '' ? '' : navGroup('manage', 'Manage', false, manageRows),
+      ].join('\n      ')
 
   const identity = page.identity.linked ? 'vclaw · linked' : 'vclaw · not connected'
   const where = page.port === null ? 'local' : `local · 127.0.0.1:${page.port}`
@@ -453,6 +489,12 @@ body {
 
 .nav-item:hover { color: var(--fg); background: var(--bg); }
 
+.nav-item.is-active {
+  color: var(--fg);
+  background: var(--bg);
+  box-shadow: inset 2px 0 0 var(--purple);
+}
+
 .nav-item:disabled { opacity: 0.45; cursor: default; }
 .nav-item:disabled:hover { color: var(--muted); background: transparent; }
 
@@ -518,6 +560,163 @@ body {
   display: block;
   border: 0;
   background: var(--bg);
+}
+
+/* ---------- content pages: heading, segmented switch, card grid ---------- */
+
+.page { max-width: 1080px; }
+
+.page-head { margin: 0 0 20px; }
+
+.page-title { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+
+.page-sub { margin: 0; max-width: 640px; color: var(--muted); }
+
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0 0 24px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.segmented-item {
+  padding: 6px 16px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+}
+
+.segmented-item:hover { color: var(--fg); }
+
+.segmented-item.is-active { background: var(--purple); color: #fff; }
+
+.page-section { margin: 0 0 32px; }
+.page-section:last-child { margin-bottom: 0; }
+
+.section-title {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.card:hover { border-color: var(--purple); transform: translateY(-1px); }
+
+.card:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+
+/* A poster stand-in drawn from the theme tokens: abstract gradients plus a faint
+   grid, so a card has visual weight without an external image or an inline style. */
+.card-visual {
+  display: block;
+  aspect-ratio: 16 / 10;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(90% 120% at 16% 8%, var(--purple), transparent 62%),
+    radial-gradient(80% 110% at 92% 82%, var(--green), transparent 58%),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.05) 0 1px, transparent 1px 22px),
+    linear-gradient(140deg, var(--surface), var(--bg));
+}
+
+.card:nth-child(3n + 2) .card-visual {
+  background-image:
+    radial-gradient(85% 115% at 82% 10%, var(--green), transparent 60%),
+    radial-gradient(90% 110% at 12% 88%, var(--orange), transparent 62%),
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.05) 0 1px, transparent 1px 18px),
+    linear-gradient(200deg, var(--surface), var(--bg));
+}
+
+.card:nth-child(3n + 3) .card-visual {
+  background-image:
+    radial-gradient(100% 120% at 50% 0%, var(--orange), transparent 58%),
+    radial-gradient(80% 100% at 0% 100%, var(--purple), transparent 60%),
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.05) 0 1px, transparent 1px 20px),
+    linear-gradient(160deg, var(--bg), var(--surface));
+}
+
+.card-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px 14px; }
+
+.card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.card-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+.chip {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.card-sub {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty-state {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  padding: 48px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty-state strong { color: var(--fg); font-weight: 600; }
+
+.page-note { margin: 12px 0 0; color: var(--muted); }
+
+.public-card { max-width: 420px; }
+
+@media (max-width: 900px) {
+  .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .card-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- diagnostic page (no servable build) ---------- */
@@ -635,12 +834,13 @@ const SHELL_SCRIPT = `(function () {
           return {
             browse: parsed.browse !== false,
             create: parsed.create !== false,
-            manage: parsed.manage === true
+            manage: parsed.manage === true,
+            library: parsed.library !== false
           }
         }
       }
     } catch (error) { /* private mode: group state lives in this page only */ }
-    return { browse: true, create: true, manage: false }
+    return { browse: true, create: true, manage: false, library: true }
   }
 
   function onReady() {

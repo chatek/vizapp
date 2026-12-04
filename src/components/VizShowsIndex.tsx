@@ -1,5 +1,6 @@
-import { Clock3, ExternalLink, Layers, RefreshCw, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Bookmark, Clock3, ExternalLink, Grid2x2, Layers, List, RefreshCw, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import type { CSSProperties } from 'react'
 import type { RegistryEligibleBuild, RegistryLink, RegistryState, VizshowBuild } from '@/types/api'
 import { formatRelative } from '@/lib/data'
 import { EmptyState, IconButton } from './ui'
@@ -13,8 +14,10 @@ export interface VizShowsIndexProps {
   registry?: RegistryState | null
   /** A sync is in flight; disables the per-row Sync buttons. */
   syncPending?: boolean
-  /** Opens a build in the in-app Browser inspector. */
+  /** Opens a build's raw artefact in the in-app Browser focus frame. */
   onOpen(buildId: string): void
+  /** Opens a published registry link on the hosted play surface. */
+  onOpenPublished?(ulid: string, title: string): void
   /** Optional: opens a build outside the app (the caller resolves the loopback URL). */
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
@@ -28,6 +31,93 @@ const TAB_OPTIONS: Array<{ value: VizShowsTab; label: string }> = [
 ]
 
 type SyncBadge = 'local' | 'draft' | 'submitted' | 'published' | 'auth_required' | 'conflict'
+type ShelfView = 'cards' | 'list'
+type VizSource = 'local' | 'published' | 'public'
+
+const SHELF_VIEW_KEY = 'prime-work.vizshows-view'
+const PINNED_KEY = 'prime-work.vizshows-pinned'
+
+const readShelfView = (): ShelfView => {
+  try {
+    return window.localStorage.getItem(SHELF_VIEW_KEY) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
+const readPinned = (): Set<string> => {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? '[]')
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** Stable hue pair per build: the card art is derived, never an image asset. */
+const hashString = (value: string): number => {
+  let hash = 2166136261
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+const artVars = (seed: string): CSSProperties => {
+  const hash = hashString(seed)
+  return {
+    '--viz-hue': `${hash % 360}`,
+    '--viz-hue-2': `${(hash * 7 + 43) % 360}`,
+  } as CSSProperties
+}
+
+const sourceLabel: Record<VizSource, string> = { local: 'Local', published: 'Published', public: 'Public' }
+const buildTitle = (build: VizshowBuild): string => build.prompt?.trim() || build.id
+
+interface ShelfCardProps {
+  seed: string
+  title: string
+  subtitle: string
+  kind: string
+  source: VizSource
+  badge: SyncBadge
+  pinned: boolean
+  onOpen(): void
+  onTogglePin(): void
+}
+
+function ShelfCard({ seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin }: ShelfCardProps) {
+  return <article className={`viz-card${pinned ? ' is-saved' : ''}`}>
+    <button type="button" className="viz-card__open" aria-label={`Open ${title}`} title={subtitle} onClick={onOpen}>
+      <span className={`viz-card__art viz-card__art--${kind}`} style={artVars(seed)} aria-hidden="true" />
+      <span className="viz-card__body">
+        <span className="viz-card__title">{title}</span>
+        <span className="viz-card__meta">
+          <span className={`viz-card__source viz-card__source--${source}`}>{sourceLabel[source]}</span>
+          <span className={`viz-card__sync viz-card__sync--${badge}`}>{badge.replace('_', ' ')}</span>
+          {kind !== 'unknown' ? <span className="viz-card__kind">{kind}</span> : null}
+        </span>
+        <span className="viz-card__id">{subtitle}</span>
+      </span>
+    </button>
+    <span className="viz-card__actions">
+      <button type="button" className="viz-card__action" onClick={onOpen}>
+        <ExternalLink size={12} /> Open
+      </button>
+      <button
+        type="button"
+        className={`viz-card__action${pinned ? ' is-saved' : ''}`}
+        aria-pressed={pinned}
+        aria-label={`${pinned ? 'Unsave' : 'Save'} ${title}`}
+        onClick={onTogglePin}
+      >
+        <Bookmark size={12} fill={pinned ? 'currentColor' : 'none'} /> {pinned ? 'Saved' : 'Save'}
+      </button>
+    </span>
+    {pinned ? <span className="viz-card__pin" aria-hidden="true"><Bookmark size={11} fill="currentColor" /></span> : null}
+  </article>
+}
 
 /**
  * The local VizShows index: the builds this desktop has produced, plus the registry links the
@@ -44,16 +134,33 @@ export function VizShowsIndex({
   registry,
   syncPending = false,
   onOpen,
+  onOpenPublished,
   onOpenExternal,
   onSync,
 }: VizShowsIndexProps) {
   const [tab, setTab] = useState<VizShowsTab>('mine')
   const [query, setQuery] = useState('')
+  const [view, setView] = useState<ShelfView>(readShelfView)
+  const [pinned, setPinned] = useState<Set<string>>(readPinned)
   const normalized = query.trim().toLowerCase()
   const mine = useMemo(
     () => builds.filter((build) => !normalized || `${build.prompt ?? ''} ${build.id}`.toLowerCase().includes(normalized)),
     [builds, normalized],
   )
+
+  useEffect(() => {
+    try { window.localStorage.setItem(SHELF_VIEW_KEY, view) } catch { /* storage may be unavailable */ }
+  }, [view])
+
+  const togglePin = (key: string) => {
+    setPinned((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      try { window.localStorage.setItem(PINNED_KEY, JSON.stringify([...next])) } catch { /* storage may be unavailable */ }
+      return next
+    })
+  }
 
   const links = useMemo(() => registry?.links ?? [], [registry?.links])
   const linkByBuild = useMemo(() => {
@@ -83,6 +190,35 @@ export function VizShowsIndex({
     if (eligibleByBuild.has(build.id) && authRequired) return 'auth_required'
     return 'local'
   }
+
+  const openPublished = (ulid: string, title: string, localBuildId?: string) => {
+    if (onOpenPublished) onOpenPublished(ulid, title)
+    else if (localBuildId) onOpen(localBuildId)
+  }
+
+  const viewToggle = <div className="segmented viz-view-toggle" role="group" aria-label="Shelf layout">
+    <button
+      type="button"
+      className={view === 'cards' ? 'is-active' : ''}
+      aria-pressed={view === 'cards'}
+      aria-label="Card view"
+      title="Card view"
+      onClick={() => setView('cards')}
+    >
+      <Grid2x2 size={13} /><span className="sr-only">Card view</span>
+    </button>
+    <button
+      type="button"
+      className={view === 'list' ? 'is-active' : ''}
+      aria-pressed={view === 'list'}
+      aria-label="List view"
+      title="List view"
+      onClick={() => setView('list')}
+    >
+      <List size={13} /><span className="sr-only">List view</span>
+    </button>
+  </div>
+
   return <div className="page scroll-area">
     <div className="page-container">
       <header className="page-header">
@@ -106,17 +242,20 @@ export function VizShowsIndex({
             </button>
           ))}
         </div>
-        {tab === 'mine' ? (
-          <label className="page-search page-search--small">
-            <Search size={13} />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search local builds"
-              aria-label="Search local VizShow builds"
-            />
-          </label>
-        ) : <span>Catalog</span>}
+        <div className="viz-tools__right">
+          {tab === 'mine' ? (
+            <label className="page-search page-search--small">
+              <Search size={13} />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search local builds"
+                aria-label="Search local VizShow builds"
+              />
+            </label>
+          ) : <span className="viz-tools__hint">Catalog</span>}
+          {viewToggle}
+        </div>
       </div>
       <div role="tabpanel" aria-label={TAB_OPTIONS.find((option) => option.value === tab)?.label}>
       {tab === 'mine' ? (
@@ -128,10 +267,32 @@ export function VizShowsIndex({
           <EmptyState icon={<Search size={24} />} title="No matching builds">
             Try a different prompt or build id.
           </EmptyState>
+        ) : view === 'cards' ? (
+          <ul className="viz-shelf" aria-label="Local VizShow builds">
+            {mine.map((build) => {
+              const title = buildTitle(build)
+              const badge = badgeFor(build)
+              const kind = build.intent?.kind ?? eligibleByBuild.get(build.id)?.kind ?? 'unknown'
+              const source: VizSource = badge === 'published' ? 'published' : 'local'
+              return <li key={build.id}>
+                <ShelfCard
+                  seed={`${kind}:${build.id}`}
+                  title={title}
+                  subtitle={build.id}
+                  kind={kind}
+                  source={source}
+                  badge={badge}
+                  pinned={pinned.has(build.id)}
+                  onOpen={() => { void onOpen(build.id) }}
+                  onTogglePin={() => togglePin(build.id)}
+                />
+              </li>
+            })}
+          </ul>
         ) : (
           <ul className="activity-list" style={{ margin: 0, padding: 0, listStyle: 'none' }} aria-label="Local VizShow builds">
             {mine.map((build) => {
-              const title = build.prompt?.trim() || build.id
+              const title = buildTitle(build)
               const badge = badgeFor(build)
               const kind = build.intent?.kind ?? eligibleByBuild.get(build.id)?.kind ?? 'unknown'
               const link = linkByBuild.get(build.id)
@@ -191,39 +352,49 @@ export function VizShowsIndex({
               ? 'Sign in to share / sync: the registry needs a session before this desktop can upload builds. Sign in, then press Sync on a build.'
               : 'No builds have been synced yet. Press Sync on a build with a render intent to create its private registry draft — sign in to share / sync when the registry asks for a session.'}
           </EmptyState>
+        ) : view === 'cards' ? (
+          <ul className="viz-shelf" aria-label="Registry links">
+            {links.map((link) => {
+              const local = builds.find((build) => build.id === link.buildId)
+              const title = local ? buildTitle(local) : link.buildId
+              const kind = local?.intent?.kind ?? eligibleByBuild.get(link.buildId)?.kind ?? 'unknown'
+              const badge: SyncBadge = linkHasConflict(link) ? 'conflict' : link.status
+              return <li key={link.buildId}>
+                <ShelfCard
+                  seed={`${kind}:${link.ulid}`}
+                  title={title}
+                  subtitle={link.ulid}
+                  kind={kind}
+                  source="published"
+                  badge={badge}
+                  pinned={pinned.has(`ulid:${link.ulid}`)}
+                  onOpen={() => openPublished(link.ulid, title, local?.id)}
+                  onTogglePin={() => togglePin(`ulid:${link.ulid}`)}
+                />
+              </li>
+            })}
+          </ul>
         ) : (
           <ul className="activity-list" style={{ margin: 0, padding: 0, listStyle: 'none' }} aria-label="Registry links">
             {links.map((link) => {
-              const local = builds.some((build) => build.id === link.buildId)
+              const local = builds.find((build) => build.id === link.buildId)
+              const title = local ? buildTitle(local) : link.buildId
               return <li key={link.buildId} className="activity-row">
-                {local ? (
-                  <button
-                    type="button"
-                    className="activity-row__main"
-                    aria-label={`Open synced build ${link.buildId}`}
-                    onClick={() => { void onOpen(link.buildId) }}
-                  >
-                    <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
-                    <span className="activity-main">
-                      <span>
-                        <strong>{link.buildId}</strong>
-                        <span className="activity-status" title="Registry status">{linkHasConflict(link) ? 'conflict' : link.status}</span>
-                      </span>
-                      <small>{link.ulid}</small>
+                <button
+                  type="button"
+                  className="activity-row__main"
+                  aria-label={`Open published build ${title}`}
+                  onClick={() => openPublished(link.ulid, title, local?.id)}
+                >
+                  <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
+                  <span className="activity-main">
+                    <span>
+                      <strong>{title}</strong>
+                      <span className="activity-status" title="Registry status">{linkHasConflict(link) ? 'conflict' : link.status}</span>
                     </span>
-                  </button>
-                ) : (
-                  <span className="activity-row__main">
-                    <span className="activity-icon activity-icon--complete" aria-hidden="true"><Layers size={15} /></span>
-                    <span className="activity-main">
-                      <span>
-                        <strong>{link.buildId}</strong>
-                        <span className="activity-status" title="Registry status">{linkHasConflict(link) ? 'conflict' : link.status}</span>
-                      </span>
-                      <small>{link.ulid}</small>
-                    </span>
+                    <small>{link.ulid}</small>
                   </span>
-                )}
+                </button>
               </li>
             })}
           </ul>
