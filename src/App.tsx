@@ -1022,7 +1022,7 @@ export default function App() {
         </div>
           {inspectorPane}
         {vizFocusActive && vizFocus ? <div className="viz-focus-bar" role="region" aria-label="VizShow focus">
-          <button type="button" className="viz-focus-bar__back" onClick={exitVizFocus}><ArrowLeft size={14} /> Shelf</button>
+          <button type="button" className="viz-focus-bar__back" aria-label="Back to VizShows" onClick={exitVizFocus}><ArrowLeft size={14} /> Back</button>
           <strong title={vizFocus.title}>{vizFocus.title}</strong>
           <span className={`viz-focus-bar__badge viz-focus-bar__badge--${vizFocus.source}`}>{vizFocus.source === 'local' ? 'Local' : 'Hosted'}</span>
           <button type="button" className="viz-focus-bar__external" onClick={() => openExternal(vizFocus.externalUrl)}><ExternalLink size={12} /> Open external</button>
