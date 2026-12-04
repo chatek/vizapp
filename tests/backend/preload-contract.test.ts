@@ -237,7 +237,7 @@ describe('preload bridge contract', () => {
   it('app.onVizFocusEscape subscribes, forwards payloads and unsubscribes', () => {
     const api = electronMocks.api as { app: { onVizFocusEscape(callback: () => void): () => void } }
     const callback = vi.fn()
-    expect(() => api.app.onVizFocusEscape(undefined)).toThrow('callback must be a function')
+    expect(() => (api.app.onVizFocusEscape as unknown as (callback: unknown) => unknown)(undefined)).toThrow('callback must be a function')
     const unsubscribe = api.app.onVizFocusEscape(callback)
     const listener = electronMocks.ipcRenderer.on.mock.calls.at(-1)?.[1] as ((event: unknown, payload: unknown) => void)
     listener({}, { reason: 'escape' })
