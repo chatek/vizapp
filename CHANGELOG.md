@@ -6,6 +6,20 @@ All notable changes to Vizmaster are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The VizShows shelf sources are Mine, Published, Shared (Members-only): Shared
+  lists shows actively shared with the signed-in member via the registry's
+  `shared-with-me` read (sign-in required). Public left the shelf — the Browser
+  pane remains the public surface.
+
+### Fixed
+- A stored loopback Browser home (`localhost` / `127.0.0.1` / `::1`) self-heals
+  to the public default on startup. The bundled payload's play surface keeps
+  its chrome-less focus fixes (scene title clear of the focus pill, player
+  controls aligned to the scene, `← Back/Esc`).
+
+## [1.1.23] - 2026-12-05
+
 ### Added — People & Rooms (opt-in)
 
 A shared-room layer on top of the existing project workspaces, plus a standalone omp
