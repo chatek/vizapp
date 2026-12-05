@@ -3,6 +3,8 @@
  * webview attribute must match the main process's will-attach-webview gate
  * exactly, or webview attach is silently blocked.
  */
+import type { SharedWithMeShow } from '@vizmaster/vizshow-contract'
+
 export const BROWSER_PARTITION = 'persist:prime-work-browser'
 
 export type ThemeMode = 'system' | 'light' | 'dark' | 'catppuccin-mocha'
@@ -117,21 +119,7 @@ export interface RegistryEligibleBuild {
 }
 
 /** One VizShow another member shared with this account (registry display projection). */
-export interface SharedVizShow {
-  id: string
-  title: string
-  blurb: string
-  tutorialId?: string
-  kind: string
-  lang?: string
-  tags?: string[]
-  subject?: string
-  grade?: string
-  revision?: number
-  createdAt?: string
-  updatedAt: string
-  grantedAt: string
-}
+export type SharedVizShow = SharedWithMeShow
 
 export interface RegistryState {
   links: RegistryLink[]

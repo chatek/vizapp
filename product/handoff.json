@@ -42,14 +42,14 @@
   },
   "contractPackage": {
     "name": "@vizmaster/vizshow-contract",
-    "version": "0.1.1",
-    "sha256": "721248e4b6ec4b603804ec06b63788e34cb8cfdf1bb99d61c84e0ea7e12b0a79",
-    "commit": "ec493ed",
-    "carrierDependencyRow": "\"@vizmaster/vizshow-contract\": \"file:vendor/vizmaster-vizshow-contract-0.1.1.tgz\""
+    "version": "0.2.0",
+    "sha256": "611981bb9142f0fc8c35f52650f73d489e3f31ee0a710db0ce165271d8c200a9",
+    "commit": "73661ed",
+    "carrierDependencyRow": "\"@vizmaster/vizshow-contract\": \"file:vendor/vizmaster-vizshow-contract-0.2.0.tgz\""
   },
   "versionTuple": {
     "$comment": "Shared BY REFERENCE with the carrier's pin file, never merged into it: these two ids must not disagree.",
-    "contract": "0.1.1",
+    "contract": "0.2.0",
     "payloadRelease": "<stamped by scripts/build-info.mjs at bundle time>"
   }
 }

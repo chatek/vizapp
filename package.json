@@ -57,7 +57,7 @@
     "prime-agent-ai": "file:vendor/prime-agent-ai-0.7.0-gooeypi.1.tgz",
     "rrule": "^2.8.1",
     "zeromq": "^6.1.2",
-    "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.1.1.tgz",
+    "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
     "@vizmaster/viz-shell-contract": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz"
   },
   "overrides": {

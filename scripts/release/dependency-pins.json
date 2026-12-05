@@ -18,8 +18,8 @@
       "integrity": "sha512-iCgDYflvPHz+U6G2Q9KfVSJ1D5WGkMZQZouShqfDRV+zI4U7HZmBXBhccdBmBtzpxYmUJrV6pe3JtHxAbHfZtA=="
     },
     "node_modules/@vizmaster/vizshow-contract": {
-      "resolved": "file:vendor/vizmaster-vizshow-contract-0.1.1.tgz",
-      "integrity": "sha512-/JRzB5ijO5HRI4Y2SrMcBbGXfIUX4VgcSmSITFwvO1wy5nJQgAVwbsBQb7WHxmYJCLtF4xfI0aT+vqR03DkMIw=="
+      "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
+      "integrity": "sha512-BHSkIwp+QffecJDaQpVVREUWbY7sDqNLXG6lnZSqdZLgZmguycQHVxU7/MIV5uiMtHQ77BPGOaHnr99GPOPxUQ=="
     },
     "node_modules/prime-agent": {
       "resolved": "file:vendor/prime-agent-0.7.0-gooeypi.1.tgz",
@@ -50,7 +50,7 @@
   "handoff": {
     "//": "The member's release/handoff.json, delivered by integrate-vcclaw.mjs to product/handoff.json (integrator fails closed without it). Pinning the delivered bytes makes loosening the carrier's payload expectations (markers, bind paths, contract tuple) a member+carrier coordinated change: the member edits, the carrier re-pins, one release. After-pack verifies the packaged copy against this pin.",
     "product/handoff.json": {
-      "integrity": "sha512-vQpZQrh447GZklh4VaA3Avh03TWzPYqFErSXk1nqe90FyX0X4wsiEYXSlpKxH8VBT2eVMN4uB/cw7FoeUcVGrg==",
+      "integrity": "sha512-wxib0QhJQUIdOGot3sLWnxZ/archfXD2SS588yzCzrc9lTOllSlh7iHJCEauK/Su/PZZ8UBxmgAy/FzNeV3mfA==",
       "memberCommit": "fafa5c5f",
       "markers": 5,
       "bindPaths": 5
