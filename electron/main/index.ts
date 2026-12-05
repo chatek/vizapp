@@ -974,10 +974,12 @@ async function bootstrap(): Promise<void> {
   // The member product's own state directory: session records pointing inside
   // it are harness/spool state and must not be inferred as member projects.
   const memberStateRoot = ompStateDirectory() === '.omp' ? null : join(homedir(), ompStateDirectory())
+  const memberProduct = memberStateRoot !== null
   projects.bindProviders({
     sessions: listCatalogSessions,
     branch: (cwd) => git.branch(cwd),
     stateRoot: memberStateRoot,
+    memberProduct,
     stopProjectProcesses: async (roots) => {
       plugins.evictProjects(roots)
       await Promise.all([agents!.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])
@@ -987,6 +989,7 @@ async function bootstrap(): Promise<void> {
     sessions: () => ompSessions.list(undefined, true),
     branch: (cwd) => git.branch(cwd),
     stateRoot: memberStateRoot,
+    memberProduct,
     stopProjectProcesses: async (roots) => {
       ompPlugins.evictProjects(roots)
       await Promise.all([ompManager.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])
@@ -996,11 +999,19 @@ async function bootstrap(): Promise<void> {
     sessions: () => piSessions.list(undefined, true),
     branch: (cwd) => git.branch(cwd),
     stateRoot: memberStateRoot,
+    memberProduct,
     stopProjectProcesses: async (roots) => {
       piPlugins.evictProjects(roots)
       await Promise.all([piManager.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])
     },
   })
+  // The seeding block measured the presentation before the providers (and the
+  // member gating they carry) were bound. Re-measure so the packaged smoke's
+  // claim reflects what the product actually presents after binding.
+  if (productProfile.defaultProject && smokeProjectEvidence !== undefined) {
+    const postBind = await productProjects.list()
+    smokeProjectEvidence = { count: postBind.length, ...(postBind[0] ? { active: postBind[0].name } : {}) }
+  }
   downloads = new BrowserDownloadGuard(isAllowedBrowserUrl, app.getPath('downloads'), {
     isCoreHost: (url) => isVizmasterAppUrl(url),
     onCompleted: (completed: DownloadCompleted) => {

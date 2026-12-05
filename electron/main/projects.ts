@@ -161,6 +161,10 @@ export class ProjectService {
    * that point inside it are harness/spool state, not member projects — the
    * discovery pass must not surface them as project folders. */
   private stateRoot: string | null = null
+  /** Member products present persisted projects only: the host session
+   * catalog's inferred roots are the host's agent history, not the member's
+   * workspace. */
+  private memberProduct = false
 
   constructor(
     private readonly store: JsonStateStore,
@@ -257,11 +261,13 @@ export class ProjectService {
     branch(cwd: string): Promise<string | undefined>
     stopProjectProcesses?(roots: string[]): Promise<void>
     stateRoot?: string | null
+    memberProduct?: boolean
   }): void {
     this.sessionProvider = providers.sessions
     this.branchProvider = providers.branch
     this.stopProjectProcesses = providers.stopProjectProcesses ?? (async () => undefined)
     if (providers.stateRoot !== undefined) this.stateRoot = providers.stateRoot
+    if (providers.memberProduct !== undefined) this.memberProduct = providers.memberProduct
   }
 
   private async migrateLegacyFolderIdentities(): Promise<void> {
@@ -450,10 +456,13 @@ export class ProjectService {
     // every session root under the harness's state directories (~/.omp and friends), and its
     // results are filtered out of list() anyway. Skipping it keeps those host folders unread
     // rather than merely hidden — the scan stays the multiple-mode machinery (profile
-    // `projects: 'multiple'`), inert under restriction.
-    const discoveredSessionRoots = this.restrictedToPaths === null
-      ? await this.discoverValidSessionRoots(sessions, dismissed, represented, authorizationRevision)
-      : []
+    // `projects: 'multiple'`), inert under restriction. Member products skip it too: the host
+    // catalog's inferred roots are the host's agent history, not the member's workspace — a
+    // member's Projects are the seeded default plus the folders they explicitly add.
+    const skipHostDiscovery = this.memberProduct || this.restrictedToPaths !== null
+    const discoveredSessionRoots = skipHostDiscovery
+      ? []
+      : await this.discoverValidSessionRoots(sessions, dismissed, represented, authorizationRevision)
     for (const { canonical, identity } of discoveredSessionRoots) nextReadOnly.set(canonical, identity)
 
     if (authorizationRevision === this.authorizationRevision && identityRefreshes.length) {
