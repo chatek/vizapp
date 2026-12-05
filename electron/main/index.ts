@@ -731,7 +731,18 @@ async function bootstrap(): Promise<void> {
     appPath: app.getAppPath(),
   }
   productProfile = loadProductProfile(productProfileContext)
-  if (productProfile.id !== 'vclaw') {
+  // Environments that override HOME (hermetic e2e, sandboxed runs) must keep
+  // their state under that HOME: NSSearchPath ignores $HOME, so appData would
+  // otherwise point at the real user's Library and every run would seed and
+  // register its projects in the real user's state file (measured: 126
+  // accumulated "default" rows from test and sandbox homes).
+  if (process.platform === 'darwin' && homedir() !== app.getPath('home')) {
+    app.setPath('appData', join(homedir(), 'Library', 'Application Support'))
+  }
+  // An explicit --user-data-dir is the caller's isolation choice and must win
+  // over the product profile's directory.
+  const userDataExplicit = process.argv.some((argument) => argument === '--user-data-dir' || argument.startsWith('--user-data-dir='))
+  if (productProfile.id !== 'vclaw' && !userDataExplicit) {
     app.setPath('userData', join(app.getPath('appData'), productProfile.id))
   }
   // Product-scoped OMP state: a member product keeps ALL of its OMP state —
