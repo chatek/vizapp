@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, join, posix, relative, resolve, win32 } from 'node:path'
+import { basename, dirname, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import type { BigIntStats, Dirent } from 'node:fs'
 import { dialog, type BrowserWindow } from 'electron'
@@ -157,6 +157,10 @@ export class ProjectService {
   private sessionProvider: () => Promise<SessionRecord[]> = async () => []
   private branchProvider: (cwd: string) => Promise<string | undefined> = async () => undefined
   private stopProjectProcesses: (roots: string[]) => Promise<void> = async () => undefined
+  /** The product's own state directory (e.g. `~/.vizmaster`). Session records
+   * that point inside it are harness/spool state, not member projects — the
+   * discovery pass must not surface them as project folders. */
+  private stateRoot: string | null = null
 
   constructor(
     private readonly store: JsonStateStore,
@@ -252,10 +256,12 @@ export class ProjectService {
     sessions(): Promise<SessionRecord[]>
     branch(cwd: string): Promise<string | undefined>
     stopProjectProcesses?(roots: string[]): Promise<void>
+    stateRoot?: string | null
   }): void {
     this.sessionProvider = providers.sessions
     this.branchProvider = providers.branch
     this.stopProjectProcesses = providers.stopProjectProcesses ?? (async () => undefined)
+    if (providers.stateRoot !== undefined) this.stateRoot = providers.stateRoot
   }
 
   private async migrateLegacyFolderIdentities(): Promise<void> {
@@ -300,6 +306,11 @@ export class ProjectService {
         const canonical = await requireExistingDirectory(projectPath, 'session project path')
         if (seen.has(canonical) || represented.has(canonical) || dismissed.has(canonical)) continue
         if (await this.isBroadRoot(canonical)) continue
+        // Harness/spool state under the product's own state directory is not a
+        // member project: those sessions belong to the seeded project or to
+        // internal runs, and inferring them floods the list with state-dir rows.
+        const stateRoot = this.stateRoot
+        if (stateRoot && (canonical === stateRoot || canonical.startsWith(stateRoot + sep))) continue
         seen.add(canonical)
         const { identity } = await this.captureFolderIdentity(canonical)
         discovered.push({ canonical, identity })

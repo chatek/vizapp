@@ -971,9 +971,13 @@ async function bootstrap(): Promise<void> {
     requireEitherSessionPath,
     (cwd, owner) => repositoryUseGate.beginWorkspaceUse(cwd, owner),
   )
+  // The member product's own state directory: session records pointing inside
+  // it are harness/spool state and must not be inferred as member projects.
+  const memberStateRoot = ompStateDirectory() === '.omp' ? null : join(homedir(), ompStateDirectory())
   projects.bindProviders({
     sessions: listCatalogSessions,
     branch: (cwd) => git.branch(cwd),
+    stateRoot: memberStateRoot,
     stopProjectProcesses: async (roots) => {
       plugins.evictProjects(roots)
       await Promise.all([agents!.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])
@@ -982,6 +986,7 @@ async function bootstrap(): Promise<void> {
   ompProjects.bindProviders({
     sessions: () => ompSessions.list(undefined, true),
     branch: (cwd) => git.branch(cwd),
+    stateRoot: memberStateRoot,
     stopProjectProcesses: async (roots) => {
       ompPlugins.evictProjects(roots)
       await Promise.all([ompManager.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])
@@ -990,6 +995,7 @@ async function bootstrap(): Promise<void> {
   piProjects.bindProviders({
     sessions: () => piSessions.list(undefined, true),
     branch: (cwd) => git.branch(cwd),
+    stateRoot: memberStateRoot,
     stopProjectProcesses: async (roots) => {
       piPlugins.evictProjects(roots)
       await Promise.all([piManager.stopForProjectRoots(roots), terminals!.killForProjectRoots(roots)])

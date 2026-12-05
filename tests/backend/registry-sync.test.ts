@@ -314,6 +314,8 @@ describe('eligibility', () => {
     const sync = service({ builds, registry, capPath })
 
     expect(sync.scanEligible()).toEqual([])
-    expect(await sync.state()).toEqual({ links: [], eligible: [], lastSyncedAt: null })
+    // No broker is reachable in this fixture: the shared-with-me read reports
+    // `error` and omits the shared list entirely.
+    expect(await sync.state()).toEqual({ links: [], eligible: [], lastSyncedAt: null, sharedAuth: 'error' })
   })
 })
