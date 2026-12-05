@@ -4,7 +4,7 @@ All notable changes to Vizmaster are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.23] - 2026-12-05
 
 ### Added
 - The VizShows shelf sources are Mine, Published, Shared (Members-only): Shared
@@ -18,7 +18,6 @@ All notable changes to Vizmaster are documented here. The format follows
   its chrome-less focus fixes (scene title clear of the focus pill, player
   controls aligned to the scene, `← Back/Esc`).
 
-## [1.1.23] - 2026-12-05
 
 ### Added — People & Rooms (opt-in)
 
