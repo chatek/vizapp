@@ -51,7 +51,7 @@
     "//": "The member's release/handoff.json, delivered by integrate-vcclaw.mjs to product/handoff.json (integrator fails closed without it). Pinning the delivered bytes makes loosening the carrier's payload expectations (markers, bind paths, contract tuple) a member+carrier coordinated change: the member edits, the carrier re-pins, one release. After-pack verifies the packaged copy against this pin.",
     "product/handoff.json": {
       "integrity": "sha512-wxib0QhJQUIdOGot3sLWnxZ/archfXD2SS588yzCzrc9lTOllSlh7iHJCEauK/Su/PZZ8UBxmgAy/FzNeV3mfA==",
-      "memberCommit": "fafa5c5f",
+      "memberCommit": "0d85765",
       "markers": 5,
       "bindPaths": 5
     }
