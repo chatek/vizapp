@@ -618,6 +618,7 @@ export interface CapabilityExtensionPaths {
   browser: string
   askUser: string
   vclaw: string
+  fintech: string
 }
 
 /**
@@ -650,6 +651,9 @@ export function extensionRuntimeEnvironment(
     // /vclaw verbs degrade themselves with no identity, so unlike the brokered
     // capabilities above this one is not settings-gated.
     VCLAW_AGENT_EXTENSION_PATH: extensionPaths.vclaw,
+
+    // Private coach/tutor build only: viz-fintech MiniApp tools (omp harness).
+    VIZMASTER_FINTECH_EXTENSION_PATH: extensionPaths.fintech,
 
     // The desktop keeps the whole bind dance in-pane (D5 amendment 2): the
     // bundle's /vclaw signup auto-open is gated on this variable (vclaw-agent.js
@@ -1091,6 +1095,7 @@ async function bootstrap(): Promise<void> {
   const collaborationExtensionPath = extensionPathFor('omp', 'collaboration')
   const piFastModeExtensionPath = extensionPathFor('pi', 'piFastMode')
   const vclawAgentExtensionPath = extensionPathFor('omp', 'vclaw')
+  const fintechExtensionPath = extensionPathFor('omp', 'fintech')
   const computerUseSkill = async () => {
     const status = await cuaDriver.status()
     return {
@@ -1304,6 +1309,7 @@ async function bootstrap(): Promise<void> {
     browser: ompBrowserExtensionPath,
     askUser: ompAskUserExtensionPath,
     vclaw: vclawAgentExtensionPath,
+    fintech: fintechExtensionPath,
   }
   ompManager.setRuntimeEnvironmentProvider((scope) => ({
     ...extensionRuntimeEnvironment(ompScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled, peopleFocusEnvironment()),

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { HarnessId } from '../../src/types/api'
 
-export type ExtensionCapability = 'schedule' | 'browser' | 'askUser' | 'collaboration' | 'piFastMode' | 'vclaw'
+export type ExtensionCapability = 'schedule' | 'browser' | 'askUser' | 'collaboration' | 'piFastMode' | 'vclaw' | 'fintech'
 
 export interface ExtensionInjection {
   readonly capability: ExtensionCapability
@@ -27,6 +27,9 @@ const injectionsByHarness = {
     { capability: 'askUser', filename: 'omp-work-ask-user.ts', environmentVariable: 'PRIME_WORK_ASK_USER_EXTENSION_PATH' },
     { capability: 'collaboration', filename: 'omp-work-collaboration.ts', environmentVariable: 'VCLAW_COLLABORATION_EXTENSION_PATH' },
     { capability: 'vclaw', filename: 'vclaw-agent.js', environmentVariable: 'VCLAW_AGENT_EXTENSION_PATH' },
+    // Private coach/tutor build only (release/viz-fintech-coaches): the viz-fintech
+    // MiniApp tools. omp-only — the adapter speaks omp's typebox/zod surface.
+    { capability: 'fintech', filename: 'viz-fintech.js', environmentVariable: 'VIZMASTER_FINTECH_EXTENSION_PATH' },
   ],
   pi: [
     { capability: 'piFastMode', filename: 'pi-work-fast-mode.ts', environmentVariable: 'VCLAW_PI_FAST_MODE_EXTENSION_PATH' },

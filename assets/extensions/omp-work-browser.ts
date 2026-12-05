@@ -36,6 +36,7 @@ interface OmpTypebox {
   Array(items: unknown, options?: OmpSchemaOptions): unknown
   Enum(values: readonly string[], options?: OmpSchemaOptions): unknown
   Optional(schema: unknown): unknown
+  Any(options?: OmpSchemaOptions): unknown
 }
 
 type OmpToolContent =
@@ -89,6 +90,7 @@ async function resolveHostTypebox(): Promise<OmpTypebox> {
       Array: (items, options) => hostType.Array(items, options),
       Enum,
       Optional: (schema) => hostType.Optional(schema),
+      Any: (options) => hostType.Any(options),
     }
   }
   // Last resort: plain JSON Schema builders covering exactly this file's usage.
@@ -107,6 +109,7 @@ async function resolveHostTypebox(): Promise<OmpTypebox> {
     Boolean: (options) => plain({ type: 'boolean' }, options),
     Array: (items, options) => plain({ type: 'array', items }, options),
     Enum,
+    Any: (options) => plain({}, options),
     Optional: (schema) => {
       if (typeof schema === 'object' && schema !== null) optionalSchemas.add(schema)
       return schema

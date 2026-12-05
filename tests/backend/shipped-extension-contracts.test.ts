@@ -29,6 +29,21 @@ type CommandSurfaceApi = {
   on: (event: string, handler: (...args: unknown[]) => unknown) => void
 }
 
+// Chainable zod-style builder the viz-fintech bundle consumes (api.zod.object /
+// .string / .any with .describe / .optional). The real OMP host injects it; the
+// fixture models the shape the bundle chains at registration time.
+interface ZodChainFixture {
+  describe: () => ZodChainFixture
+  optional: () => ZodChainFixture
+}
+type ZodFixture = Record<'object' | 'string' | 'number' | 'boolean' | 'array' | 'any', (...args: unknown[]) => ZodChainFixture>
+
+function zodFixture(): ZodFixture {
+  const chain = (): ZodChainFixture => ({ describe: () => chain(), optional: () => chain() })
+  const builder = (..._args: unknown[]) => chain()
+  return { object: builder, string: builder, number: builder, boolean: builder, array: builder, any: builder }
+}
+
 function primeHost(): Fixture {
   const registrations: Registration[] = []
   const target: PrimeFixtureApi = {
@@ -51,7 +66,8 @@ function primeHost(): Fixture {
 function ompHost(): Fixture {
   const registrations: Registration[] = []
   const schema = (kind: string) => (...args: unknown[]) => ({ kind, args })
-  const target: OmpFixtureApi = {
+  const target: OmpFixtureApi & { zod: ZodFixture } = {
+    zod: zodFixture(),
     typebox: {
       Type: {
         Object: schema('object'),
@@ -61,6 +77,7 @@ function ompHost(): Fixture {
         Array: schema('array'),
         Enum: schema('enum'),
         Optional: schema('optional'),
+        Any: schema('any'),
       },
     },
     registerTool: (tool) => { registrations.push({ kind: 'tool', name: tool.name }) },
@@ -129,6 +146,13 @@ const expectedRegistrations: Record<string, Registration[]> = {
       .map((name) => ({ kind: 'command' as const, name })),
     { kind: 'event', name: 'session_start' },
     { kind: 'event', name: 'session_shutdown' },
+  ],
+  // Private coach/tutor build only: the viz-fintech MiniApp registers four typebox
+  // plus a session_start event hook (MiniApp/viz-fintech/src/extension.ts).
+  'viz-fintech.js': [
+    { kind: 'event', name: 'session_start' },
+    ...['fintech_profile_dataset', 'fintech_build_chart', 'fintech_build_vizshow', 'fintech_search_playbooks']
+      .map((name) => ({ kind: 'tool' as const, name })),
   ],
 }
 
@@ -206,10 +230,11 @@ describe('shipped extension contracts', () => {
 
   it('keeps tool registrations namespaced', () => {
     // The allow-list only shrinks as legacy tools are renamed. See #192.
+    // fintech_* ships only on the private release/viz-fintech-coaches branch.
     for (const registrations of Object.values(expectedRegistrations)) {
       for (const registration of registrations) {
         if (registration.kind !== 'tool') continue
-        expect(registration.name.startsWith('vclaw_') || LEGACY_UNPREFIXED_TOOLS.includes(registration.name)).toBe(true)
+        expect(registration.name.startsWith('vclaw_') || registration.name.startsWith('fintech_') || LEGACY_UNPREFIXED_TOOLS.includes(registration.name)).toBe(true)
       }
     }
   })
