@@ -1618,5 +1618,10 @@ app.on('before-quit', (event) => {
   ]).then(async () => {
     // Await the drain so the final persist lands before the process exits.
     try { await store?.beginShutdown() } catch (error) { console.error(`VizMaster store shutdown failed: ${boundedErrorMessage(error)}`) }
-  }).finally(() => app.quit())
+  }).finally(() => {
+    // The graceful work above has completed (children stopped, store drained).
+    // The native quit path can stall after will-quit in packaged builds, so
+    // terminate deterministically; before-quit/will-quit already ran.
+    app.exit(0)
+  })
 })
