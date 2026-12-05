@@ -1009,7 +1009,10 @@ async function bootstrap(): Promise<void> {
   // member gating they carry) were bound. Re-measure so the packaged smoke's
   // claim reflects what the product actually presents after binding.
   if (productProfile.defaultProject && smokeProjectEvidence !== undefined) {
-    const postBind = await productProjects.list()
+    const productHarness = productProfile.harnesses[0]
+    const productProjectsService =
+      productHarness === 'prime' ? projects : productHarness === 'pi' ? piProjects : ompProjects
+    const postBind = await productProjectsService.list()
     smokeProjectEvidence = { count: postBind.length, ...(postBind[0] ? { active: postBind[0].name } : {}) }
   }
   downloads = new BrowserDownloadGuard(isAllowedBrowserUrl, app.getPath('downloads'), {
