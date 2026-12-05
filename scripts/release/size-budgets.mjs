@@ -37,10 +37,14 @@ export const PACKAGE_SIZE_BUDGETS = Object.freeze({
   // dmg 260.77 MiB (265), zip 252.94 MiB (255). Growth predates the branch:
   // the generic main payload + agent/nats/aws dependency set now exceeds the
   // old 125/480/190/185 ceilings; the viz-fintech bundle adds only ~0.11 MiB.
+  // x64 cut 2026-12-06: measured app 630.21 MiB (next 5 MiB step: 635); the
+  // x64 runtime + x64 natives push the regular-file total past the 620 ceiling
+  // that the arm64 build set.
   asarBytes: 140 * MIB,
-  appBytes: 620 * MIB,
-  dmgBytes: 265 * MIB,
-  zipBytes: 255 * MIB,
+  appBytes: 635 * MIB,
+  // x64 distributables: measured dmg 270.41 MiB (step 275), zip 262.61 MiB (265).
+  dmgBytes: 275 * MIB,
+  zipBytes: 265 * MIB,
 })
 
 const BUNDLE_LABELS = {
