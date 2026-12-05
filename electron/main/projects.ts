@@ -267,7 +267,15 @@ export class ProjectService {
     this.branchProvider = providers.branch
     this.stopProjectProcesses = providers.stopProjectProcesses ?? (async () => undefined)
     if (providers.stateRoot !== undefined) this.stateRoot = providers.stateRoot
-    if (providers.memberProduct !== undefined) this.memberProduct = providers.memberProduct
+    if (providers.memberProduct !== undefined) {
+      this.memberProduct = providers.memberProduct
+      // The authorization context may already be cached from an earlier
+      // list() (the seeding block calls it before the providers bind).
+      // Bump the revision so the next list() rebuilds under the bound flags
+      // instead of serving the pre-bind inference.
+      this.authorizationRevision += 1
+      this.authorizationRefresh = undefined
+    }
   }
 
   private async migrateLegacyFolderIdentities(): Promise<void> {
