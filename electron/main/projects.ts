@@ -536,7 +536,13 @@ export class ProjectService {
       }
       return target
     })
-    const sorted = singleProjectFilter(sortProjects(records, 'recent'))
+    // The bundled-product single-project list only applies in `projects:
+    // 'single'` profiles — the profile owns the boundary (index.ts restricts
+    // via restrictTo in that mode). A 'multiple' profile presents every
+    // project the member added, wherever it lives on the OS.
+    const sorted = this.restrictedToPaths === null
+      ? sortProjects(records, 'recent')
+      : singleProjectFilter(sortProjects(records, 'recent'))
     if (this.restrictedToPaths === null) return sorted
     const allowed = this.restrictedToPaths
     return sorted.filter((record) => allowed.has(resolve(record.path)))

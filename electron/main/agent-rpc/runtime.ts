@@ -140,7 +140,9 @@ export class RpcRuntime {
     const prepared = prepareExecutableSpawn(executable, args, safeChildEnvironment(extraEnvironment))
     // A packaged member build re-launches the harness under sandbox-exec; the
     // wrapper preserves cwd/env/stdio and resolves the real executable path.
-    const invocation = wrapHarnessInvocation(prepared.file, prepared.args, prepared.env)
+    // The spawn cwd is the active project's folder — the one OS directory the
+    // sandbox must open for a multi-project member build.
+    const invocation = wrapHarnessInvocation(prepared.file, prepared.args, prepared.env, { workingDirectory: cwd })
     this.child = spawn(invocation.file, invocation.args, { cwd, env: invocation.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' })
     this.transport = new FramedRpcTransport(
       this.child,

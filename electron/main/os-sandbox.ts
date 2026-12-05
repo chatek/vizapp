@@ -62,6 +62,9 @@ export interface OsSandboxWrapOptions {
   readonly home?: string
   /** Test seam; production uses `MACOS_SANDBOX_EXEC`. */
   readonly sandboxExecPath?: string
+  /** The spawn's working directory: the active project's folder, which the
+   * harness must be able to read and write (multi-project OS runtime). */
+  readonly workingDirectory?: string
 }
 
 /**
@@ -109,7 +112,7 @@ export function wrapHarnessInvocation(
     throw new Error(`The harness executable does not exist at ${executable}; refusing to start an unsandboxed harness`)
   }
 
-  const profile = buildOsSandboxProfile(home, executable)
+  const profile = buildOsSandboxProfile(home, executable, options.workingDirectory)
   return {
     file: sandboxExec,
     args: ['-p', profile, executable, ...args],
@@ -141,7 +144,7 @@ function schemeString(value: string): string {
  * last matching rule, so the broad home deny comes first and the narrow
  * VizMaster allows come after it.
  */
-function buildOsSandboxProfile(home: string, executable: string): string {
+function buildOsSandboxProfile(home: string, executable: string, workingDirectory?: string): string {
   // macOS resolves /Users through a firmlink; deny and allow both spellings so
   // the kernel's resolved path is covered as well as the lexical one.
   const homeRoots = [...new Set([home, realpathOrSelf(home)])].filter((root) => root.startsWith('/'))
@@ -176,5 +179,15 @@ function buildOsSandboxProfile(home: string, executable: string): string {
   // The executable itself must be readable/executable even when it lives in a
   // package-manager directory under the (denied) home.
   rules.push(`(allow file-read* (literal ${schemeString(executable)}))`)
+  // The active project's folder: multi-project members keep their work anywhere
+  // on the OS, and the harness's cwd IS that folder. Allow it read/write after
+  // the home deny; everything else under the home stays denied.
+  if (workingDirectory) {
+    const projectRoots = [...new Set([workingDirectory, realpathOrSelf(workingDirectory)])]
+      .filter((root) => root.startsWith('/'))
+    for (const root of projectRoots) {
+      rules.push(`(allow file-read* file-write* (subpath ${schemeString(root)}))`)
+    }
+  }
   return rules.join('\n')
 }
