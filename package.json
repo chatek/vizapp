@@ -6,7 +6,7 @@
   "main": "out/main/index.js",
   "desktopName": "vclaw.desktop",
   "author": {
-    "name": "GooeyPi contributors",
+    "name": "VClaw Networks",
     "email": "42459108+am-will@users.noreply.github.com"
   },
   "homepage": "https://github.com/am-will/gooey-pi",
@@ -97,6 +97,7 @@
     "vitest": "^4.1.10"
   },
   "build": {
+    "copyright": "Copyright © 2026 VClaw Networks",
     "appId": "com.vclaw.desktop",
     "productName": "VizMaster",
     "asar": {
