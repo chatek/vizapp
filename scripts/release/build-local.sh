@@ -21,7 +21,16 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VENDOR_RELEASE="$(cd "$REPO_ROOT/.." && pwd)/vendors/oh-my-pi/releases/v18.16.0"
+# The omp release set follows the build.extraResources pin in package.json
+# (single source of truth). A hard-coded version went stale when the pin
+# bumped to v19.2.1-vclaw.1 and the packaged-binary assertion then compared
+# the new omp against the old release set's digest and failed the build.
+OMPS_RELEASE_SET="$(sed -n 's/.*releases\/\([^/"]*\)\/.*/\1/p' "$REPO_ROOT/package.json" | head -1)"
+if [ -z "$OMPS_RELEASE_SET" ]; then
+  printf 'build-local: FATAL: cannot resolve the omp release set from package.json build.extraResources\n' >&2
+  exit 1
+fi
+VENDOR_RELEASE="$(cd "$REPO_ROOT/.." && pwd)/vendors/oh-my-pi/releases/$OMPS_RELEASE_SET"
 NVMRC="$REPO_ROOT/.nvmrc"
 OUTPUT_DIR="$REPO_ROOT/release"
 MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
