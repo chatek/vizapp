@@ -21,8 +21,10 @@ import type {
   A2uiSendPersonCardResult,
   A2uiSurface,
   A2uiSurfaceEvent,
+  A2uiWireMessage,
 } from '../../../src/types/a2ui'
 import { A2UI_SURFACE_TAG, A2uiCardError, buildPersonCardBatch, type A2uiCardBatch } from './a2ui-card'
+import { validateA2uiBatch } from '../a2ui'
 import { RoomsRefusalError, startRoomsService, type RoomsService } from './rooms-service'
 
 /** Successfully published surfaces retained in memory (latest last). */
@@ -34,8 +36,20 @@ const HANDLE_MAX_CHARS = 128
 const NAME_MAX_CHARS = 128
 const FIELD_MAX_CHARS = 256
 
+/** Surface ids stay in the ARC-safe charset the room plane already uses. */
+const SURFACE_ID_PATTERN = /^[A-Za-z0-9._-]+$/
+
+/** Generic surface publication input (the composer's `vclaw_a2ui_emit` path). */
+export interface A2uiPublishSurfaceInput {
+  roomId: string
+  surfaceId: string
+  messages: A2uiWireMessage[]
+}
+
 export interface A2uiService {
   publishPersonCard(input: A2uiPersonCardInput): Promise<A2uiSendPersonCardResult>
+  /** Validates and publishes one whole surface; a rejection never sends bytes. */
+  publishSurface(input: A2uiPublishSurfaceInput): Promise<A2uiSendPersonCardResult>
   onSurfaces(callback: (event: A2uiSurfaceEvent) => void): () => void
   /** Bounded snapshot of successfully published surfaces, latest last. */
   surfaces(): A2uiSurface[]
@@ -82,6 +96,55 @@ export function createA2uiService(options: A2uiServiceOptions = {}): A2uiService
     return roomsPromise
   }
 
+  /**
+   * Gate 1 for the generic path: room, surface id and message-shape bounds
+   * before any validation or mesh work. Returns a typed error code or null.
+   */
+  function validateSurfaceInput(input: A2uiPublishSurfaceInput): string | null {
+    if (typeof input?.roomId !== 'string' || !ROOM_ID_PATTERN.test(input.roomId)) return 'invalid_room'
+    if (typeof input?.surfaceId !== 'string' || !SURFACE_ID_PATTERN.test(input.surfaceId)) return 'invalid_surface_id'
+    if (!Array.isArray(input?.messages) || input.messages.length === 0) return 'invalid_messages'
+    if (!input.messages.every((message) => typeof message === 'object' && message !== null && !Array.isArray(message))) {
+      return 'invalid_messages'
+    }
+    return null
+  }
+
+  /** Shared send path: one frame, one stored surface, one event. */
+  async function publish(roomId: string, surfaceId: string, messages: A2uiWireMessage[]): Promise<A2uiSendPersonCardResult> {
+    // Lazily create/reuse the rooms seam.
+    let roomsService: RoomsService
+    try {
+      roomsService = await rooms()
+    } catch (error) {
+      return { ok: false, error: boundedMessage(error) }
+    }
+    // Send — one ARC frame, no annotation; the bounded tag marks the surface.
+    try {
+      const { frameId } = await roomsService.send(roomId, {
+        class: 'a2ui',
+        text: JSON.stringify(messages),
+        tags: { [A2UI_SURFACE_TAG]: surfaceId },
+      })
+      // Success IS the signature boundary: the frame left `ArcClient.send`,
+      // which signed it when the identity carried an NKey seed.
+      const surface: A2uiSurface = {
+        surfaceId,
+        messages,
+        frameId,
+        publishedAt: new Date().toISOString(),
+      }
+      surfaces.push(surface)
+      if (surfaces.length > SURFACES_MAX) surfaces.splice(0, surfaces.length - SURFACES_MAX)
+      const event: A2uiSurfaceEvent = { surface }
+      for (const listener of [...listeners]) listener(event)
+      return { ok: true, surfaceId, frameId }
+    } catch (error) {
+      if (error instanceof RoomsRefusalError) return { ok: false, error: error.code }
+      return { ok: false, error: boundedMessage(error) }
+    }
+  }
+
   return {
     async publishPersonCard(input: A2uiPersonCardInput): Promise<A2uiSendPersonCardResult> {
       if (stopped) return { ok: false, error: 'stopped' }
@@ -96,37 +159,28 @@ export function createA2uiService(options: A2uiServiceOptions = {}): A2uiService
         if (error instanceof A2uiCardError) return { ok: false, error: error.reason }
         return { ok: false, error: boundedMessage(error) }
       }
-      // Gate 3 — lazily create/reuse the rooms seam.
-      let roomsService: RoomsService
-      try {
-        roomsService = await rooms()
-      } catch (error) {
-        return { ok: false, error: boundedMessage(error) }
+      return publish(input.roomId, batch.surfaceId, batch.messages)
+    },
+
+    async publishSurface(input: A2uiPublishSurfaceInput): Promise<A2uiSendPersonCardResult> {
+      if (stopped) return { ok: false, error: 'stopped' }
+      // Gate 1 — shape bounds, before any lazy construction or mesh work.
+      const invalid = validateSurfaceInput(input)
+      if (invalid !== null) return { ok: false, error: invalid }
+      // Gate 2 — the pure validator re-pins every message and requires the
+      // batch to form exactly ONE surface whose id matches `surfaceId`; a
+      // failure drops the surface whole and nothing is sent.
+      const result = validateA2uiBatch(input.messages as unknown[])
+      const matches =
+        result.rejected.length === 0
+        && result.surfaces.length === 1
+        && result.surfaces[0].surfaceId === input.surfaceId
+        && result.surfaces[0].messages.length === input.messages.length
+      if (!matches) {
+        const reason = result.rejected[0]?.reason ?? 'batch did not form exactly one matching surface'
+        return { ok: false, error: `invalid_surface: ${reason}` }
       }
-      // Send — one ARC frame, no annotation; optional bounded tags mark the surface.
-      try {
-        const { frameId } = await roomsService.send(input.roomId, {
-          class: 'a2ui',
-          text: JSON.stringify(batch.messages),
-          tags: { [A2UI_SURFACE_TAG]: batch.surfaceId },
-        })
-        // Success IS the signature boundary: the frame left `ArcClient.send`,
-        // which signed it when the identity carried an NKey seed.
-        const surface: A2uiSurface = {
-          surfaceId: batch.surfaceId,
-          messages: batch.messages,
-          frameId,
-          publishedAt: new Date().toISOString(),
-        }
-        surfaces.push(surface)
-        if (surfaces.length > SURFACES_MAX) surfaces.splice(0, surfaces.length - SURFACES_MAX)
-        const event: A2uiSurfaceEvent = { surface }
-        for (const listener of [...listeners]) listener(event)
-        return { ok: true, surfaceId: surface.surfaceId, frameId }
-      } catch (error) {
-        if (error instanceof RoomsRefusalError) return { ok: false, error: error.code }
-        return { ok: false, error: boundedMessage(error) }
-      }
+      return publish(input.roomId, input.surfaceId, input.messages)
     },
 
     onSurfaces(callback: (event: A2uiSurfaceEvent) => void): () => void {

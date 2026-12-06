@@ -21,6 +21,7 @@ import { utf8Bytes } from './rooms-contract'
 import type { InboxReader } from './inbox-routes'
 import { startRoomsService } from './rooms-service'
 import { startFocusBridge, type FocusBridge } from './focus-bridge'
+import type { A2uiEmissionMessage, A2uiEmissionPayload } from './focus-contract'
 import { SCHEDULER_FLAG } from './scheduler/contract'
 import { startPeopleScheduler, type SchedulerService } from './scheduler/service'
 import { tokenize } from './scheduler/index'
@@ -104,6 +105,19 @@ let schedulerService: SchedulerService | undefined
 let delegationMemo: Promise<DelegationExecutor | undefined> | undefined
 let delegationExecutor: DelegationExecutor | undefined
 
+/** The S2 A2UI emission handler; composed by index.ts after the service exists. */
+export type A2uiEmissionHandler = (message: A2uiEmissionMessage) => Promise<A2uiEmissionPayload>
+let a2uiEmissionHandler: A2uiEmissionHandler | undefined
+
+/**
+ * Composes the A2UI publication service into the focus bridge. Called by the
+ * app entrypoint once the flag-gated service is created; passing `undefined`
+ * (or never calling) keeps every emission fail-closed (`a2ui_disabled`).
+ */
+export function setA2uiEmissionHandler(handler: A2uiEmissionHandler | undefined): void {
+  a2uiEmissionHandler = handler
+}
+
 /** The grants as the extension's registry needs them; empty while inert. */
 function delegationPolicyRooms(): Array<{ roomId: string; mode: DelegationMode }> {
   const snapshot = delegationExecutor?.snapshot()
@@ -124,6 +138,11 @@ export function ensurePeopleFocusBridge(): Promise<FocusBridge | undefined> {
       delegationExecutor === undefined
         ? { op: 'tool-result', id: message.id, ok: false, error: 'failed', detail: 'delegation_unavailable' }
         : delegationExecutor.execute(message),
+    // Fail closed with no composed service: the composer gets a typed refusal.
+    onA2uiEmission: (message) =>
+      a2uiEmissionHandler === undefined
+        ? Promise.resolve({ ok: false, error: 'a2ui_disabled' })
+        : a2uiEmissionHandler(message),
     /** Empty while the flag is off: the extension must drop every tool. */
     policyRooms: delegationPolicyRooms,
   })

@@ -20,6 +20,7 @@
  */
 
 import type { DelegationSocketMessage, DelegationSocketReply } from './delegation/contract'
+import type { A2uiWireMessage } from '../../../src/types/a2ui'
 
 /** Environment variable carrying the extension's focus-socket path. */
 export const PEOPLE_FOCUS_SOCKET_ENV = 'VIZMASTER_PEOPLE_FOCUS_SOCKET'
@@ -76,6 +77,7 @@ export type FocusSocketMessage =
   | { op: 'focus'; roomId: string | null; ts: string }
   | { op: 'frame'; frame: FocusFramePayload; ts: string }
   | DelegationSocketMessage
+  | A2uiEmissionMessage
 
 /** Extension's reply to `focus` (frames are fire-and-forget, bounded). */
 export type FocusSocketReply =
@@ -83,6 +85,30 @@ export type FocusSocketReply =
   | { ok: true; found: false }
   | { ok: false; error: 'invalid_room' | 'extension_unavailable' | 'append_failed' }
   | DelegationSocketReply
+
+/**
+ * One extension→main A2UI surface publication (S2): the composer's `vclaw_a2ui_emit`
+ * tool sends exactly one of these lines; main validates and answers with the
+ * matching `a2ui-result`. The batch must form ONE surface whose id equals
+ * `surfaceId` — main re-validates with the pure A2UI validator before send.
+ */
+export interface A2uiEmissionMessage {
+  op: 'a2ui'
+  id: string
+  roomId: string
+  surfaceId: string
+  messages: A2uiWireMessage[]
+}
+
+/** The payload main returns for `a2ui`, without the reply envelope. */
+export type A2uiEmissionPayload =
+  | { ok: true; surfaceId: string; frameId: string }
+  | { ok: false; error: string }
+
+/** Extension's typed reply to `a2ui`, correlated by `id`. */
+export type A2uiEmissionResult =
+  | { op: 'a2ui-result'; id: string; ok: true; surfaceId: string; frameId: string }
+  | { op: 'a2ui-result'; id: string; ok: false; error: string }
 
 /** Which socket ops belong to the S6 delegation seam (extension→main). */
 export type DelegationToolSocketMessage = Extract<DelegationSocketMessage, { op: 'tool' }>

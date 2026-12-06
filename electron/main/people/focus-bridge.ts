@@ -21,6 +21,9 @@ import { join } from 'node:path'
 import {
   FOCUS_ROOM_ID_PATTERN,
   PEOPLE_FOCUS_SOCKET_ENV,
+  type A2uiEmissionMessage,
+  type A2uiEmissionPayload,
+  type A2uiEmissionResult,
   type DelegationToolSocketMessage,
   type FocusFramePayload,
   type FocusSocketMessage,
@@ -59,6 +62,12 @@ export interface StartFocusBridgeOptions {
    * request is answered `failed` (the executor is not composed).
    */
   onToolRequest?: (message: DelegationToolSocketMessage) => Promise<DelegationSocketReply>
+  /**
+   * S2 seam: one `{op:'a2ui'}` line from the extension. Absent ⇒ every
+   * emission is answered `a2ui_disabled` (the publication service is not
+   * composed — fail closed).
+   */
+  onA2uiEmission?: (message: A2uiEmissionMessage) => Promise<A2uiEmissionPayload>
   /** S6 seam: the current grants, sent once on connect and on every change. */
   policyRooms?: () => Array<{ roomId: string; mode: DelegationMode }>
 }
@@ -79,6 +88,7 @@ class UnixFocusBridge implements FocusBridge {
   private readonly server: Server
   private readonly onFocusChange?: (roomId: string | null) => void
   private readonly onToolRequest?: (message: DelegationToolSocketMessage) => Promise<DelegationSocketReply>
+  private readonly onA2uiEmission?: (message: A2uiEmissionMessage) => Promise<A2uiEmissionPayload>
   private readonly policyRooms?: () => Array<{ roomId: string; mode: DelegationMode }>
   private socket: Socket | null = null
   private focusRoomId: string | null = null
@@ -95,6 +105,7 @@ class UnixFocusBridge implements FocusBridge {
     this.env = { [PEOPLE_FOCUS_SOCKET_ENV]: socketPath }
     this.onFocusChange = options.onFocusChange
     this.onToolRequest = options.onToolRequest
+    this.onA2uiEmission = options.onA2uiEmission
     this.policyRooms = options.policyRooms
     this.server = createServer((socket) => this.accept(socket))
   }
@@ -227,8 +238,9 @@ class UnixFocusBridge implements FocusBridge {
 
   /**
    * Inbound lines are either acknowledgements (ignored: the UI's truth is the
-   * recorded focus) or S6 tool requests, which the executor answers. A
-   * malformed line never poisons the buffer.
+   * recorded focus), S6 tool requests, which the executor answers, or S2 A2UI
+   * emissions, which the publication service answers. A malformed line never
+   * poisons the buffer.
    */
   private handleLine(line: string, socket: Socket): void {
     let parsed: unknown
@@ -238,8 +250,56 @@ class UnixFocusBridge implements FocusBridge {
       return
     }
     if (typeof parsed !== 'object' || parsed === null) return
-    if (!('op' in parsed) || parsed.op !== 'tool') return
+    if (!('op' in parsed)) return
+    if (parsed.op === 'a2ui') {
+      void this.answerA2ui(parsed, socket)
+      return
+    }
+    if (parsed.op !== 'tool') return
     void this.answerTool(parsed as DelegationToolSocketMessage, socket)
+  }
+
+  /** Strict shape admission; a malformed emission is refused, never executed. */
+  private isA2uiEmission(value: object): value is A2uiEmissionMessage {
+    const record = value as Record<string, unknown>
+    return (
+      typeof record.id === 'string' && record.id.length > 0
+      && typeof record.roomId === 'string' && record.roomId.length > 0
+      && typeof record.surfaceId === 'string' && record.surfaceId.length > 0
+      && Array.isArray(record.messages) && record.messages.length > 0
+      && record.messages.every((message) => typeof message === 'object' && message !== null && !Array.isArray(message))
+    )
+  }
+
+  private async answerA2ui(value: unknown, socket: Socket): Promise<void> {
+    const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+    const id = typeof record.id === 'string' ? record.id : ''
+    let result: A2uiEmissionPayload
+    if (!this.isA2uiEmission(value as object)) {
+      result = { ok: false, error: 'invalid_a2ui' }
+    } else if (this.onA2uiEmission === undefined) {
+      result = { ok: false, error: 'a2ui_disabled' }
+    } else {
+      try {
+        const emitted = await this.onA2uiEmission(value as A2uiEmissionMessage)
+        result = emitted.ok
+          ? { ok: true, surfaceId: emitted.surfaceId, frameId: emitted.frameId }
+          : { ok: false, error: emitted.error }
+      } catch {
+        result = { ok: false, error: 'a2ui_failed' }
+      }
+    }
+    this.writeReply(socket, { op: 'a2ui-result', id, ...result })
+  }
+
+  private writeReply(socket: Socket, reply: A2uiEmissionResult): void {
+    // The extension reconnected mid-emission: never answer a stale socket.
+    if (this.socket !== socket || socket.destroyed) return
+    try {
+      socket.write(`${JSON.stringify(reply)}\n`)
+    } catch {
+      this.detach(socket)
+    }
   }
 
   private async answerTool(message: DelegationToolSocketMessage, socket: Socket): Promise<void> {

@@ -9,7 +9,7 @@ import { assertNoMcpAuthenticationCommand } from '../../src/lib/mcp-policy'
 import { BROWSER_PARTITION, HARNESS_IDS, type ApplicationMenuName, type AppMeta, type AppUpdateState, type HarnessId, type PrimeEventEnvelope, type ProviderAuthEvent, type RuntimeInfo, type ThemeMode, type TitleBarTheme } from '../../src/types/api'
 import { AgentRpcManager, OMP_RPC_ADAPTER, PI_RPC_ADAPTER } from './agent-rpc'
 import { installApplicationMenu } from './application-menu'
-import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment } from './people/open-ui'
+import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment, setA2uiEmissionHandler } from './people/open-ui'
 import { MacBackgroundController, shouldStartInBackground } from './background'
 import { memberProviderSetupPaths, ProviderSetupService } from './provider-setup'
 import { BrowserDownloadGuard, type DownloadCompleted } from './browser-downloads'
@@ -622,6 +622,8 @@ export interface CapabilityExtensionPaths {
   askUser: string
   vclaw: string
   fintech: string
+  /** Composer extension; injected only while `VIZMASTER_A2UI=1`. */
+  a2ui?: string
 }
 
 /**
@@ -657,6 +659,12 @@ export function extensionRuntimeEnvironment(
 
     // Private coach/tutor build only: viz-fintech MiniApp tools (omp harness).
     VIZMASTER_FINTECH_EXTENSION_PATH: extensionPaths.fintech,
+
+    // A2UI composer extension (S2): registered only while the flag is the
+    // literal `1`; a flag-off desktop sets no path and gets no `vclaw_a2ui_emit`.
+    ...(isA2uiEnabled() && extensionPaths.a2ui !== undefined
+      ? { VIZMASTER_A2UI_EXTENSION_PATH: extensionPaths.a2ui }
+      : {}),
 
     // The desktop keeps the whole bind dance in-pane (D5 amendment 2): the
     // bundle's /vclaw signup auto-open is gated on this variable (vclaw-agent.js
@@ -1099,6 +1107,8 @@ async function bootstrap(): Promise<void> {
   const piFastModeExtensionPath = extensionPathFor('pi', 'piFastMode')
   const vclawAgentExtensionPath = extensionPathFor('omp', 'vclaw')
   const fintechExtensionPath = extensionPathFor('omp', 'fintech')
+  // omp-only composer extension (S2); the env var is gated on VIZMASTER_A2UI.
+  const a2uiAgentExtensionPath = extensionPathFor('omp', 'a2ui')
   const computerUseSkill = async () => {
     const status = await cuaDriver.status()
     return {
@@ -1313,6 +1323,7 @@ async function bootstrap(): Promise<void> {
     askUser: ompAskUserExtensionPath,
     vclaw: vclawAgentExtensionPath,
     fintech: fintechExtensionPath,
+    a2ui: a2uiAgentExtensionPath,
   }
   ompManager.setRuntimeEnvironmentProvider((scope) => ({
     ...extensionRuntimeEnvironment(ompScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled, peopleFocusEnvironment()),
@@ -1421,6 +1432,14 @@ async function bootstrap(): Promise<void> {
   // attempt — so a flag-off desktop keeps zero extra connections, `services.a2ui`
   // stays absent, and every `a2ui:*` channel answers fail-closed (`disabled`).
   if (isA2uiEnabled()) a2uiService = createA2uiService()
+  // Compose the publication service into the focus bridge: the composer's
+  // `vclaw_a2ui_emit` tool publishes through it. Flag-off (or a reset) keeps the
+  // handler absent, so every emission answers `a2ui_disabled` — fail closed.
+  setA2uiEmissionHandler(
+    a2uiService === undefined
+      ? undefined
+      : (message) => a2uiService!.publishSurface(message),
+  )
   ipc = registerIpc({
     providerSetup,
     meta, refreshHarnesses, projects, checkouts, sessions, agents, terminals, git, plugins, providers, settings, updates, cuaDriver, heartbeats, schedules, browser: browserService, voice, pets,

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { HarnessId } from '../../src/types/api'
 
-export type ExtensionCapability = 'schedule' | 'browser' | 'askUser' | 'collaboration' | 'piFastMode' | 'vclaw' | 'fintech'
+export type ExtensionCapability = 'schedule' | 'browser' | 'askUser' | 'collaboration' | 'piFastMode' | 'vclaw' | 'fintech' | 'a2ui'
 
 export interface ExtensionInjection {
   readonly capability: ExtensionCapability
@@ -30,6 +30,10 @@ const injectionsByHarness = {
     // Private coach/tutor build only (release/viz-fintech-coaches): the viz-fintech
     // MiniApp tools. omp-only — the adapter speaks omp's typebox/zod surface.
     { capability: 'fintech', filename: 'viz-fintech.js', environmentVariable: 'VIZMASTER_FINTECH_EXTENSION_PATH' },
+    // The A2UI composer extension (S2): read-only `vclaw_a2ui_emit` authoring tool.
+    // omp-only; the env var is injected only while VIZMASTER_A2UI=1, so a
+    // flag-off desktop registers no composer tool at all.
+    { capability: 'a2ui', filename: 'a2ui-agent.js', environmentVariable: 'VIZMASTER_A2UI_EXTENSION_PATH' },
   ],
   pi: [
     { capability: 'piFastMode', filename: 'pi-work-fast-mode.ts', environmentVariable: 'VCLAW_PI_FAST_MODE_EXTENSION_PATH' },

@@ -130,6 +130,12 @@ const expectedRegistrations: Record<string, Registration[]> = {
     ...['terminal_read', 'browser_tabs', 'browser_navigate', 'browser_screenshot', 'browser_read_page', 'browser_click', 'browser_type', 'browser_press_key', 'browser_scroll', 'browser_evaluate'].map((name) => ({ kind: 'tool' as const, name })),
   ],
   'omp-work-ask-user.ts': [{ kind: 'tool', name: 'ask_user' }],
+  'a2ui-agent.js': [
+    { kind: 'event', name: 'session_start' },
+    { kind: 'command', name: 'a2ui' },
+    { kind: 'tool', name: 'vclaw_a2ui_catalog' },
+    { kind: 'tool', name: 'vclaw_a2ui_emit' },
+  ],
   'omp-work-collaboration.ts': [
     ...['vclaw_session_list', 'vclaw_session_models', 'vclaw_session_create', 'vclaw_session_read', 'vclaw_session_send', 'vclaw_session_wait'].map((name) => ({ kind: 'tool' as const, name })),
   ],

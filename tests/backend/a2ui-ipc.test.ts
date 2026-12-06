@@ -87,9 +87,10 @@ function harness(services: ServiceFixtures): Registered {
   return { registration, invoke, sender }
 }
 
-function a2uiServiceStub(): A2uiService & { onSurfaces: ReturnType<typeof vi.fn>; publishPersonCard: ReturnType<typeof vi.fn>; surfaces: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> } {
+function a2uiServiceStub(): A2uiService & { onSurfaces: ReturnType<typeof vi.fn>; publishPersonCard: ReturnType<typeof vi.fn>; publishSurface: ReturnType<typeof vi.fn>; surfaces: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> } {
   return {
     publishPersonCard: vi.fn(async (): Promise<A2uiSendPersonCardResult> => ({ ok: true, surfaceId: 's', frameId: 'f' })),
+    publishSurface: vi.fn(async (): Promise<A2uiSendPersonCardResult> => ({ ok: true, surfaceId: 's', frameId: 'f' })),
     onSurfaces: vi.fn(() => () => undefined),
     surfaces: vi.fn(() => []),
     stop: vi.fn(async () => undefined),
