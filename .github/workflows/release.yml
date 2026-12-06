@@ -192,6 +192,8 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=1024
       - run: npm run release:preflight:toolchain
       - run: npm run build:bundle
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:e2e:hermetic
 
   package:
