@@ -3,8 +3,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { VizShowsIndex } from '../../src/components/VizShowsIndex'
-import type { VizshowBuild } from '../../src/types/api'
+import { VizShowsIndex, type VizShowsIndexProps } from '../../src/components/VizShowsIndex'
+import type { SharedVizShow, VizshowBuild } from '../../src/types/api'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -15,6 +15,22 @@ const build: VizshowBuild = {
   prompt: 'Orbital drift',
   createdAt: '2026-12-01T10:00:00Z',
   intent: { tutorialId: 'tutorial-orbits', kind: 'elucim', params: {} },
+}
+
+const sharedShow: SharedVizShow = {
+  id: '01JQZ8ZK4M7X2N5V9R3T6Y8B0C',
+  title: 'Shared orbital drift',
+  blurb: 'A shared orbital drift scene for members reviewing the drift pattern.',
+  tutorialId: 'tutorial-orbits',
+  kind: 'elucim',
+  params: {},
+  lang: 'en',
+  tags: ['orbits'],
+  subject: 'physics',
+  revision: 1,
+  createdAt: '2026-12-01T10:00:00Z',
+  updatedAt: '2026-12-02T10:00:00Z',
+  grantedAt: '2026-12-03T10:00:00Z',
 }
 
 let container: HTMLDivElement
@@ -48,7 +64,9 @@ const baseProps = () => ({
   onOpenHosted: vi.fn(),
 })
 
-const render = (overrides: { syncPending?: boolean } = {}) => {
+type RenderOverrides = Partial<Pick<VizShowsIndexProps, 'syncPending' | 'shared' | 'sharedAuth' | 'onOpenShared' | 'onOpenPublished'>>
+
+const render = (overrides: RenderOverrides = {}) => {
   const props = { ...baseProps(), ...overrides }
   act(() => { root.render(<VizShowsIndex {...props} />) })
   return props
@@ -117,6 +135,21 @@ describe('VizShows index surface', () => {
 
     render({ syncPending: true })
     expect(buttonByText('Sync registry').disabled).toBe(true)
+  })
+
+  it('opens a shared card through onOpenShared, never the play route', () => {
+    const onOpenShared = vi.fn()
+    const onOpenPublished = vi.fn()
+    render({ shared: [sharedShow], onOpenShared, onOpenPublished })
+
+    click(buttonByText('Shared'))
+    const card = container.querySelector<HTMLElement>(`[data-viz-card="shared:${sharedShow.id}"] button`)
+    if (!card) throw new Error('Shared card did not render')
+    click(card)
+
+    expect(onOpenShared).toHaveBeenCalledTimes(1)
+    expect(onOpenShared).toHaveBeenCalledWith(sharedShow.id, sharedShow.title)
+    expect(onOpenPublished).not.toHaveBeenCalled()
   })
 
   it('keeps a single h1 and marks only the active mode with aria-current', () => {

@@ -18,6 +18,8 @@ export interface VizShowsIndexProps {
   onOpen(buildId: string): void
   /** Opens a published registry link on the hosted play surface. */
   onOpenPublished?(ulid: string, title: string): void
+  /** Opens a VizShow another member shared with this account. */
+  onOpenShared?(ulid: string, title: string): void
   /** VizShows other members shared with the signed-in account (snapshot display projection). */
   shared?: SharedVizShow[]
   /** Sign-in state behind the shared list; absent before the first snapshot arrives. */
@@ -214,6 +216,7 @@ export function VizShowsIndex({
   syncPending = false,
   onOpen,
   onOpenPublished,
+  onOpenShared,
   shared,
   sharedAuth,
   onOpenExternal,
@@ -344,7 +347,10 @@ export function VizShowsIndex({
     else if (localBuildId) onOpen(localBuildId)
   }
   const sharedShows = useMemo(() => shared ?? [], [shared])
-  const openShared = (show: SharedVizShow) => { openPublished(show.id, show.title) }
+  const openShared = (show: SharedVizShow) => {
+    if (onOpenShared) onOpenShared(show.id, show.title)
+    else openPublished(show.id, show.title)
+  }
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     if (mode !== 'browse') return
