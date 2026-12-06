@@ -19,12 +19,26 @@ function subscribeSignal(channel: string, callback: () => void): () => void {
   return () => { ipcRenderer.removeListener(channel, listener) }
 }
 
+const IPC_LOAD_STARTED_AT = Date.now()
+/**
+ * The renderer can fire IPC before main admits the loaded URL (the authorize
+ * race, measured 2026-11-30 and 2026-12-06 — findings F2 in the estate's
+ * docs/lanes/2026-12-06-vizapp-omp-smoke-product-findings.md). Callers own
+ * recovery with bounded retries (e.g. the roster catch-up), so denials inside
+ * this window are recovered noise, not signal: skip the console.error but keep
+ * rethrowing. Denials after the window still log — a real authorization bug
+ * must stay visible.
+ */
+const IPC_AUTHORIZATION_RACE_WINDOW_MS = 5_000
+
 function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   return ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
     if (!(error instanceof Error)) throw error
     const match = /^Error invoking remote method '[^']+': ([A-Za-z_$][\w$]*): ([\s\S]*)$/.exec(error.message)
     if (!match) throw error
-    console.error('Electron IPC invocation failed:', error)
+    const authorizationRace = error.message.includes('IPC sender is not authorized')
+      && Date.now() - IPC_LOAD_STARTED_AT < IPC_AUTHORIZATION_RACE_WINDOW_MS
+    if (!authorizationRace) console.error('Electron IPC invocation failed:', error)
     const unwrapped = new Error(match[2])
     Object.setPrototypeOf(unwrapped, Object.getPrototypeOf(error))
     unwrapped.name = error.name

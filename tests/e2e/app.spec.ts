@@ -398,11 +398,10 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     await page.waitForTimeout(3_000)
     expect(cspViolations).toEqual([])
     expect(pageErrors).toEqual([])
-    // Known startup console noise (not CSP or page errors): renderer IPC calls that
-    // race handler registration at boot (roster read before authorization handshake,
-    // settings:update before handlers register).
-    const knownNoise = (text: string) =>
-      (text.includes("'vclaw-roster:read'") && text.includes('IPC sender is not authorized')) || (text.includes("'settings:update'") && text.includes('No handler registered'))
+    // The preload wrapper quiets the roster authorize-race denials inside the
+    // 5 s boot window (findings F2), so roster noise must be GONE. Only the
+    // settings:update handler-registration race stays tolerated.
+    const knownNoise = (text: string) => text.includes("'settings:update'") && text.includes('No handler registered')
     const unexpectedConsoleErrors = consoleErrors.filter((text) => !knownNoise(text))
     expect(unexpectedConsoleErrors).toEqual([])
   })
