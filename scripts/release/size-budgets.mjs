@@ -40,8 +40,17 @@ export const PACKAGE_SIZE_BUDGETS = Object.freeze({
   // x64 cut 2026-12-06: measured app 630.21 MiB (next 5 MiB step: 635); the
   // x64 runtime + x64 natives push the regular-file total past the 620 ceiling
   // that the arm64 build set.
-  asarBytes: 140 * MIB,
-  appBytes: 635 * MIB,
+  // 2026-12-07 QA arm64: measured asar 164.27 MiB (next 5 MiB step: 165).
+  // Cause: the packaged app previously OMITTED declared production deps the
+  // npm file: installs had not materialised yet (@sinclair/typebox for
+  // @vizmaster/vizshow-contract, plus the @a2ui react/web_core trees), which
+  // crashed the packaged app with ERR_MODULE_NOT_FOUND. The deps are now
+  // installed and pruned into the package; the ceiling follows the real
+  // production set rather than the earlier silently-truncated one.
+  asarBytes: 165 * MIB,
+  // 2026-12-07 QA arm64: measured app 641.25 MiB (next 5 MiB step: 645) after
+  // the production deps above were materialised into the package.
+  appBytes: 645 * MIB,
   // x64 distributables: measured dmg 270.41 MiB (step 275), zip 262.61 MiB (265).
   dmgBytes: 275 * MIB,
   zipBytes: 265 * MIB,

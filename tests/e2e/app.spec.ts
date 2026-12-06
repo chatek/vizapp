@@ -175,6 +175,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const message = typeof command.message === 'string' ? command.message : ''
     fs.writeFileSync(${JSON.stringify(join(fixtureRoot, 'omp-prompt.json'))}, JSON.stringify({ type: command.type, message }))
     send({ type: 'agent_start' })
+    send({ type: 'extension_ui_request', id: 'notice-smoke', method: 'notify', message: 'vclaw status: online as fixture https://example.test/vclaw', notifyType: 'info' })
     send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'OMP smoke reply.' } })
     send({ type: 'agent_end' })
     send({ id: command.id, type: 'response', command: command.type, success: true, data: { agentInvoked: true } })
@@ -342,6 +343,11 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     const runtimeArgs = JSON.parse(readFileSync(join(fixtureRoot, 'omp-runtime-args.json'), 'utf8')) as string[]
     expect(runtimeArgs).toContain('--mode')
     expect(runtimeArgs).toContain('rpc')
+    // Extension notices (`ctx.ui.notify`) — the only /vclaw output channel in rpc mode —
+    // render above the composer in the real Electron window.
+    const notice = page.locator('.composer-notice')
+    await expect(notice).toContainText('vclaw status: online as fixture')
+    await expect(notice.getByRole('link')).toHaveAttribute('href', 'https://example.test/vclaw')
     // The turn completed without a runtime failure surfacing in the transcript.
     await expect(page.getByText(/OMP message failed|OMP RPC exited/)).toHaveCount(0)
   })

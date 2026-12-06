@@ -35,7 +35,16 @@ export interface ExtensionUiWidgetRequest {
   widgetPlacement?: string
 }
 
+/** A transient host notice (`ctx.ui.notify`). RPC-mode extensions deliver all /vclaw output this way. */
+export interface ExtensionUiNotice {
+  method: 'notify'
+  id: string
+  message: string
+  notifyType?: 'info' | 'warning' | 'error'
+}
+
 export type ExtensionUiRequest =
+  | ExtensionUiNotice
   | { method: 'select'; id: string; title: string; options: string[]; timeout?: number; questionnaire?: ExtensionUiQuestionnaireMeta }
   | { method: 'confirm'; id: string; title: string; message: string; timeout?: number }
   | { method: 'input'; id: string; title: string; placeholder?: string; timeout?: number }
@@ -44,12 +53,13 @@ export type ExtensionUiRequest =
   | ExtensionUiWidgetRequest
 
 /** The modal path can never receive a widget: `useExtensionUi` routes them before parking. */
-export type ExtensionUiModalRequest = Exclude<ExtensionUiRequest, { method: 'setWidget' }>
+export type ExtensionUiModalRequest = Exclude<ExtensionUiRequest, { method: 'setWidget' } | { method: 'notify' }>
 
 const MAX_TITLE_LENGTH = 4_000
 const MAX_OPTION_LENGTH = 500
 const MAX_WIDGET_KEY_LENGTH = 200
 const MAX_WIDGET_LINE_LENGTH = 4_000
+const MAX_NOTICE_LENGTH = 16_000
 const MAX_WIDGET_LINES = 32
 const MAX_WIDGET_PLACEMENT_LENGTH = 40
 const MAX_OPTIONS = 32
@@ -94,8 +104,20 @@ export function parseExtensionUiRequest(raw: Record<string, unknown>): Extension
   const id = stringValue(raw.id, 200)
   const method = raw.method
   if (!id || typeof method !== 'string') return undefined
-  // A widget is passive: the host never shows a dialog for it, so it must not need `title`.
+  // Passive frames: a widget paints composer rows, a notice paints a transient line.
+  // Neither is a question, so neither must carry a `title` or park a dialog.
   if (method === 'setWidget') return widgetRequest(id, raw)
+  if (method === 'notify') {
+    const message = stringValue(raw.message, MAX_NOTICE_LENGTH)
+    if (!message) return undefined
+    const type = raw.notifyType
+    return {
+      method,
+      id,
+      message,
+      ...(type === 'info' || type === 'warning' || type === 'error' ? { notifyType: type } : {}),
+    }
+  }
   const title = stringValue(raw.title, MAX_TITLE_LENGTH)
   if (!title) return undefined
 

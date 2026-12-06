@@ -14,8 +14,8 @@
       "integrity": "sha512-mbypMOaUYrrQCBc59YZ34RQHWmsnzJNhd1ISF5E39L9qEKpVU5ZpctTqrA9Dhdo7IGDk0WfSnppNls/uyAcMjw=="
     },
     "node_modules/@vclawhub/agent": {
-      "resolved": "file:vendor/vclawhub-agent-3.0.5.tgz",
-      "integrity": "sha512-Ip9ZRH6MXUp2Vfy3x0T+E+g3rq7GCCgcXWPqVgd8RwDWhZ7FiYDe0qnrdvwH0H9j+LrAxJmCMGx7eaFfPZVJww=="
+      "resolved": "file:vendor/vclawhub-agent-3.0.5-vizmaster.1.tgz",
+      "integrity": "sha512-cK2+1cb6/ZJ5nf4NJVuR19WX/6qZ7UY2TkqtsZGRQkd8iKN1E2pUfvnPlBo/ZwYOYx1Cwn2Pj19dAoa59JCUow=="
     },
     "node_modules/@vizmaster/vizshow-contract": {
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
@@ -72,17 +72,17 @@
     },
     "vclawhub-agent": {
       "version": "3.0.5",
-      "path": "vendor/vclawhub-agent-3.0.5.tgz",
-      "source": "agent-sdk npm pack of the pinned build (see vendor/vclawhub-agent-3.0.5.md)",
-      "sha256": "feb514efc3c906410db228ace699f291c92fcf5e5719a5009254b43e0882232d",
-      "size": 1248408,
+      "path": "vendor/vclawhub-agent-3.0.5-vizmaster.1.tgz",
+      "source": "agent-sdk npm pack of the PATCHED 3.0.5 build (see vendor/vclawhub-agent-3.0.5.md)",
+      "sha256": "82f2e66f184823db4c5af69b31cdb00baead77501887d808d2f859b6e01f9206",
+      "size": 1249937,
       "license": "MIT",
       "shipped": {
         "path": "assets/extensions/vclaw-agent.js",
         "from": "package/dist/pi-extension/index.bundled.js",
-        "sha256": "4cbddc94610010176c0a23be7f1128014b1a8b326c2b73c9d88ea5b6dc733151",
-        "size": 1569808,
-        "note": "Renamed, never rebuilt: the shipped asset must stay byte-identical to the archive member, so the surface agent-sdk accepted is the surface we inject. Built from agent-sdk 81a9ad5 (v3.0.5, feat(arc): add the a2ui room frame class) via the clean-dist chain (rm -rf dist; npm run build; npm run build:extensions; npm pack) on this workstation; verify:pack passed at the pack revision. The archive manifest was renamed vclaw-sdk -> @vclawhub/agent (version 3.0.5 unchanged) after pack, with dist members proven byte-identical pre/post repack. Supersedes the 2.5.0 row (33cdda2f, kept on disk)."
+        "sha256": "f3f97ddc31d2f72751d4855e142f0fac117e1b9d8efff76f0a70fb154dbd701a",
+        "size": 1571880,
+        "note": "Renamed, never rebuilt: the shipped asset must stay byte-identical to the archive member, so the surface agent-sdk accepted is the surface we inject. Built from agent-sdk 81a9ad5 (v3.0.5, feat(arc): add the a2ui room frame class) via the clean-dist chain (rm -rf dist; npm run build; npm run build:extensions; npm pack) on this workstation; verify:pack passed at the pack revision. The archive manifest was renamed vclaw-sdk -> @vclawhub/agent (version 3.0.5 unchanged) after pack, with dist members proven byte-identical pre/post repack. Supersedes the 2.5.0 row (33cdda2f, kept on disk). PATCHED 2026-12-07 (vizmaster.1): receiver-bound host UI calls in pi-adapter/toHostUI and vclaw-lifecycle notify (fixes the measured JSC this.output crash that killed every /vclaw slash command under omp rpc), background signin with a 10-minute desktop listener, and an HTML OAuth callback page. Built from the agent-sdk source at the same revision plus these reviewed patches; dist/pi-extension differs from the 3.0.5 archive member above (see the Patched section)."
       },
       "revision": "81a9ad5",
       "anchor": "agent-sdk@81a9ad5 (cite this, not \"3.0.5\": the manifest self-reports the version after the vendored rename)"

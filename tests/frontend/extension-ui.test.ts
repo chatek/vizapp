@@ -86,6 +86,24 @@ describe('extension UI request parsing', () => {
     expect(parseExtensionUiRequest({ type: 'extension_ui_request', id: 'editor-1', method: 'editor', title: 'Edit the plan', prefill: 'x'.repeat(32_001) })).toBeUndefined()
   })
 
+  it('parses a notify frame as a notice, never a dialog', () => {
+    expect(parseExtensionUiRequest({
+      type: 'extension_ui_request',
+      id: 'notice-1',
+      method: 'notify',
+      message: 'vclaw signin — open this link: https://auth.vclawhub.com/oauth2/authorize?x=1',
+      notifyType: 'info',
+    })).toEqual({
+      method: 'notify',
+      id: 'notice-1',
+      message: 'vclaw signin — open this link: https://auth.vclawhub.com/oauth2/authorize?x=1',
+      notifyType: 'info',
+    })
+    expect(parseExtensionUiRequest({ type: 'extension_ui_request', id: 'n', method: 'notify', message: '' })).toBeUndefined()
+    expect(parseExtensionUiRequest({ type: 'extension_ui_request', id: 'n', method: 'notify', message: 'ok', notifyType: 'loud' }))
+      .toEqual({ method: 'notify', id: 'n', message: 'ok' })
+  })
+
   it('parses a setWidget frame without a title and never treats it as a dialog', () => {
     expect(parseExtensionUiRequest({
       type: 'extension_ui_request',

@@ -34,7 +34,7 @@ import { clearComposerDraft, readComposerDraft, saveComposerDraft, takeComposerD
 import { contextDialLabel } from '@/lib/format-cost'
 import { messageActionForKey } from '@/lib/message-shortcuts'
 import { diffPrompts } from '@/lib/prompt-diff'
-import type { ExtensionUiWidgetRequest } from '@/lib/extension-ui'
+import type { ExtensionUiNotice, ExtensionUiWidgetRequest } from '@/lib/extension-ui'
 import { formatVizParams } from '@/lib/prompt-viz'
 import { useComposerImages } from '@/hooks/useComposerImages'
 import { useDictation } from '@/hooks/useDictation'
@@ -43,8 +43,8 @@ import { IconButton, SelectControl } from './ui'
 import { ExecutingModelChip, type ExecutingModelChipProps } from './ExecutingModelChip'
 import { ModelPicker } from './ModelPicker'
 import { CheckoutPicker } from './CheckoutPicker'
-import { MiniAppPromptHint } from './MiniAppPromptHint'
 import { expectVizshowForPrompt } from '@/lib/vizshow-open'
+import { MarkdownText } from './MarkdownText'
 
 interface ComposerProps {
   busy: boolean
@@ -105,6 +105,8 @@ interface ComposerProps {
   onClearTerminalSelection?(): void
   /** Passive extension widgets from the active runtime, rendered in the suggestion listbox. */
   extensionWidgets?: ExtensionUiWidgetRequest[]
+  /** Transient extension notices (`ctx.ui.notify`), the only /vclaw output channel in rpc mode. */
+  extensionNotices?: ExtensionUiNotice[]
   /** Stable per-workspace key; without it the composer keeps no draft of its own. */
   draftKey?: string
 }
@@ -151,6 +153,7 @@ interface ComposerMenuRow {
 
 const EMPTY_ANNOTATIONS: BrowserAnnotation[] = []
 const EMPTY_WIDGETS: ExtensionUiWidgetRequest[] = []
+const EMPTY_NOTICES: ExtensionUiNotice[] = []
 const noop = () => undefined
 
 export const Composer = memo(function Composer({
@@ -199,6 +202,7 @@ export const Composer = memo(function Composer({
   onClearAnnotations = noop,
   onClearTerminalSelection = noop,
   extensionWidgets = EMPTY_WIDGETS,
+  extensionNotices = EMPTY_NOTICES,
   draftKey,
 }: ComposerProps) {
   const [value, setValue] = useState(() => (draftKey ? readComposerDraft(draftKey)?.text : undefined) ?? takeComposerDraft())
@@ -651,11 +655,14 @@ export const Composer = memo(function Composer({
           </div>
         </section>
       ) : null}
-      {!value.trim() && !disabled && !loading && !busy ? (
-        <MiniAppPromptHint onPick={(text) => {
-          setValue(text)
-          requestAnimationFrame(() => textareaRef.current?.focus())
-        }} />
+      {extensionNotices.length ? (
+        <div className="composer-notices" role="log" aria-live="polite" aria-label="Extension messages">
+          {extensionNotices.map((notice) => (
+            <div className={`composer-notice composer-notice--${notice.notifyType ?? 'info'}`} key={notice.id}>
+              <MarkdownText text={notice.message} />
+            </div>
+          ))}
+        </div>
       ) : null}
       <div
         className={`composer ${busy || submitting ? 'composer--busy' : ''} ${imageAttachments.dragging ? 'composer--image-dragging' : ''}`}

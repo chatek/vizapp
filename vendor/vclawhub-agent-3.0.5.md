@@ -18,8 +18,8 @@ vs. JSR).
   `npm run build` (tsc) → `npm run build:extensions` (pi-extension + ext-synadia + arc)
   → `npm pack`. `node_modules` was already present from `bun install` at the pinned
   revision; no dependency changes were made.
-- Tarball SHA-256: `feb514efc3c906410db228ace699f291c92fcf5e5719a5009254b43e0882232d`
-  (1,248,408 B, 546 members, post-rename). As packed by `npm pack` the manifest name is
+- Tarball SHA-256: `82f2e66f184823db4c5af69b31cdb00baead77501887d808d2f859b6e01f9206`
+  (1,249,937 B, post-rename; tarball name carries the `vizmaster.1` patch suffix). As packed by `npm pack` the manifest name is
   `vclaw-sdk` (version already `3.0.5`).
 - **Manifest rename (vendored, documented):** `package/package.json` inside the archive
   was edited `name: "vclaw-sdk"` → `name: "@vclawhub/agent"` (version `3.0.5` unchanged)
@@ -34,7 +34,7 @@ vs. JSR).
 - The tarball digest is not portable (per the 1.5.0 note's settled rule): the pins row
   pins the BYTES committed here; it is never re-derived from a rebuild to "verify" a
   vendoring.
-- Unpatched: base == patched, no `.patch` — the vendor gate
+- Patched 2026-12-07 (`vizmaster.1`): receiver-bound host UI calls, background `signin`, HTML OAuth callback page. The vendor gate
   (`vendor-agent-pins.mjs`, `tests/release-vendor-agent.test.ts`) pins its digest/size
   and proves `dist/pi-extension/index.bundled.js` == the shipped
   `assets/extensions/vclaw-agent.js` by extraction.
@@ -44,6 +44,17 @@ vs. JSR).
 - 2026-12-06: `package.json` aligned to this row —
   `"@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5.tgz"` (was 2.5.0);
   `npm install --ignore-scripts` clean.
+
+## Patched 2026-12-07 (vizmaster.1)
+
+Source patches (agent-sdk, same source revision + reviewed diff):
+
+- `src/extension/pi-adapter.ts` `toHostUI`: host UI methods invoked through the receiver.
+- `src/pi-extension/features/vclaw-lifecycle.ts`: `/vclaw` notify receiver-bound; `signin --wait` detaches (turn returns, listener runs up to 10 min); desktop listener uses the 600 000 ms cap regardless of a short `--wait`.
+- `src/pi-extension/features/a2a-commands.ts`: buddy `confirm` receiver-bound.
+- `src/vclaw/verbs/signin.ts`: OAuth callback answers a minimal HTML page instead of bare text.
+
+Rebuilt via the clean-dist chain (`npm run build` → `npm run build:extensions` → `npm pack`), manifest renamed, member copied rename-only. `dist/ext-synadia`, `dist/cli.js` and `dist/arc/index.js` are byte-identical to the 3.0.5 archive.
 
 ## Why this re-vendor: the `a2ui` room frame class
 
@@ -63,7 +74,7 @@ vs. JSR).
 ## Pinned contents
 
 | file | bytes | SHA-256 |
-| `dist/pi-extension/index.bundled.js` → shipped as `assets/extensions/vclaw-agent.js` | 1,569,808 | `4cbddc94610010176c0a23be7f1128014b1a8b326c2b73c9d88ea5b6dc733151` — member == shipped (rename only, never rebuilt); v3.0.5 with the a2ui bucket + room-subject routing |
+| `dist/pi-extension/index.bundled.js` → shipped as `assets/extensions/vclaw-agent.js` | 1,571,880 | `f3f97ddc31d2f72751d4855e142f0fac117e1b9d8efff76f0a70fb154dbd701a` — member == shipped (rename only, never rebuilt); v3.0.5 + vizmaster.1 receiver-bound UI, background signin, HTML callback |
 | `dist/ext-synadia/index.bundled.js` | 364,336 | `18b74246350154dfa73d0a9075d1d3536a89c8dac4cae837b1b3f117c03ace23` — the local site-fabric sibling extension |
 | `dist/cli.js` | 13,647 | `3a3f0174127a975a95518fdeb3d5161a565f1886465860322737f3ba48ef3d8b` — the CLI entry covered by the vendor-pin parser contract |
 | `dist/arc/index.js` | 206,979 | `4896555bf8e6638a15d5c9c7e1dcebe12a96dace571776a78108b5f7fbb6018e` — the ARC client (destination PEP), a2ui routing included |

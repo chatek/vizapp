@@ -13,6 +13,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/check-native-arch.mjs",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && npm run build:bundle",
     "build:bundle": "electron-vite build",
@@ -21,6 +22,7 @@
     "lint": "biome lint --config-path=scripts/release/biome.json electron src tests scripts assets/extensions electron.vite.config.ts playwright.config.ts vitest.config.ts",
     "format:check": "biome format --config-path=scripts/release/biome.json scripts/release electron.vite.config.ts vitest.config.ts playwright.config.ts tests/release-scripts.test.ts",
     "check": "npm run lint && npm run format:check",
+    "pretest": "node scripts/check-native-arch.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -51,7 +53,7 @@
     "@a2ui/react": "file:../MiniApp/a2ui/node_modules/@a2ui/react",
     "@a2ui/web_core": "file:../MiniApp/a2ui/node_modules/@a2ui/web_core",
     "@nats-io/nats-core": "^3.4.0",
-    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5.tgz",
+    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5-vizmaster.1.tgz",
     "@vizmaster/viz-shell-contract": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz",
     "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
     "electron-updater": "^6.8.9",
@@ -60,7 +62,8 @@
     "prime-agent": "file:vendor/prime-agent-0.7.0-gooeypi.1.tgz",
     "prime-agent-ai": "file:vendor/prime-agent-ai-0.7.0-gooeypi.1.tgz",
     "rrule": "^2.8.1",
-    "zeromq": "^6.1.2"
+    "zeromq": "^6.1.2",
+    "@sinclair/typebox": "^0.34.52"
   },
   "overrides": {
     "@earendil-works/pi-agent-core": "file:vendor/prime-agent-core-0.7.0.tgz",
@@ -99,7 +102,7 @@
     "vitest": "^4.1.10"
   },
   "build": {
-    "copyright": "Copyright © 2026 VClaw Networks",
+    "copyright": "Copyright \u00a9 2026 VClaw Networks",
     "appId": "com.vclaw.desktop",
     "productName": "VizMaster",
     "asar": {

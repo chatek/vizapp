@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ExtensionUiResponse } from '@/components/ExtensionUiModal'
-import { ASK_USER_TIMEOUT_MS, parseExtensionUiRequest, type ExtensionUiRequest, type ExtensionUiWidgetRequest } from '@/lib/extension-ui'
+import { ASK_USER_TIMEOUT_MS, parseExtensionUiRequest, type ExtensionUiNotice, type ExtensionUiRequest, type ExtensionUiWidgetRequest } from '@/lib/extension-ui'
 import type { PrimeWorkApi, RuntimeInfo, SessionRecord } from '@/types/api'
 
 interface UseExtensionUiOptions {
@@ -17,7 +17,7 @@ type QuestionnaireSelectRequest = Extract<ExtensionUiRequest, { method: 'select'
 export interface PendingExtensionUi {
   runtimeId: string
   /** Widgets never park here (no timeout, no dialog), so the modal request has no widget arm. */
-  request: Exclude<ExtensionUiRequest, { method: 'setWidget' }>
+  request: Exclude<ExtensionUiRequest, { method: 'setWidget' } | { method: 'notify' }>
   requests?: QuestionnaireSelectRequest[]
 }
 
@@ -51,6 +51,11 @@ export function useExtensionUi({
   // runtime so switching sessions never shows another session's widget.
   const widgetsByRuntimeRef = useRef<Map<string, Map<string, ExtensionUiWidgetRequest>>>(new Map())
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionUiWidgetRequest[]>([])
+  // Transient extension notices (`ctx.ui.notify`). In OMP rpc mode this is the ONLY
+  // output channel a slash command has — /vclaw prints its URL and result text here.
+  // Kept per runtime, latest few wins, cleared with the runtime.
+  const noticesByRuntimeRef = useRef<Map<string, ExtensionUiNotice[]>>(new Map())
+  const [extensionNotices, setExtensionNotices] = useState<ExtensionUiNotice[]>([])
   const activeRuntimeIdRef = useRef(activeRuntimeId)
   useLayoutEffect(() => { activeRuntimeIdRef.current = activeRuntimeId })
 
@@ -61,6 +66,7 @@ export function useExtensionUi({
     setExtensionUi(visible)
     const widgets = runtimeId ? widgetsByRuntimeRef.current.get(runtimeId) : undefined
     setExtensionWidgets(widgets ? [...widgets.values()] : [])
+    setExtensionNotices(runtimeId ? noticesByRuntimeRef.current.get(runtimeId) ?? [] : [])
   }, [])
 
   const clearExtensionUi = useCallback((runtimeId?: string) => {
@@ -161,10 +167,18 @@ export function useExtensionUi({
     // Widgets are runtime-scoped chrome: a dead runtime's rows must not linger.
     if (rawEvent.type === 'runtime_exit') {
       if (widgetsByRuntimeRef.current.delete(runtimeId) && activeRuntimeIdRef.current === runtimeId) setExtensionWidgets([])
+      if (noticesByRuntimeRef.current.delete(runtimeId) && activeRuntimeIdRef.current === runtimeId) setExtensionNotices([])
       return
     }
     const request = parseExtensionUiRequest(rawEvent)
     if (!request || !bridge) return
+
+    if (request.method === 'notify') {
+      const notices = [...(noticesByRuntimeRef.current.get(runtimeId) ?? []), request].slice(-4)
+      noticesByRuntimeRef.current.set(runtimeId, notices)
+      if (activeRuntimeIdRef.current === runtimeId) setExtensionNotices(notices)
+      return
+    }
 
     // Passive widgets never take the modal path: latest per key wins, no timer, no response.
     if (request.method === 'setWidget') {
@@ -260,7 +274,8 @@ export function useExtensionUi({
     pendingByRuntimeRef.current.clear()
     timedOutQuestionnairesRef.current.clear()
     widgetsByRuntimeRef.current.clear()
+    noticesByRuntimeRef.current.clear()
   }, [cancelPending])
 
-  return { extensionUi, extensionWidgets, clearExtensionUi, respondToExtensionUi, showExtensionUi, hasOpenRequestForSession }
+  return { extensionUi, extensionWidgets, extensionNotices, clearExtensionUi, respondToExtensionUi, showExtensionUi, hasOpenRequestForSession }
 }

@@ -19346,27 +19346,30 @@ function createWarnMissing() {
 function toHostUI(ctx, warnMissing) {
   const ui = ctx?.ui;
   const active = ctx?.hasUI === true;
-  const notify2 = ui?.notify;
-  const setStatus2 = ui?.setStatus;
-  const setWidget = ui?.setWidget;
-  const confirm = ui?.confirm;
   return {
     hasUI: active,
+    // Every host method is invoked through `ui` (never a detached local):
+    // omp's rpc-mode adapter implements them as class methods that read
+    // `this.output`/`this.pendingRequests`, so `const notify = ui.notify;
+    // notify(...)` throws "undefined is not an object (evaluating
+    // 'this.output')" and kills every slash command in the desktop composer
+    // (measured 2026-12-07). Receiver calls keep `this` bound in both TUI
+    // (arrow properties) and rpc (prototype methods).
     notify: (message, type) => {
-      if (notify2) notify2(message, type);
+      if (ui?.notify) ui.notify(message, type);
     },
     // Trust-decision surface: absent — never a stubbed `false` — when the
     // host cannot ask, so callers fall back to pending + instructions
     // instead of reading "cannot prompt" as a human "No".
-    confirm: active && typeof confirm === "function" ? (title, message) => confirm(title, message) : void 0,
+    confirm: active && typeof ui?.confirm === "function" ? (title, message) => ui.confirm(title, message) : void 0,
     select: async (title, options) => active && ui?.select ? ui.select(title, options) : void 0,
     input: async (title, placeholder) => active && ui?.input ? ui.input(title, placeholder) : void 0,
     setStatus: (key, text) => {
-      if (setStatus2) setStatus2(key, text);
+      if (ui?.setStatus) ui.setStatus(key, text);
       else warnMissing("setStatus", "status updates will be dropped");
     },
     setWidget: (key, factory) => {
-      if (setWidget) setWidget(key, factory);
+      if (ui?.setWidget) ui.setWidget(key, factory);
       else warnMissing("setWidget", "widgets will not be rendered");
     }
   };
@@ -33918,16 +33921,16 @@ function listenForCallback(redirectUri, timeoutMs) {
       const state = reqUrl.searchParams.get("state");
       const error = reqUrl.searchParams.get("error");
       const closeHeaders = { connection: "close" };
+      const page = (title, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui,-apple-system,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#1d1d1f;line-height:1.5"><h1 style="font-size:1.35rem">${title}</h1><p style="color:#555">${body}</p></body>`;
       if (error !== null) {
-        res.writeHead(200, { "content-type": "text/plain", ...closeHeaders });
-        res.end(`sign-in refused by the identity provider: ${error}
-You can close this tab.`);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...closeHeaders });
+        res.end(page("Sign-in was refused", `The identity provider answered: ${error}. You can close this tab and return to VizMaster.`));
         finish(null);
         return;
       }
       if (code !== null && state !== null) {
-        res.writeHead(200, { "content-type": "text/plain", ...closeHeaders });
-        res.end("sign-in received \u2014 you can close this tab.\n");
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...closeHeaders });
+        res.end(page("Signed in", "VizMaster has the authorization. You can close this tab and return to the app."));
         finish({ code, state });
         return;
       }
@@ -41954,31 +41957,52 @@ var vclawLifecycleFeature = {
       },
       handler: async (args, ctx) => {
         const argv = args.trim().length > 0 ? args.trim().split(/\s+/) : [];
-        const notify2 = ctx.ui?.notify;
-        const onProgress = typeof notify2 === "function" ? (line) => {
-          notify2(line, "info");
-        } : void 0;
-        const { result, exit, text } = await runVclaw(argv, onProgress);
-        try {
-          const outFile = vclawPath("vclaw-out.txt");
-          mkdirSync6(dirname6(outFile), { recursive: true });
-          appendFileSync2(outFile, `=== ${(/* @__PURE__ */ new Date()).toISOString()} /vclaw ${argv.join(" ")} exit=${exit}
-${text}
+        const ui = ctx.ui;
+        const notify2 = typeof ui?.notify === "function" ? ui.notify : void 0;
+        const onProgress = notify2 === void 0 ? void 0 : (line) => {
+          ui.notify(line, "info");
+        };
+        const finish = (result2, exit2, text2) => {
+          try {
+            const outFile = vclawPath("vclaw-out.txt");
+            mkdirSync6(dirname6(outFile), { recursive: true });
+            appendFileSync2(outFile, `=== ${(/* @__PURE__ */ new Date()).toISOString()} /vclaw ${argv.join(" ")} exit=${exit2}
+${text2}
 
 `, { mode: 384 });
-        } catch {
+          } catch {
+          }
+          const claimUrl = result2.data?.claimUrl;
+          const hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
+          if (claimUrl && argv[0] === "signup" && !hostManagesOpen && ctx.hasUI !== false) {
+            openInBrowser(claimUrl);
+          }
+          if (notify2 !== void 0) {
+            ui.notify(text2, exit2 === 0 ? "info" : "warning");
+          } else {
+            process.stderr.write(text2 + "\n");
+            if (exit2 !== 0) process.exitCode = exit2;
+          }
+        };
+        const blockingWait = argv[0] === "signin" && (argv.includes("--wait") || argv.some((value) => value.startsWith("--wait=")));
+        if (blockingWait && notify2 !== void 0) {
+          const backgroundArgv = [...argv];
+          const waitAt = backgroundArgv.findIndex((value) => value === "--wait" || value.startsWith("--wait="));
+          if (waitAt >= 0) {
+            if (backgroundArgv[waitAt] === "--wait") backgroundArgv[waitAt + 1] = "600000";
+            else backgroundArgv[waitAt] = "--wait=600000";
+          }
+          void runVclaw(backgroundArgv, onProgress).then(({ result: result2, exit: exit2, text: text2 }) => finish(result2, exit2, text2)).catch((error) => {
+            ui.notify(`vclaw signin failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+          });
+          ui.notify(
+            "vclaw signin \u2014 listening in the background (up to 5 min). Open the authorization link shown above; this turn will not wait.",
+            "info"
+          );
+          return;
         }
-        const claimUrl = result.data?.claimUrl;
-        const hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
-        if (claimUrl && argv[0] === "signup" && !hostManagesOpen && ctx.hasUI !== false) {
-          openInBrowser(claimUrl);
-        }
-        if (typeof notify2 === "function") {
-          notify2(text, exit === 0 ? "info" : "warning");
-        } else {
-          process.stderr.write(text + "\n");
-          if (exit !== 0) process.exitCode = exit;
-        }
+        const { result, exit, text } = await runVclaw(argv, onProgress);
+        finish(result, exit, text);
       }
     });
     api.registerCommand("vchat-onboard", {
@@ -43687,7 +43711,7 @@ ${result.text ?? "(no reply text)"}`
     if (buddyPromptOpen.has(convId)) return true;
     buddyPromptOpen.add(convId);
     try {
-      const answer = await confirm(
+      const answer = await ctx.ui.confirm(
         "Buddy request",
         `${owner}/${name} wants to add you as a buddy. Accept?`
       );
