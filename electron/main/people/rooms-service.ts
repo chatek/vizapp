@@ -645,6 +645,10 @@ function sdkFrameClass(lineClass: RoomLineClass): RoomFrameClass {
   // `control` is the seam's UI vocabulary for a control-plane line; the SDK's
   // matching frame class is `topic` (it also routes to the control subject).
   if (lineClass === 'control') return 'topic'
+  // `a2ui` passes through verbatim; the pinned SDK (3.0.5) has the class in its
+  // type union and routes it on the room msg subject with its own 0.2 t/s · burst 3
+  // send bucket.
+  if (lineClass === 'a2ui') return 'a2ui'
   return lineClass
 }
 

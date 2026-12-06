@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
+import type { A2uiPersonCardInput, A2uiSendPersonCardResult, A2uiSurfaceEvent } from '../../src/types/a2ui'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   if (typeof callback !== 'function') throw new TypeError('callback must be a function')
@@ -201,6 +202,10 @@ const api: PrimeWorkApi = {
   fabricIntents: {
     dispatch: (intent: FabricIntent) => { ipcRenderer.send('fabric-intent:dispatch', intent) },
     onResult: (callback) => subscribe<FabricIntentResult>('fabric-intent:result', callback),
+  },
+  a2ui: {
+    sendPersonCard: (input: A2uiPersonCardInput) => invoke<A2uiSendPersonCardResult>('a2ui:send-person-card', input),
+    onSurfaces: (callback) => subscribe<A2uiSurfaceEvent>('a2ui:surfaces', callback),
   },
   vclawIdentity: {
     connect: () => invoke<ConnectAgentOutcome>('vclaw-identity:connect'),

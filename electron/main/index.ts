@@ -48,6 +48,8 @@ import { SessionService } from './sessions'
 import { VclawInboxService } from './inbox-service'
 import { rosterEnabled, ROSTER_ROOM_ENV, VclawRosterService } from './roster-service'
 import { RosterPresencePublisher, publishEnabled } from './roster-presence-publisher'
+import { isA2uiEnabled } from './a2ui'
+import { createA2uiService, type A2uiService } from './people/a2ui-service'
 import { VizshowService } from './vizshow-service'
 import { ShowsService } from './shows-service'
 import { RegistrySyncService } from './registry-sync'
@@ -90,6 +92,7 @@ let vizshowService: VizshowService | null = null
 let showsService: ShowsService | null = null
 let suggestionsService: SuggestionsService | null = null
 let rosterPresencePublisher: RosterPresencePublisher | null = null
+let a2uiService: A2uiService | null = null
 let backgroundMode: MacBackgroundController | null = null
 let shutdownStarted = false
 let shutdownApproved = false
@@ -1413,12 +1416,18 @@ async function bootstrap(): Promise<void> {
     inboxSnapshot: () => inboxService.snapshot(),
     hbLive: () => rosterPresencePublisher?.hbLive() ?? new Map(),
   })
+  // A2UI publication (S2): flag-gated like every mesh surface (VIZMASTER_A2UI=1).
+  // Construction is INERT — the rooms seam is created lazily on the first publish
+  // attempt — so a flag-off desktop keeps zero extra connections, `services.a2ui`
+  // stays absent, and every `a2ui:*` channel answers fail-closed (`disabled`).
+  if (isA2uiEnabled()) a2uiService = createA2uiService()
   ipc = registerIpc({
     providerSetup,
     meta, refreshHarnesses, projects, checkouts, sessions, agents, terminals, git, plugins, providers, settings, updates, cuaDriver, heartbeats, schedules, browser: browserService, voice, pets,
     popupApplicationMenu, setTitleBarTheme,
     inbox: inboxService,
     roster: rosterService,
+    a2ui: a2uiService ?? undefined,
     vizshow,
     shows,
     registry: registrySync,
@@ -1623,6 +1632,7 @@ app.on('before-quit', (event) => {
     Promise.resolve(showsService?.stop()),
     suggestionsService?.stop() ?? Promise.resolve(),
     rosterPresencePublisher?.stop() ?? Promise.resolve(),
+    a2uiService?.stop() ?? Promise.resolve(),
     ...agentScheduleBridges.map((bridge) => bridge.stop()),
     agentBrowserBridge?.stop() ?? Promise.resolve(),
     agentCollaborationBridge?.stop() ?? Promise.resolve(),

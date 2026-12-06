@@ -7,8 +7,8 @@
  * types, so the mesh cannot leak into the UI contract (ruling B1/B3).
  */
 
-/** Frame classes the seam may publish (subset of the SDK union we allow). */
-export type RoomLineClass = 'notice' | 'msg' | 'control';
+/** Frame classes the seam may publish (subset of the SDK union we allow, plus `a2ui`, which passes through verbatim). */
+export type RoomLineClass = 'notice' | 'msg' | 'control' | 'a2ui';
 
 /** One room as the UI sees it. */
 export interface RoomView {

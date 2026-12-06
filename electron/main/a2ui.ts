@@ -14,8 +14,6 @@ const KNOWN_KINDS = [
   "deleteSurface",
 ] as const;
 
-type A2uiKind = (typeof KNOWN_KINDS)[number];
-
 export function isA2uiEnabled(): boolean {
   return process.env.VIZMASTER_A2UI === "1";
 }

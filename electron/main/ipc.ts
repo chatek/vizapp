@@ -22,6 +22,8 @@ import type { VoiceService } from './voice'
 import type { UpdateService } from './updates'
 import type { AgentBrowserService } from './browser/agent-service'
 import { isRecord, requireExistingPath, requireRecord, requireString, requireWebUrl } from './validation'
+import type { A2uiPersonCardInput } from '../../src/types/a2ui'
+import type { A2uiService } from './people/a2ui-service'
 import type { SuggestionsService } from './suggestions-service'
 import type { ShowsService } from './shows-service'
 import { newestShowBuild } from './shows-service'
@@ -94,6 +96,12 @@ interface Services {
    * call then answers `{ok:false,error:'disabled'}`.
    */
   suggestions?: SuggestionsService
+  /**
+   * S2 A2UI publication over the ARC room seam. Optional and fail-closed: ABSENT
+   * (flag off / not constructed) the send answers `{ok:false,error:'disabled'}` and no
+   * `a2ui:surfaces` publisher is registered.
+   */
+  a2ui?: A2uiService
 }
 
 interface HarnessServices {
@@ -763,6 +771,24 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       }
     })
     : () => undefined
+  // S2 A2UI: ONE publish verb (typed result, never a throw) and ONE surfaces
+  // fan-out. The service is optional: absent (flag off / not constructed) the
+  // verb answers `disabled` and no publisher is registered at all.
+  handle('a2ui:send-person-card', (_event, input) => {
+    const service = services.a2ui
+    if (!service) return { ok: false, error: 'disabled' }
+    // Strict admission happens inside the service (every field re-checked, typed
+    // failure codes); the IPC layer only rejects non-objects outright.
+    if (!isRecord(input)) return { ok: false, error: 'invalid_input' }
+    return service.publishPersonCard(input as unknown as A2uiPersonCardInput)
+  })
+  const unsubscribeA2uiSurfaces = services.a2ui?.onSurfaces((event) => {
+    for (const [id, contents] of authorized) {
+      if (contents.isDestroyed()) { authorized.delete(id); continue }
+      if (isTrustedRendererUrl(contents.getURL(), expectedRendererUrl)
+        && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('a2ui:surfaces', event)
+    }
+  }) ?? (() => undefined)
 
   const forwardSessionChange = (change: SessionChangeEvent): void => {
     for (const [id, contents] of authorized) {
@@ -823,6 +849,7 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       unsubscribeRoster()
       unsubscribeFabricIntents()
       unsubscribeSuggestions()
+      unsubscribeA2uiSurfaces()
       unsubscribeVizshow()
       unsubscribeShows()
       unsubscribeDraftOutcomes()

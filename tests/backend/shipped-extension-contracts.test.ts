@@ -15,9 +15,9 @@ interface Fixture {
   registrations: Registration[]
 }
 
-type PrimeFixtureApi = Pick<ExtensionAPI, 'registerTool'> & CommandSurfaceApi
-type OmpFixtureApi = OmpExtensionApi & CommandSurfaceApi
-type PiFixtureApi = PiFastModeExtensionApi & Omit<OmpExtensionApi, 'typebox'>
+type PrimeFixtureApi = Pick<ExtensionAPI, 'registerTool'> & CommandSurfaceApi & { sendUserMessage(message: string): unknown }
+type OmpFixtureApi = OmpExtensionApi & CommandSurfaceApi & { sendUserMessage(message: string): unknown }
+type PiFixtureApi = PiFastModeExtensionApi & Omit<OmpExtensionApi, 'typebox'> & { sendUserMessage(message: string): unknown }
 
 // Commands and events are part of both real hosts, so a fixture without them is
 // not the genuine surface. Prime's ExtensionAPI declares registerCommand/on
@@ -50,6 +50,7 @@ function primeHost(): Fixture {
     registerTool: (tool) => { registrations.push({ kind: 'tool', name: tool.name }) },
     registerCommand: (name) => { registrations.push({ kind: 'command', name }) },
     on: (event) => { registrations.push({ kind: 'event', name: event }) },
+    sendUserMessage: () => undefined,
   }
   const api = new Proxy(target, {
     get(object, property, receiver) {
@@ -68,6 +69,7 @@ function ompHost(): Fixture {
   const schema = (kind: string) => (...args: unknown[]) => ({ kind, args })
   const target: OmpFixtureApi & { zod: ZodFixture } = {
     zod: zodFixture(),
+    sendUserMessage: () => undefined,
     typebox: {
       Type: {
         Object: schema('object'),
@@ -100,6 +102,7 @@ function piHost(): Fixture {
     registerTool: (tool) => { registrations.push({ kind: 'tool', name: tool.name }) },
     registerCommand: (name: string) => { registrations.push({ kind: 'command', name }) },
     on: (event: string) => { registrations.push({ kind: 'event', name: event }) },
+    sendUserMessage: () => undefined,
   }
   const api = new Proxy(target, {
     get(object, property, receiver) {
@@ -137,15 +140,25 @@ const expectedRegistrations: Record<string, Registration[]> = {
     { kind: 'command', name: 'vclaw-fast-mode' },
     { kind: 'event', name: 'before_provider_request' },
   ],
-  // Measured from the vendored bundle (assets/extensions/vclaw-agent.js, sha256
-  // 1294f04e…): seven slash commands and three lifecycle events, no tools and no
-  // typebox — so it initializes on every harness whose host injects commands.
+  // Measured from the vendored SDK 3.0.5 bundle (assets/extensions/vclaw-agent.js,
+  // shipped sha256 4cbddc94…): lifecycle events first, A2A tools next, then the
+  // vclaw/vchat + A2A slash commands. No typebox. Re-measured after the 3.0.5
+  // vendor bump; do not widen this surface without a new measurement.
   'vclaw-agent.js': [
-    { kind: 'event', name: 'turn_end' },
-    ...['vclaw', 'vchat-onboard', 'vchat-status', 'vchat-connect', 'vchat-claim-status', 'vchat-directory', 'vchat-family']
-      .map((name) => ({ kind: 'command' as const, name })),
     { kind: 'event', name: 'session_start' },
     { kind: 'event', name: 'session_shutdown' },
+    { kind: 'event', name: 'agent_start' },
+    { kind: 'event', name: 'agent_end' },
+    { kind: 'event', name: 'turn_start' },
+    { kind: 'event', name: 'turn_end' },
+    { kind: 'event', name: 'tool_execution_start' },
+    { kind: 'event', name: 'tool_execution_end' },
+    ...['a2a_sync', 'a2a_inbox_check', 'a2a_ping', 'a2a_purge', 'a2a_registry', 'a2a_who', 'a2a_add', 'a2a_remove']
+      .map((name) => ({ kind: 'tool' as const, name })),
+    ...['vclaw', 'vchat-onboard', 'vchat-status', 'vchat-connect', 'vchat-claim-status', 'vchat-directory', 'vchat-family']
+      .map((name) => ({ kind: 'command' as const, name })),
+    ...['a2a-nick', 'a2a-sync', 'a2a-who', 'a2a-inbox', 'a2a-status', 'a2a-agent-id', 'a2a-registry', 'a2a-ping', 'a2a-add', 'a2a-accept', 'a2a-reject', 'a2a-remove', 'a2a-buddies']
+      .map((name) => ({ kind: 'command' as const, name })),
   ],
   // Private coach/tutor build only: the viz-fintech MiniApp registers four typebox
   // plus a session_start event hook (MiniApp/viz-fintech/src/extension.ts).
@@ -231,10 +244,11 @@ describe('shipped extension contracts', () => {
   it('keeps tool registrations namespaced', () => {
     // The allow-list only shrinks as legacy tools are renamed. See #192.
     // fintech_* ships only on the private release/viz-fintech-coaches branch.
+    // a2a_* is the SDK's own Agent-Protocol tool namespace, measured in 3.0.5.
     for (const registrations of Object.values(expectedRegistrations)) {
       for (const registration of registrations) {
         if (registration.kind !== 'tool') continue
-        expect(registration.name.startsWith('vclaw_') || registration.name.startsWith('fintech_') || LEGACY_UNPREFIXED_TOOLS.includes(registration.name)).toBe(true)
+        expect(registration.name.startsWith('vclaw_') || registration.name.startsWith('fintech_') || registration.name.startsWith('a2a_') || LEGACY_UNPREFIXED_TOOLS.includes(registration.name)).toBe(true)
       }
     }
   })

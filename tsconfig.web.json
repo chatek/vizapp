@@ -13,7 +13,15 @@
     "moduleResolution": "Bundler",
     "noEmit": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@a2ui/react": ["../MiniApp/a2ui/node_modules/@a2ui/react/index.d.ts"],
+      "@a2ui/web_core": ["../MiniApp/a2ui/node_modules/@a2ui/web_core/src/index.d.ts"],
+      "@a2ui/web_core/catalogs/basic/v1": ["../MiniApp/a2ui/node_modules/@a2ui/web_core/src/catalogs/basic/v1/index.d.ts"],
+      "@a2ui/web_core/v1_0": ["../MiniApp/a2ui/node_modules/@a2ui/web_core/src/v1_0/index.d.ts"],
+      "@vizmaster/a2ui/components": ["../MiniApp/a2ui/src/components.ts"],
+      "@vizmaster/a2ui/catalog": ["../MiniApp/a2ui/src/catalog.ts"],
+      "zod": ["../MiniApp/a2ui/node_modules/zod"],
+      "csstype": ["./node_modules/csstype"]
     },
     "types": ["vite/client"]
   },

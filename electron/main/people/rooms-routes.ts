@@ -91,7 +91,7 @@ function decodeRoomId(encoded: string): string | null {
 type SendValidation = { ok: true; value: RoomSendRequest } | { ok: false; error: string }
 
 function isLineClass(value: unknown): value is NonNullable<RoomSendRequest['class']> {
-  return value === 'notice' || value === 'msg' || value === 'control'
+  return value === 'notice' || value === 'msg' || value === 'control' || value === 'a2ui'
 }
 
 /** Strict body admission: known keys only, real types, then the shared bounds. */

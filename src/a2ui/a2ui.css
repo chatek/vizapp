@@ -1,0 +1,116 @@
+/* A2UI surface host: calm, theme-safe, no remote assets. Uses the app's CSS
+   custom properties when present with neutral fallbacks so it never flashes. */
+.a2ui-host {
+  display: block;
+  margin: 8px 0;
+  color: var(--text, inherit);
+  font: inherit;
+}
+
+.a2ui-host .vz-heading {
+  margin: 4px 0 8px;
+}
+
+.a2ui-host .vz-heading__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.a2ui-host .vz-heading__text {
+  margin: 2px 0 0;
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+.a2ui-host .vz-person,
+.a2ui-host .vz-show-card,
+.a2ui-host .vz-callout,
+.a2ui-host .vz-prompt,
+.a2ui-host .vz-followup {
+  border: 1px solid var(--border, color-mix(in srgb, currentColor 15%, transparent));
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 6px 0;
+  background: var(--surface, transparent);
+}
+
+.a2ui-host .vz-person {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.a2ui-host .vz-person__avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent, color-mix(in srgb, currentColor 12%, transparent));
+  color: var(--accent-text, inherit);
+  font-weight: 600;
+  flex: none;
+}
+
+.a2ui-host .vz-person__handle,
+.a2ui-host .vz-mono,
+.a2ui-host .vz-prompt__code {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.a2ui-host .vz-presence {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-inline-start: 6px;
+  background: var(--muted, color-mix(in srgb, currentColor 30%, transparent));
+}
+
+.a2ui-host .vz-presence[data-presence='online'] {
+  background: #3f9d58;
+}
+
+.a2ui-host .vz-presence[data-presence='away'] {
+  background: #d0a53f;
+}
+
+.a2ui-host .vz-callout[data-tone='error'] {
+  border-color: #b04a4a;
+}
+
+.a2ui-host .vz-callout[data-tone='warning'] {
+  border-color: #c09240;
+}
+
+.a2ui-host .vz-callout__title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.a2ui-host .vz-btn {
+  font: inherit;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, color-mix(in srgb, currentColor 20%, transparent));
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.a2ui-host .vz-btn--accent {
+  background: var(--accent, color-mix(in srgb, currentColor 12%, transparent));
+}
+
+.a2ui-host .vz-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
