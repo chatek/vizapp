@@ -137,7 +137,7 @@ export function uploadFeed(
 /**
  * @param {string[]} argv
  * @param {{ runner?: SyncRunner, digestOf?: (url: string) => Promise<{ sha512: string, size: number }>, fetchImpl?: (url: string) => Promise<{ ok: boolean, status: number, text: () => Promise<string> }>, tempFactory?: () => { dir: string, cleanup: () => void } }} [deps]
- * @returns {Promise<{ feeds: string[], macFiles: Array<{ url: string, sha512: string, size: number }>, winFile: { url: string, sha512: string, size: number } }> }}
+ * @returns {Promise<{ feeds: string[], macFiles: Array<{ url: string, sha512: string, size: number }>, winFile?: { url: string, sha512: string, size: number } }> }}
  */
 export async function runPublish(argv, deps = {}) {
   // parseArgs throws for every missing required field; the cast tells TS what
@@ -155,19 +155,22 @@ export async function runPublish(argv, deps = {}) {
     macFiles.push({ url: name, sha512, size })
     console.log('mac  ', name, size, sha512.slice(0, 12))
   }
-  copyArtefact(options, options.winExe, runner)
-  const winDigest = await digestOfImpl(`${feedBase}/${options.winExe}`)
-  console.log('win  ', options.winExe, winDigest.size, winDigest.sha512.slice(0, 12))
-
-  const winFile = { url: options.winExe, sha512: winDigest.sha512, size: winDigest.size }
   const feeds = [
     { name: FEED_NAMES.mac, body: buildFeed({ version: options.version, platform: 'mac', files: macFiles }) },
-    { name: FEED_NAMES.win, body: buildFeed({ version: options.version, platform: 'win', files: [winFile] }) },
   ]
+  let winFile
+  if (options.winExe) {
+    copyArtefact(options, options.winExe, runner)
+    const winDigest = await digestOfImpl(`${feedBase}/${options.winExe}`)
+    console.log('win  ', options.winExe, winDigest.size, winDigest.sha512.slice(0, 12))
+    winFile = { url: options.winExe, sha512: winDigest.sha512, size: winDigest.size }
+    feeds.push({ name: FEED_NAMES.win, body: buildFeed({ version: options.version, platform: 'win', files: [winFile] }) })
+  }
   for (const f of feeds) uploadFeed(options, f.name, f.body, runner)
 
   // Prove the public surface, cache-busted exactly like electron-updater requests it.
-  for (const name of Object.values(FEED_NAMES)) {
+  // A mac-only release must not probe or overwrite the Windows feed.
+  for (const { name } of feeds) {
     const res = await fetchImpl(`${feedBase}/${name}?noCache=${Date.now()}`)
     const text = await res.text()
     if (!res.ok || !text.includes(`version: ${options.version}`)) throw new Error(`feed ${name} not served correctly (${res.status})`)

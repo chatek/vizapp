@@ -235,7 +235,39 @@ describe('runPublish', () => {
       expect(bodyKey).toContain('vizmaster-desktop/latest-mac.yml')
       expect(bodyKey).toContain('vizmaster-desktop/latest.yml')
       expect(result.macFiles.map((f) => f.url)).toEqual(['arm.zip'])
-      expect(result.winFile.url).toBe('win.exe')
+      expect(result.winFile?.url).toBe('win.exe')
+    } finally {
+      await fixture.close()
+    }
+  })
+
+  it('publishes a mac-only feed without touching latest.yml', async () => {
+    const fixture = await fixtureServer()
+    const calls: string[][] = []
+    const uploadedBodies: string[] = []
+    try {
+      const result = await runPublish([
+        '--version', '1.1.24',
+        '--public-base', fixture.base,
+        '--bucket', OPTS.bucket,
+        '--endpoint', OPTS.endpoint,
+        '--mac-zip', 'arm.zip',
+        '--mac-zip', 'x64.zip',
+      ], {
+        runner: (_cmd: string, argv: string[]): { status: number | null; stdout: string; stderr: string } => { calls.push(argv); return { status: 0, stdout: '', stderr: '' } },
+        tempFactory: () => ({ dir: '/tmp/feed-fake', cleanup: () => {} }),
+        digestOf: async (): Promise<{ sha512: string; size: number }> => ({ sha512, size: payload.length }),
+        fetchImpl: async (u: string): Promise<{ ok: boolean; status: number; text: () => Promise<string> }> => {
+          uploadedBodies.push(u)
+          return { ok: true, status: 200, text: async () => 'version: 1.1.24\n' }
+        },
+      })
+      expect(result.feeds).toEqual(['latest-mac.yml'])
+      expect(result.winFile).toBeUndefined()
+      expect(calls.filter((a) => a[1] === 'copy-object')).toHaveLength(2)
+      expect(calls.filter((a) => a[1] === 'put-object')).toHaveLength(1)
+      expect(calls.map((a) => a[a.indexOf('--key') + 1]).join(' ')).toContain('vizmaster-desktop/latest-mac.yml')
+      expect(uploadedBodies.every((u) => u.includes('latest-mac.yml'))).toBe(true)
     } finally {
       await fixture.close()
     }
