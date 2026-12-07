@@ -247,8 +247,9 @@ export function safeChildEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.Proc
   // a bare CREDS_DIR is IGNORED and a member-profile signup wrote the generic
   // ~/.config/vclaw). Setting it keeps every credentials reader in harness
   // children (/vclaw verbs, the payload assertion pusher) on the profile root.
-  // The bundle's INBOX spool path remains hardcoded ~/.vclaw/inbox in 1.5.0 —
-  // that half needs the sibling agent-sdk release, not an env fix.
+  // The bundle's INBOX spool resolves through vclawPath("inbox") -> VCLAW_HOME,
+  // and VCLAW_HOME is set to the profile root below (the 1.5.0 hardcoded
+  // ~/.vclaw/inbox residual is gone at the current 3.0.5-vizmaster.2 pin).
   const sdkRootDir = vclawSdkRootDirectory()
   if (sdkRootDir) {
     const sdkRoot = join(homedir(), sdkRootDir)

@@ -51,9 +51,10 @@ export function useExtensionUi({
   // runtime so switching sessions never shows another session's widget.
   const widgetsByRuntimeRef = useRef<Map<string, Map<string, ExtensionUiWidgetRequest>>>(new Map())
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionUiWidgetRequest[]>([])
-  // Transient extension notices (`ctx.ui.notify`). In OMP rpc mode this is the ONLY
-  // output channel a slash command has — /vclaw prints its URL and result text here.
-  // Kept per runtime, latest few wins, cleared with the runtime.
+  // Transient extension notices (`ctx.ui.notify`). In OMP rpc mode this is the only
+  // TRANSIENT channel a slash command has; the durable record is the `vclaw_cmd`
+  // transcript row the bundle writes on completion. Kept per runtime, latest few
+  // wins, cleared with the runtime.
   const noticesByRuntimeRef = useRef<Map<string, ExtensionUiNotice[]>>(new Map())
   const [extensionNotices, setExtensionNotices] = useState<ExtensionUiNotice[]>([])
   const activeRuntimeIdRef = useRef(activeRuntimeId)
