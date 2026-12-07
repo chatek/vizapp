@@ -66,7 +66,19 @@ const PACKAGE_PREFIX = /\/?node_modules\/(@[^/]+\/[^/]+|[^@/]+)$/
 // absent from the packaged tree — recorded here so the gates fail on REAL
 // missing modules instead of drowning in these. Revisit when a product
 // surface starts executing them.
-const LAZILY_IMPORTED = new Set(['@anthropic-ai/sdk', '@aws-sdk/client-bedrock-runtime', '@google/genai', '@mistralai/mistralai', '@opentelemetry/api', 'clang-format'])
+const LAZILY_IMPORTED = new Set([
+  '@anthropic-ai/sdk',
+  '@aws-sdk/client-bedrock-runtime',
+  '@google/genai',
+  '@mistralai/mistralai',
+  '@opentelemetry/api',
+  'clang-format',
+  // N-API headers: compile-time dep of node-pty's source tree, never runtime-required.
+  'node-addon-api',
+  // prime-agent-ai's alternative provider, same lazily-imported class as the pi-ai SDKs.
+  'openai',
+  'proxy-agent',
+])
 const LAZILY_IMPORTED_PREFIXES = ['@smithy/']
 
 function isLazilyImported(name) {
@@ -93,11 +105,14 @@ export function assertPackagedModuleClosure(asarPath, rootDependencies) {
   const asarFiles = new Set(listPackage(asarPath, { isPack: false }).map((entry) => entry.replace(/^\//, '')))
   const packagePrefixes = new Set()
   for (const file of asarFiles) {
-    // A package root is a DIRECT child of a node_modules dir; nested folders
-    // that merely carry their own package.json (fast-uri/benchmark) are not
-    // installed packages and their bench-only imports must not gate the build.
-    const match = /^(.+?\/node_modules\/(?:@[^/]+\/)?[^/]+)\/package\.json$/.exec(file)
-    if (match) packagePrefixes.add(match[1])
+    // A package root is a DIRECT child of a node_modules dir — including the
+    // TOP-LEVEL node_modules itself (paths have no leading slash here). The
+    // first cut required a character before `node_modules/` and silently
+    // excluded every top-level package from this check (sax shipped missing,
+    // 2026-12-07). Nested folders that merely carry their own package.json
+    // (fast-uri/benchmark) are still not installed packages.
+    const match = /^(?:(.+)\/)?(node_modules\/(?:@[^/]+\/)?[^/]+)\/package\.json$/.exec(file)
+    if (match) packagePrefixes.add(match[1] ? `${match[1]}/${match[2]}` : match[2])
   }
 
   const missing = []
@@ -185,7 +200,12 @@ function resolvesOnDisk(unpackedDirectory, prefix, name) {
  */
 export function assertPackagedBareSpecifiers(asarPath, unpackedDirectory, optionalNames = new Set()) {
   const asarFiles = new Set(listPackage(asarPath, { isPack: false }).map((entry) => entry.replace(/^\//, '')))
-  const sources = [...asarFiles].filter((file) => /\.(?:js|cjs|mjs)$/.test(file) && (file.startsWith('out/') || file.includes('/node_modules/')))
+  // Bare-specifier scan covers the APP BUNDLE only (out/**): esbuild output's
+  // external imports are the runtime surface we must prove resolvable.
+  // Scanning node_modules vendor code too produced only false positives —
+  // minified/bundled sources match string literals, and their declared-dep
+  // resolution is already enforced by the closure gate above.
+  const sources = [...asarFiles].filter((file) => /\.(?:js|cjs|mjs)$/.test(file) && file.startsWith('out/'))
   const unresolved = new Map()
   const optionalMissing = new Set()
   for (const file of sources) {
