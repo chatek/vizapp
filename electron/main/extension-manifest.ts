@@ -17,7 +17,7 @@ const injectionsByHarness = {
     // agent-sdk's /vclaw surface (status · doctor · signup · who · peers) — ONE
     // capability covering all verbs; the legacy /vchat-* names are aliases inside
     // the bundle and get no rows of their own. Vendored from the npm pack tarball
-    // (vendor/vclawhub-agent-1.5.0.md); the verbs degrade themselves when no
+    // (vendor/vclawhub-agent-3.1.2.md); the verbs degrade themselves when no
     // identity exists, so the injection is unconditional.
     { capability: 'vclaw', filename: 'vclaw-agent.js', environmentVariable: 'VCLAW_AGENT_EXTENSION_PATH' },
   ],

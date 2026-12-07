@@ -65,7 +65,7 @@
     "@noble/ed25519": "^3.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "tweetnacl": "^1.0.3",
-    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5-vizmaster.2.tgz",
+    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.1.2.tgz",
     "@vizmaster/viz-shell-contract": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz",
     "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
     "electron-updater": "^6.8.9",

@@ -391,7 +391,7 @@ var require_codec = __commonJS({
     var crc16_1 = require_crc16();
     var nkeys_1 = require_nkeys();
     var base32_1 = require_base32();
-    var Codec2 = class _Codec {
+    var Codec4 = class _Codec {
       static encode(prefix, src) {
         if (!src || !(src instanceof Uint8Array)) {
           throw new nkeys_1.NKeysError(nkeys_1.NKeysErrorCode.SerializationError);
@@ -485,7 +485,7 @@ var require_codec = __commonJS({
         return new Uint8Array([b1, b2]);
       }
     };
-    exports.Codec = Codec2;
+    exports.Codec = Codec4;
   }
 });
 
@@ -3006,35 +3006,35 @@ var require_nkeys = __commonJS({
     exports.createCurve = createCurve;
     exports.fromPublic = fromPublic6;
     exports.fromCurveSeed = fromCurveSeed;
-    exports.fromSeed = fromSeed5;
+    exports.fromSeed = fromSeed6;
     var kp_1 = require_kp();
     var public_1 = require_public();
     var codec_1 = require_codec();
     var curve_1 = require_curve();
     var nacl_1 = __importDefault(require_nacl());
     function createPair(prefix) {
-      const len = prefix === Prefix2.Curve ? curve_1.curveKeyLen : 32;
+      const len = prefix === Prefix4.Curve ? curve_1.curveKeyLen : 32;
       const rawSeed = nacl_1.default.randomBytes(len);
       const str2 = codec_1.Codec.encodeSeed(prefix, new Uint8Array(rawSeed));
-      return prefix === Prefix2.Curve ? new curve_1.CurveKP(new Uint8Array(rawSeed)) : new kp_1.KP(str2);
+      return prefix === Prefix4.Curve ? new curve_1.CurveKP(new Uint8Array(rawSeed)) : new kp_1.KP(str2);
     }
     function createOperator() {
-      return createPair(Prefix2.Operator);
+      return createPair(Prefix4.Operator);
     }
     function createAccount() {
-      return createPair(Prefix2.Account);
+      return createPair(Prefix4.Account);
     }
     function createUser2() {
-      return createPair(Prefix2.User);
+      return createPair(Prefix4.User);
     }
     function createCluster() {
-      return createPair(Prefix2.Cluster);
+      return createPair(Prefix4.Cluster);
     }
     function createServer3() {
-      return createPair(Prefix2.Server);
+      return createPair(Prefix4.Server);
     }
     function createCurve() {
-      return createPair(Prefix2.Curve);
+      return createPair(Prefix4.Curve);
     }
     function fromPublic6(src) {
       const ba = new TextEncoder().encode(src);
@@ -3047,7 +3047,7 @@ var require_nkeys = __commonJS({
     }
     function fromCurveSeed(src) {
       const sd = codec_1.Codec.decodeSeed(src);
-      if (sd.prefix !== Prefix2.Curve) {
+      if (sd.prefix !== Prefix4.Curve) {
         throw new NKeysError(NKeysErrorCode.InvalidCurveSeed);
       }
       if (sd.buf.byteLength !== curve_1.curveKeyLen) {
@@ -3055,28 +3055,28 @@ var require_nkeys = __commonJS({
       }
       return new curve_1.CurveKP(sd.buf);
     }
-    function fromSeed5(src) {
+    function fromSeed6(src) {
       const sd = codec_1.Codec.decodeSeed(src);
-      if (sd.prefix === Prefix2.Curve) {
+      if (sd.prefix === Prefix4.Curve) {
         return fromCurveSeed(src);
       }
       return new kp_1.KP(src);
     }
-    var Prefix2;
-    (function(Prefix3) {
-      Prefix3[Prefix3["Unknown"] = -1] = "Unknown";
-      Prefix3[Prefix3["Seed"] = 144] = "Seed";
-      Prefix3[Prefix3["Private"] = 120] = "Private";
-      Prefix3[Prefix3["Operator"] = 112] = "Operator";
-      Prefix3[Prefix3["Server"] = 104] = "Server";
-      Prefix3[Prefix3["Cluster"] = 16] = "Cluster";
-      Prefix3[Prefix3["Account"] = 0] = "Account";
-      Prefix3[Prefix3["User"] = 160] = "User";
-      Prefix3[Prefix3["Curve"] = 184] = "Curve";
-    })(Prefix2 || (exports.Prefix = Prefix2 = {}));
+    var Prefix4;
+    (function(Prefix5) {
+      Prefix5[Prefix5["Unknown"] = -1] = "Unknown";
+      Prefix5[Prefix5["Seed"] = 144] = "Seed";
+      Prefix5[Prefix5["Private"] = 120] = "Private";
+      Prefix5[Prefix5["Operator"] = 112] = "Operator";
+      Prefix5[Prefix5["Server"] = 104] = "Server";
+      Prefix5[Prefix5["Cluster"] = 16] = "Cluster";
+      Prefix5[Prefix5["Account"] = 0] = "Account";
+      Prefix5[Prefix5["User"] = 160] = "User";
+      Prefix5[Prefix5["Curve"] = 184] = "Curve";
+    })(Prefix4 || (exports.Prefix = Prefix4 = {}));
     var Prefixes = class {
       static isValidPublicPrefix(prefix) {
-        return prefix == Prefix2.Server || prefix == Prefix2.Operator || prefix == Prefix2.Cluster || prefix == Prefix2.Account || prefix == Prefix2.User || prefix == Prefix2.Curve;
+        return prefix == Prefix4.Server || prefix == Prefix4.Operator || prefix == Prefix4.Cluster || prefix == Prefix4.Account || prefix == Prefix4.User || prefix == Prefix4.Curve;
       }
       static startsWithValidPrefix(s) {
         const c = s[0];
@@ -3084,28 +3084,28 @@ var require_nkeys = __commonJS({
       }
       static isValidPrefix(prefix) {
         const v = this.parsePrefix(prefix);
-        return v !== Prefix2.Unknown;
+        return v !== Prefix4.Unknown;
       }
       static parsePrefix(v) {
         switch (v) {
-          case Prefix2.Seed:
-            return Prefix2.Seed;
-          case Prefix2.Private:
-            return Prefix2.Private;
-          case Prefix2.Operator:
-            return Prefix2.Operator;
-          case Prefix2.Server:
-            return Prefix2.Server;
-          case Prefix2.Cluster:
-            return Prefix2.Cluster;
-          case Prefix2.Account:
-            return Prefix2.Account;
-          case Prefix2.User:
-            return Prefix2.User;
-          case Prefix2.Curve:
-            return Prefix2.Curve;
+          case Prefix4.Seed:
+            return Prefix4.Seed;
+          case Prefix4.Private:
+            return Prefix4.Private;
+          case Prefix4.Operator:
+            return Prefix4.Operator;
+          case Prefix4.Server:
+            return Prefix4.Server;
+          case Prefix4.Cluster:
+            return Prefix4.Cluster;
+          case Prefix4.Account:
+            return Prefix4.Account;
+          case Prefix4.User:
+            return Prefix4.User;
+          case Prefix4.Curve:
+            return Prefix4.Curve;
           default:
-            return Prefix2.Unknown;
+            return Prefix4.Unknown;
         }
       }
     };
@@ -16976,7 +16976,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes4, createHash: createHash11 } = __require("crypto");
+    var { randomBytes: randomBytes6, createHash: createHash11 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -17530,7 +17530,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes4(16).toString("base64");
+      const key = randomBytes6(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -20029,6 +20029,7 @@ var SCHEMA = obj({
     owner: str(),
     "host-ns": str(),
     fabric: str(),
+    "session-nonce": str(true),
     alias: str(true)
   }),
   fabric: obj({
@@ -20732,7 +20733,7 @@ var VgateClient = class {
 };
 
 // src/vclaw/run.ts
-import { writeSync as writeSync3 } from "node:fs";
+import { writeSync as writeSync4 } from "node:fs";
 
 // src/mcp/redact.ts
 var SEED_PATTERN = /\bS[A-Z2-7]{57}\b/g;
@@ -21028,6 +21029,10 @@ var CONFIG_REFUSALS = [
   { code: "already-started", kind: "config", retryable: false, exit: 2, why: "configure() after start()" },
   { code: "start-failed", kind: "config", retryable: true, exit: 3, why: "connect/start failed" }
 ];
+var CLIENT_REFUSALS = [
+  { code: "kv-unavailable", kind: "client", retryable: false, exit: 2, why: "kvPut on an injected wire with no KV surface" },
+  { code: "pep-refused", kind: "client", retryable: false, exit: 4, why: "destination PEP refused the frame (A4)" }
+];
 var DIAGNOSTIC_CODES = [
   { code: "listener-threw", kind: "diagnostic", retryable: false, exit: null, why: "a typed callback threw" },
   { code: "prompt-delivery-failed", kind: "diagnostic", retryable: true, exit: null, why: "inbound prompt callback failed" },
@@ -21065,6 +21070,7 @@ for (const row of REFUSAL_REGISTRY) {
 }
 var CONFIG_BY_CODE = new Map(CONFIG_REFUSALS.map((c) => [c.code, c]));
 var DIAGNOSTIC_BY_CODE = new Map(DIAGNOSTIC_CODES.map((c) => [c.code, c]));
+var CLIENT_BY_CODE = new Map(CLIENT_REFUSALS.map((c) => [c.code, c]));
 var PROPOSED_BY_CODE = new Map(PROPOSED_REFUSALS.map((c) => [c.code, c]));
 function normalizeRefusalCode(input) {
   let code = input.trim();
@@ -21081,6 +21087,8 @@ function lookupRefusal(input) {
   if (config) return { kind: config.kind, entry: config };
   const diagnostic = DIAGNOSTIC_BY_CODE.get(code);
   if (diagnostic) return { kind: "diagnostic", entry: diagnostic };
+  const client = CLIENT_BY_CODE.get(code);
+  if (client) return { kind: "client", entry: client };
   const proposed = PROPOSED_BY_CODE.get(code);
   if (proposed) return { kind: "proposed", entry: proposed };
   return void 0;
@@ -21899,20 +21907,40 @@ import {
   appendFileSync,
   closeSync as closeSync2,
   existsSync as existsSync4,
+  fstatSync,
+  linkSync,
   mkdirSync as mkdirSync3,
   openSync as openSync2,
   readFileSync as readFileSync5,
   renameSync as renameSync2,
   statSync,
   unlinkSync as unlinkSync2,
-  writeFileSync
+  writeFileSync,
+  writeSync as writeSync2
 } from "node:fs";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash3, randomBytes } from "node:crypto";
 import { join as join5 } from "node:path";
-var MAX_LINES = 2e3;
-var LOCK_WAIT_MS = 1500;
+var DEFAULT_SPOOL_MAX_LINES = 2e3;
+var DEFAULT_LOCK_WAIT_MS = 1500;
 var LOCK_RETRY_MS = 5;
 var LOCK_STALE_MS = 1e4;
+var PRUNE_ATTEMPTS = 3;
+var RELEASED_PREFIX = "released:";
+var SpoolLockTimeoutError = class extends Error {
+};
+function inboxLimits() {
+  try {
+    const inbox = loadConfig().a2a.inbox;
+    const lines = inbox["spool-max-lines"];
+    const wait = inbox["lock-wait-ms"];
+    return {
+      maxLines: Number.isFinite(lines) ? Math.max(0, Math.floor(lines)) : DEFAULT_SPOOL_MAX_LINES,
+      lockWaitMs: Number.isFinite(wait) ? Math.max(0, wait) : DEFAULT_LOCK_WAIT_MS
+    };
+  } catch {
+    return { maxLines: DEFAULT_SPOOL_MAX_LINES, lockWaitMs: DEFAULT_LOCK_WAIT_MS };
+  }
+}
 function inboxDir() {
   return vclawPath("inbox");
 }
@@ -21971,10 +21999,66 @@ function dedupeRecords(records) {
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
+function lockTokenOf(path4) {
+  try {
+    const token = readFileSync5(path4, "utf8").trim();
+    return token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
+function lockAgeMs(path4) {
+  try {
+    return Date.now() - statSync(path4).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+function restoreClaim(claim, path4) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      linkSync(claim, path4);
+    } catch (e) {
+      if (e.code !== "EEXIST") return;
+      sleepSync(LOCK_RETRY_MS);
+      continue;
+    }
+    try {
+      unlinkSync2(claim);
+    } catch {
+    }
+    return;
+  }
+}
+function breakStaleLock(path4, observedToken, claimToken) {
+  const currentToken = lockTokenOf(path4);
+  const currentAge = lockAgeMs(path4);
+  const stillSafe = currentToken === observedToken && (currentToken !== null && currentToken.startsWith(RELEASED_PREFIX) || currentAge !== null && currentAge > LOCK_STALE_MS);
+  if (!stillSafe) return;
+  const claim = `${path4}.stale-${claimToken}-${randomBytes(4).toString("hex")}`;
+  try {
+    renameSync2(path4, claim);
+  } catch {
+    return;
+  }
+  const claimed = lockTokenOf(claim);
+  const age = lockAgeMs(claim);
+  const reclaimable = claimed !== null && claimed.startsWith(RELEASED_PREFIX);
+  if (claimed === observedToken && (reclaimable || age !== null && age > LOCK_STALE_MS)) {
+    try {
+      unlinkSync2(claim);
+    } catch {
+    }
+    return;
+  }
+  restoreClaim(claim, path4);
+}
 function withSpoolLock(tenant, self2, fn) {
   mkdirSync3(inboxDir(), { recursive: true });
   const path4 = lockPath(tenant, self2);
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const { lockWaitMs } = inboxLimits();
+  const deadline = Date.now() + lockWaitMs;
+  const token = `${process.pid}-${randomBytes(8).toString("hex")}`;
   let fd;
   for (; ; ) {
     try {
@@ -21982,16 +22066,15 @@ function withSpoolLock(tenant, self2, fn) {
       break;
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - statSync(path4).mtimeMs > LOCK_STALE_MS) {
-          unlinkSync2(path4);
-          continue;
-        }
-      } catch {
+      const observed = lockTokenOf(path4);
+      const age = lockAgeMs(path4);
+      const reclaimable = observed !== null && observed.startsWith(RELEASED_PREFIX);
+      if (reclaimable || age !== null && age > LOCK_STALE_MS) {
+        breakStaleLock(path4, observed, token);
         continue;
       }
       if (Date.now() >= deadline) {
-        throw new Error(
+        throw new SpoolLockTimeoutError(
           `inbox spool is locked by another writer (${path4}) \u2014 no record was written; retry`
         );
       }
@@ -21999,14 +22082,45 @@ function withSpoolLock(tenant, self2, fn) {
     }
   }
   try {
-    return fn();
-  } finally {
+    writeFileSync(fd, token);
+  } catch (e) {
+    let created = null;
+    try {
+      created = fstatSync(fd);
+    } catch {
+    }
     try {
       closeSync2(fd);
     } catch {
     }
+    if (created !== null) {
+      try {
+        const named = statSync(path4);
+        if (named.dev === created.dev && named.ino === created.ino) unlinkSync2(path4);
+      } catch {
+      }
+    }
+    throw e;
+  }
+  try {
+    return fn();
+  } finally {
+    let unlinked = false;
     try {
-      unlinkSync2(path4);
+      if (lockTokenOf(path4) === token) {
+        unlinkSync2(path4);
+        unlinked = true;
+      }
+    } catch {
+    }
+    if (!unlinked) {
+      try {
+        writeSync2(fd, `${RELEASED_PREFIX}${token}`, 0);
+      } catch {
+      }
+    }
+    try {
+      closeSync2(fd);
     } catch {
     }
   }
@@ -22033,18 +22147,28 @@ function rows(tenant, self2) {
   return readAll(tenant, self2).map((r) => ({ ...r, read: seen.has(dedupeKey(r)) }));
 }
 function markRead(tenant, self2, keys) {
-  const all = readAll(tenant, self2);
-  const seen = readSet(tenant, self2);
-  let flipped = 0;
-  for (const r of all) {
-    const key = dedupeKey(r);
-    if (seen.has(key)) continue;
-    if (keys && !keys.includes(key)) continue;
-    seen.add(key);
-    flipped += 1;
+  try {
+    return withSpoolLock(tenant, self2, () => {
+      const all = readAll(tenant, self2);
+      const seen = readSet(tenant, self2);
+      const added = [];
+      for (const r of all) {
+        const key = dedupeKey(r);
+        if (seen.has(key)) continue;
+        if (keys && !keys.includes(key)) continue;
+        seen.add(key);
+        added.push(key);
+      }
+      if (added.length === 0) return 0;
+      const merged = readSet(tenant, self2);
+      for (const key of added) merged.add(key);
+      writeSet(tenant, self2, merged);
+      return added.length;
+    });
+  } catch (e) {
+    if (e instanceof SpoolLockTimeoutError) return 0;
+    throw e;
   }
-  if (flipped > 0) writeSet(tenant, self2, seen);
-  return flipped;
 }
 function prune(tenant, self2) {
   try {
@@ -22053,30 +22177,66 @@ function prune(tenant, self2) {
     return 0;
   }
 }
+function readSpoolWithStats(file) {
+  try {
+    const before = statSync(file);
+    const text = readFileSync5(file, "utf8");
+    const after = statSync(file);
+    return { text, before, after };
+  } catch {
+    return null;
+  }
+}
 function pruneLocked(tenant, self2) {
   const file = spoolPath(tenant, self2);
   if (!existsSync4(file)) return 0;
-  const snapshot = parseRecords(readFileSync5(file, "utf8"));
-  if (snapshot.length <= MAX_LINES) return 0;
+  const { maxLines } = inboxLimits();
   const seen = readSet(tenant, self2);
-  const unread = snapshot.filter((r) => !seen.has(dedupeKey(r)));
-  const budget = MAX_LINES - unread.length;
-  if (budget <= 0) return 0;
-  const readKept = snapshot.filter((r) => seen.has(dedupeKey(r))).slice(-budget);
-  const keep = new Set([...unread, ...readKept].map((r) => dedupeKey(r)));
-  const kept = dedupeRecords(snapshot.filter((r) => keep.has(dedupeKey(r))));
-  if (kept.length === snapshot.length) return 0;
-  const currentText = readFileSync5(file, "utf8");
-  if (currentText.length > 0 && !currentText.endsWith("\n")) return 0;
-  const current = parseRecords(currentText);
-  if (current.length < snapshot.length) return 0;
-  const snapshotKeys = new Set(snapshot.map((r) => dedupeKey(r)));
-  const late = current.filter((r) => !snapshotKeys.has(dedupeKey(r)));
-  const merged = dedupeRecords([...kept, ...late]);
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, merged.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 384 });
-  renameSync2(tmp, file);
-  return snapshot.length - kept.length;
+  for (let attempt = 0; attempt < PRUNE_ATTEMPTS; attempt++) {
+    const snapshot = parseRecords(readFileSync5(file, "utf8"));
+    if (snapshot.length <= maxLines) return 0;
+    const unread = snapshot.filter((r) => !seen.has(dedupeKey(r)));
+    const budget = maxLines - unread.length;
+    if (budget <= 0) return 0;
+    const readKept = snapshot.filter((r) => seen.has(dedupeKey(r))).slice(-budget);
+    const keep = new Set([...unread, ...readKept].map((r) => dedupeKey(r)));
+    const kept = dedupeRecords(snapshot.filter((r) => keep.has(dedupeKey(r))));
+    if (kept.length === snapshot.length) return 0;
+    const read = readSpoolWithStats(file);
+    if (read === null) return 0;
+    const { text: currentText } = read;
+    if (read.before.ino !== read.after.ino || read.before.size !== read.after.size || read.before.mtimeMs !== read.after.mtimeMs) {
+      continue;
+    }
+    if (currentText.length > 0 && !currentText.endsWith("\n")) return 0;
+    const current = parseRecords(currentText);
+    if (current.length < snapshot.length) continue;
+    const snapshotKeys = new Set(snapshot.map((r) => dedupeKey(r)));
+    const late = current.filter((r) => !snapshotKeys.has(dedupeKey(r)));
+    const merged = dedupeRecords([...kept, ...late]);
+    const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+    writeFileSync(tmp, merged.map((r) => JSON.stringify(r)).join("\n") + "\n", { mode: 384 });
+    let beforeRename;
+    try {
+      beforeRename = statSync(file);
+    } catch {
+      try {
+        unlinkSync2(tmp);
+      } catch {
+      }
+      return 0;
+    }
+    if (read.after.ino !== beforeRename.ino || read.after.size !== beforeRename.size || read.after.mtimeMs !== beforeRename.mtimeMs) {
+      try {
+        unlinkSync2(tmp);
+      } catch {
+      }
+      continue;
+    }
+    renameSync2(tmp, file);
+    return snapshot.length - kept.length;
+  }
+  return 0;
 }
 
 // src/vclaw/state.ts
@@ -23340,7 +23500,7 @@ var ARC_CONTRACT_VERSION = 1;
 // src/version.ts
 import { readFileSync as readFileSync8 } from "node:fs";
 function sdkVersion() {
-  const stamped = "3.0.5";
+  const stamped = "3.1.2";
   if (stamped) return stamped;
   try {
     const pkg = JSON.parse(
@@ -23892,10 +24052,14 @@ async function statusVerb(ctx) {
 
 // src/agent/lifecycle.ts
 var import_transport_node3 = __toESM(require_transport_node(), 1);
-var import_nats_core3 = __toESM(require_mod4(), 1);
+var import_nats_core4 = __toESM(require_mod4(), 1);
+var import_nkeys7 = __toESM(require_mod(), 1);
+var import_codec2 = __toESM(require_codec(), 1);
 
 // src/net/connect.ts
 var import_transport_node2 = __toESM(require_transport_node(), 1);
+var import_nkeys5 = __toESM(require_mod(), 1);
+var import_codec = __toESM(require_codec(), 1);
 
 // node_modules/@sinclair/typebox/build/esm/value/guard/guard.mjs
 function IsAsyncIterator(value) {
@@ -29889,12 +30053,12 @@ var TransformEncodeBuilder = class {
   EncodeTransform(encode, schema) {
     const Encode2 = (value) => schema[TransformKind].Encode(encode(value));
     const Decode2 = (value) => this.decode(schema[TransformKind].Decode(value));
-    const Codec2 = { Encode: Encode2, Decode: Decode2 };
-    return { ...schema, [TransformKind]: Codec2 };
+    const Codec4 = { Encode: Encode2, Decode: Decode2 };
+    return { ...schema, [TransformKind]: Codec4 };
   }
   EncodeSchema(encode, schema) {
-    const Codec2 = { Decode: this.decode, Encode: encode };
-    return { ...schema, [TransformKind]: Codec2 };
+    const Codec4 = { Decode: this.decode, Encode: encode };
+    return { ...schema, [TransformKind]: Codec4 };
   }
   Encode(encode) {
     return IsTransform(this.schema) ? this.EncodeTransform(encode, this.schema) : this.EncodeSchema(encode, this.schema);
@@ -31210,7 +31374,7 @@ function startPresence(nc, identity, options) {
 }
 
 // src/net/directory.ts
-var import_nkeys5 = __toESM(require_mod(), 1);
+var import_nkeys6 = __toESM(require_mod(), 1);
 var DEFAULT_TTL_MS = 9e4;
 var DEFAULT_MAX_FUTURE_MS = 5e3;
 var DEFAULT_SWEEP_MS = 3e4;
@@ -31260,7 +31424,7 @@ function verifyAnnouncement(subject, data, now, ttlMs = DEFAULT_TTL_MS, maxFutur
   }
   let kp;
   try {
-    kp = (0, import_nkeys5.fromPublic)(ann.nkey);
+    kp = (0, import_nkeys6.fromPublic)(ann.nkey);
   } catch {
     return { ok: false, reason: "bad_signature" };
   }
@@ -31357,7 +31521,7 @@ function watchDirectory(nc, segment3, options = {}) {
 }
 
 // src/lib/uuidv7.ts
-import { randomBytes } from "node:crypto";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 var lastMs = 0;
 var intraMs = 0;
@@ -31379,7 +31543,7 @@ function uuidv7(nowMs = Date.now()) {
   }
   const bytes = new Uint8Array(16);
   encodeTime(bytes, ms);
-  bytes.set(randomBytes(10), 6);
+  bytes.set(randomBytes2(10), 6);
   bytes[6] = 112 | intraMs >> 8 & 15;
   bytes[7] = intraMs & 255;
   bytes[8] = bytes[8] & 63 | 128;
@@ -31430,7 +31594,7 @@ function replyIdentity(parent) {
 }
 
 // src/net/a2a.ts
-var import_nats_core2 = __toESM(require_mod4(), 1);
+var import_nats_core3 = __toESM(require_mod4(), 1);
 
 // src/net/transport.ts
 function natsTransport(nc) {
@@ -31445,6 +31609,101 @@ function natsTransport(nc) {
       callback: opts.callback
     })
   };
+}
+
+// src/net/a2a-auth.ts
+var import_nats_core2 = __toESM(require_mod4(), 1);
+var A2A_SIG_ALG = "ed25519-nkey-v1";
+var encoder = new TextEncoder();
+var BASE64URL = /^[A-Za-z0-9_-]+$/;
+var SIGNATURE_BYTES = 64;
+var U_FORM = /^U[A-Z2-7]{55}$/;
+function canonicalValue(value, topLevel) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => canonicalValue(entry, false));
+  }
+  if (value !== null && typeof value === "object") {
+    const source = value;
+    const out = {};
+    for (const key of Object.keys(source).sort()) {
+      if (topLevel && (key === "sig" || key === "sigAlg")) continue;
+      const entry = source[key];
+      if (entry === void 0) continue;
+      out[key] = canonicalValue(entry, false);
+    }
+    return out;
+  }
+  return value;
+}
+function canonicalA2aPayload(env2) {
+  return encoder.encode(JSON.stringify(canonicalValue(env2, true)));
+}
+function recipientOf(env2) {
+  if (env2 === null || typeof env2 !== "object" || Array.isArray(env2)) {
+    return { ok: false, reason: "envelope is not an object" };
+  }
+  const to = env2.to;
+  if (to === void 0 || to === null || to === "") {
+    return { ok: false, reason: "envelope has no to recipient" };
+  }
+  if (typeof to !== "string" || !U_FORM.test(to)) {
+    return { ok: false, reason: "to is not a U-form nkey" };
+  }
+  return { ok: true, to };
+}
+function assertA2aRecipient(env2, selfNkey) {
+  const recipient = recipientOf(env2);
+  if (!recipient.ok) return recipient;
+  if (recipient.to !== selfNkey) {
+    return { ok: false, reason: "envelope is addressed to another agent" };
+  }
+  return { ok: true };
+}
+function verifyA2aEnvelope(env2) {
+  if (env2 === null || typeof env2 !== "object" || Array.isArray(env2)) {
+    return { ok: false, reason: "envelope is not an object" };
+  }
+  const request = env2;
+  if (request.type !== "a2a_request") {
+    return { ok: false, reason: "envelope is not an a2a_request" };
+  }
+  const recipient = recipientOf(request);
+  if (!recipient.ok) return recipient;
+  const from = request.from;
+  if (from === null || typeof from !== "object" || Array.isArray(from)) {
+    return { ok: false, reason: "envelope has no from object" };
+  }
+  const nkey = from.nkey;
+  if (typeof nkey !== "string" || nkey.length === 0) {
+    return { ok: false, reason: "envelope has no from.nkey" };
+  }
+  if (typeof request.id !== "string" || request.id.length === 0) {
+    return { ok: false, reason: "envelope has no id" };
+  }
+  if (typeof request.prompt !== "string" || typeof request.ts !== "string") {
+    return { ok: false, reason: "envelope is not a valid a2a_request" };
+  }
+  if (request.sigAlg !== A2A_SIG_ALG) {
+    return { ok: false, reason: "unsupported sigAlg" };
+  }
+  const sig = request.sig;
+  if (typeof sig !== "string" || sig.length === 0) {
+    return { ok: false, reason: "missing sig" };
+  }
+  if (!BASE64URL.test(sig)) {
+    return { ok: false, reason: "sig is not base64url" };
+  }
+  const signature = Buffer.from(sig, "base64url");
+  if (signature.length !== SIGNATURE_BYTES) {
+    return { ok: false, reason: "sig is not a 64-byte ed25519 signature" };
+  }
+  try {
+    const verified = import_nats_core2.nkeys.fromPublic(nkey).verify(canonicalA2aPayload(request), signature);
+    if (!verified) return { ok: false, reason: "signature does not verify" };
+  } catch {
+    return { ok: false, reason: "signature does not verify" };
+  }
+  return { ok: true, nkey };
 }
 
 // src/net/a2a.ts
@@ -31493,6 +31752,11 @@ function subA2A(nc, identity, handler, seen) {
             type: "a2a_response",
             // Echo the request id when known (correlation convention).
             id: req.id || replyId.messageId,
+            // F3a: EVERY auto-response names the RESPONDER — from.nkey is the
+            // identity this subscription was constructed with, never the
+            // request's claimed sender. The frame stays unsigned (no
+            // sig/sigAlg): a requester binds from.nkey to the target nkey it
+            // addressed and discards a mismatch.
             from: { nkey: identity.nkey, name: identity.nonce, sessionId: identity.nonce },
             text: `received (auto-reply from ${identity.nonce})`,
             conversationId: conversation.conversationId,
@@ -31517,10 +31781,12 @@ function a2aSend(nc, targetNkey, prompt, from, replySubject, conversationId, opt
   const payload = {
     type: "a2a_request",
     id: opts.messageId ?? uuidv7(),
+    to: targetNkey,
     prompt,
     from: {
       nkey: from.nkey,
       name: from.nonce,
+      ...from.owner !== void 0 ? { owner: from.owner } : {},
       sessionId: opts.sessionId ?? from.sessionId ?? from.nonce
     },
     a2a: {
@@ -31528,17 +31794,24 @@ function a2aSend(nc, targetNkey, prompt, from, replySubject, conversationId, opt
       conversationId: convId,
       replySubject,
       seq: opts.seq ?? nextSeq(convId),
+      ...from.owner !== void 0 ? { fromOwner: from.owner } : {},
+      fromName: from.nonce,
       ...parent ? { inReplyTo: parent, parentMessageId: parent } : {}
     },
     ts: (/* @__PURE__ */ new Date()).toISOString()
   };
-  t.publish(subject, enc2.encode(JSON.stringify(payload)));
-  return payload;
+  const signed = opts.signer ? {
+    ...payload,
+    sig: Buffer.from(opts.signer(canonicalA2aPayload(payload))).toString("base64url"),
+    sigAlg: A2A_SIG_ALG
+  } : payload;
+  t.publish(subject, enc2.encode(JSON.stringify(signed)));
+  return signed;
 }
 function a2aSendLocal(nc, targetNkey, prompt, self2, replySubject, conversationId, opts = {}) {
   return a2aSend(nc, targetNkey, prompt, self2, replySubject, conversationId, opts);
 }
-var encoder = new TextEncoder();
+var encoder2 = new TextEncoder();
 var decoder = new TextDecoder();
 function decodeA2aMessage(data, reply) {
   const raw = decoder.decode(data);
@@ -31559,10 +31832,14 @@ var import_kv = __toESM(require_mod5(), 1);
 var decoder2 = new TextDecoder();
 
 // src/agent/lifecycle.ts
-async function connectViaNKey(natsUrl, rawSeed, name) {
+function normalizeNKeySeed(seed) {
+  if (seed.byteLength === 32) return import_codec2.Codec.encodeSeed(import_nkeys7.Prefix.User, seed);
+  return seed;
+}
+async function connectViaNKey(natsUrl, seed, name, hooks) {
   const opts = {
     servers: [natsUrl],
-    authenticator: (0, import_transport_node3.nkeyAuthenticator)(rawSeed),
+    authenticator: (0, import_transport_node3.nkeyAuthenticator)(normalizeNKeySeed(seed)),
     timeout: 1e4,
     // Never give up on reconnect (library default is 10): a network flap must
     // not strand a running agent. A revoked credential still error-closes the
@@ -31572,9 +31849,13 @@ async function connectViaNKey(natsUrl, rawSeed, name) {
     pingInterval: 1e4
   };
   if (name) opts.name = name;
-  const conn = await (isWebsocketUrl(natsUrl) ? (0, import_nats_core3.wsconnect)(opts) : (0, import_transport_node3.connect)(opts));
+  const conn = await (isWebsocketUrl(natsUrl) ? (0, import_nats_core4.wsconnect)(opts) : (0, import_transport_node3.connect)(opts));
   void conn.closed().then((err2) => {
     if (err2) {
+      if (hooks?.onUnexpectedClose) {
+        hooks.onUnexpectedClose(err2);
+        return;
+      }
       console.error(
         `[${name ?? "nats"}] NATS connection closed unexpectedly: ${err2.message}`
       );
@@ -31644,7 +31925,7 @@ async function connectViaJWT(natsUrl, tokenProvider, seed, name, hooks) {
     pingInterval: 1e4
   };
   if (name) opts.name = name;
-  const conn = isWebsocketUrl(natsUrl) ? await (0, import_nats_core3.wsconnect)(opts) : await (0, import_transport_node3.connect)(opts);
+  const conn = isWebsocketUrl(natsUrl) ? await (0, import_nats_core4.wsconnect)(opts) : await (0, import_transport_node3.connect)(opts);
   void conn.closed().then((err2) => {
     if (err2) {
       if (hooks?.onUnexpectedClose) {
@@ -31665,8 +31946,8 @@ import { readFileSync as readFileSync9 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join8 } from "node:path";
 var import_transport_node4 = __toESM(require_transport_node(), 1);
-var import_nkeys6 = __toESM(require_mod(), 1);
-var import_codec = __toESM(require_codec(), 1);
+var import_nkeys8 = __toESM(require_mod(), 1);
+var import_codec3 = __toESM(require_codec(), 1);
 var b64urlJson = (segment3) => {
   try {
     return JSON.parse(Buffer.from(segment3.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString());
@@ -31697,7 +31978,7 @@ function canonicalPeerKey(peer) {
   if (/^[A-Za-z0-9_-]{43}$/.test(peer)) {
     const raw = Buffer.from(peer, "base64url");
     if (raw.length === 32 && raw.toString("base64url") === peer) {
-      return new TextDecoder().decode(import_codec.Codec.encode(import_nkeys6.Prefix.User, new Uint8Array(raw)));
+      return new TextDecoder().decode(import_codec3.Codec.encode(import_nkeys8.Prefix.User, new Uint8Array(raw)));
     }
   }
   throw new VclawError(
@@ -31711,13 +31992,33 @@ function dmSubject(tenant, peer) {
 function ownMailbox(tenant, self2) {
   return `tenant.${tenant}.a2a.${self2}.>`;
 }
+function safeErrorText(e) {
+  if (typeof e === "string") return e;
+  try {
+    if (e instanceof Error && typeof e.message === "string") return e.message;
+  } catch {
+  }
+  try {
+    const json = JSON.stringify(e);
+    if (typeof json === "string" && json !== "") return json;
+  } catch {
+  }
+  try {
+    return Object.prototype.toString.call(e);
+  } catch {
+    return "unknown error";
+  }
+}
 function classifyFabricError(e) {
-  if (e instanceof VclawError) return e;
-  const message = e instanceof Error ? e.message : String(e);
+  try {
+    if (e instanceof VclawError) return e;
+  } catch {
+  }
+  const message = safeErrorText(e);
   if (/agent_not_claimed|not claimed|already issued/i.test(message)) {
     return new VclawError(4, `identity not ready \u2014 the claim is not approved yet (${message})`);
   }
-  return new VclawError(3, message);
+  return new VclawError(3, message || "unknown fabric error");
 }
 function isBrokerRefusal(e) {
   const name = e instanceof Error ? e.name : "";
@@ -31791,6 +32092,8 @@ function resolveLocalToken(cfg, configDir) {
 async function openFabric() {
   const creds = await loadCredentials();
   if (!creds?.public_key || !creds?.seed) throw new VclawError(4, "no identity on this host \u2014 run `vclaw-agent vclaw signup` first");
+  const signingKey2 = (0, import_nkeys8.fromSeed)(new TextEncoder().encode(creds.seed));
+  const signer = (payload) => signingKey2.sign(payload);
   const cfg = loadConfig();
   const vgate = resolvedVgateUrl();
   const server = resolvedFabricServer();
@@ -31823,6 +32126,7 @@ async function openFabric() {
       nc: nc2,
       // No JWT exists on this path — "" is honest, never a forged token.
       jwt: "",
+      signer,
       close: async () => void await nc2.close().catch(() => void 0)
     };
   }
@@ -31849,11 +32153,18 @@ async function openFabric() {
       `cannot reach the fabric at ${redactUrl(server)}: ${redactDetail(e instanceof Error ? e.message : String(e))}`
     );
   }
-  return { ...scope, tenant: scope.tenant, nc, jwt, close: async () => void await nc.close().catch(() => void 0) };
+  return {
+    ...scope,
+    tenant: scope.tenant,
+    nc,
+    jwt,
+    signer,
+    close: async () => void await nc.close().catch(() => void 0)
+  };
 }
 
 // src/vclaw/human-auth.ts
-import { createHash as createHash5, createPublicKey, randomBytes as randomBytes2, timingSafeEqual, verify as verify2 } from "node:crypto";
+import { createHash as createHash5, createPublicKey, randomBytes as randomBytes3, timingSafeEqual, verify as verify2 } from "node:crypto";
 import { createServer } from "node:net";
 var OIDC_ISSUER = "https://auth.vclawhub.com";
 var OIDC_ISSUER_FALLBACK = `${OIDC_ISSUER}/oauth2`;
@@ -31944,10 +32255,10 @@ var ReauthRequiredError = class extends HumanAuthError {
   }
 };
 async function beginHumanSignIn() {
-  const verifier = randomBytes2(32).toString("base64url");
+  const verifier = randomBytes3(32).toString("base64url");
   const challenge = createHash5("sha256").update(verifier).digest("base64url");
-  const state = randomBytes2(32).toString("base64url");
-  const nonce = randomBytes2(32).toString("base64url");
+  const state = randomBytes3(32).toString("base64url");
+  const nonce = randomBytes3(32).toString("base64url");
   const port = signinPort();
   const redirectUri = `http://localhost:${port}/callback`;
   const clientId = signinClientId();
@@ -32828,6 +33139,26 @@ async function signupVerb(ctx) {
       exit: 0
     };
   }
+  if (started.claimUrl.trim() === "") {
+    const data = { ...started };
+    delete data.claimUrl;
+    const reason = "the server returned no claim URL/challenge \u2014 identity is not ready to approve";
+    return {
+      state: "unavailable",
+      data,
+      text: [
+        `vclaw signup \u2014 no claim link for ${started.name}`,
+        kv([
+          ["nkey", started.nkey],
+          ["session", started.sessionId]
+        ]),
+        "",
+        reason
+      ].join("\n"),
+      exit: 4,
+      reason
+    };
+  }
   const words = [
     `vclaw signup \u2014 claim link for ${started.name}`,
     kv([
@@ -33095,6 +33426,242 @@ async function upVerb(ctx) {
 
 // src/vclaw/verbs/send.ts
 import { createHash as createHash6, randomUUID as randomUUID2 } from "node:crypto";
+
+// src/vclaw/membership-kv.ts
+var import_kv2 = __toESM(require_mod5(), 1);
+var ROSTER_KV_BUCKET2 = "A2A_ROSTER";
+var ROSTER_KV_STREAM = `KV_${ROSTER_KV_BUCKET2}`;
+var ROSTER_KV_OPEN_TIMEOUT_MS = 600;
+var ROSTER_KV_OPEN_ATTEMPTS = 3;
+var ROSTER_KV_OPEN_RETRY_DELAY_MS = 300;
+var ROSTER_KV_OPEN_BUDGET_MS = ROSTER_KV_OPEN_ATTEMPTS * ROSTER_KV_OPEN_TIMEOUT_MS + (ROSTER_KV_OPEN_ATTEMPTS - 1) * ROSTER_KV_OPEN_RETRY_DELAY_MS;
+function isDefinitiveBucketFailure(error) {
+  const fault = error;
+  const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
+  return fault?.name === "StreamNotFoundError" || fault?.code === 404 || /stream\s+not\s+found/i.test(text);
+}
+function rosterBucketUnavailable(cause) {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new Error(
+    `A2A_ROSTER bucket unavailable (pi-a2a 0.6.0+ owns it) \u2014 jetstream is not enabled or the bucket stream ${ROSTER_KV_STREAM} is missing: ${detail}`
+  );
+}
+function delayMs(ms) {
+  return new Promise((resolve3) => {
+    const timer = setTimeout(resolve3, ms);
+    timer.unref?.();
+  });
+}
+function withAttemptTimeout(work, timeoutMs) {
+  return new Promise((resolve3, reject) => {
+    const timer = setTimeout(() => reject(new Error(`roster-KV open timed out after ${timeoutMs} ms`)), timeoutMs);
+    timer.unref?.();
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve3(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+async function boundedRosterOpen(open4) {
+  let last;
+  for (let attempt = 1; attempt <= ROSTER_KV_OPEN_ATTEMPTS; attempt++) {
+    try {
+      return await withAttemptTimeout(open4(), ROSTER_KV_OPEN_TIMEOUT_MS);
+    } catch (error) {
+      last = error;
+      if (isDefinitiveBucketFailure(error)) break;
+      if (attempt < ROSTER_KV_OPEN_ATTEMPTS) await delayMs(ROSTER_KV_OPEN_RETRY_DELAY_MS);
+    }
+  }
+  throw rosterBucketUnavailable(last);
+}
+async function openRosterBucket(nc, deps = {}) {
+  return boundedRosterOpen(async () => {
+    const bucket = deps.openBucket ? await deps.openBucket() : await new import_kv2.Kvm(nc).open(ROSTER_KV_BUCKET2);
+    await bucket.status();
+    return bucket;
+  });
+}
+
+// src/net/roster-identity.ts
+var decoder3 = new TextDecoder();
+var NKEY_PATTERN = /^U[A-Z2-7]{55}$/;
+function rosterSegment(value) {
+  return value.replace(/[.*>\s]/g, "_");
+}
+function isNkey(value) {
+  return typeof value === "string" && NKEY_PATTERN.test(value);
+}
+function nkeyFromRosterRow(row) {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) return null;
+  const record = row;
+  for (const field of ["nkey", "public_key", "identityPub", "nkey_pub"]) {
+    const value = record[field];
+    if (isNkey(value)) return value;
+  }
+  return null;
+}
+async function openRosterKv(nc, deps = {}) {
+  const bucket = await openRosterBucket(nc, deps.openBucket ? { openBucket: deps.openBucket } : {});
+  const backing = bucket;
+  return {
+    get: async (key) => {
+      const entry = typeof backing.get === "function" ? await backing.get(key) : null;
+      if (entry === null) return null;
+      return entry.value && entry.value.length > 0 ? { value: entry.value } : null;
+    },
+    keys: async (filter) => {
+      const iterable = await backing.keys(filter);
+      const keys = [];
+      for await (const key of iterable) keys.push(key);
+      return keys;
+    }
+  };
+}
+var ROW_CLASSES = [
+  // Agent row: roster.<ns>.<fabric>.<owner>.<name>  (identityPub = the NKey)
+  { kind: "roster", rowKind: "agent", ownerAt: 3, nameAt: 4 },
+  // Membership row: room.<ns>.<fabric>.<roomId>.<owner>.<name>  (nkey = the NKey)
+  { kind: "room", rowKind: "room", ownerAt: 4, nameAt: 5 }
+];
+function rowCoordinates(parts, rowClass) {
+  if (parts.length !== rowClass.nameAt + 1) return null;
+  if (parts[0] !== rowClass.kind) return null;
+  for (const part of parts) {
+    if (part.length === 0 || /[\s*>]/.test(part)) return null;
+  }
+  return {
+    ns: parts[1],
+    fabric: parts[2],
+    owner: parts[rowClass.ownerAt],
+    name: parts[rowClass.nameAt]
+  };
+}
+function parseRow(value) {
+  try {
+    return JSON.parse(decoder3.decode(value));
+  } catch {
+    return void 0;
+  }
+}
+function classifyRowKey(key) {
+  const parts = key.split(".");
+  for (const rowClass of ROW_CLASSES) {
+    const coordinates = rowCoordinates(parts, rowClass);
+    if (coordinates !== null) return { coordinates, rowKind: rowClass.rowKind };
+  }
+  return null;
+}
+var DEFAULT_SCAN_MAX_ROWS = 2048;
+var DEFAULT_SCAN_DEADLINE_MS = 1500;
+function scanBound(value, fallback) {
+  if (value === void 0) return fallback;
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return Math.floor(value);
+}
+function sortRows(rows2) {
+  return rows2.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+}
+async function listRosterRows(kv3, options = {}) {
+  const maxRows = scanBound(options.maxRows, DEFAULT_SCAN_MAX_ROWS);
+  const deadline = Date.now() + scanBound(options.deadlineMs, DEFAULT_SCAN_DEADLINE_MS);
+  const rows2 = [];
+  let keys;
+  try {
+    keys = await kv3.keys();
+  } catch {
+    return { rows: [], truncated: true };
+  }
+  try {
+    for await (const key of keys) {
+      if (rows2.length >= maxRows || Date.now() >= deadline) {
+        return { rows: sortRows(rows2), truncated: true };
+      }
+      const classified = classifyRowKey(key);
+      if (classified === null) continue;
+      const entry = await kv3.get(key);
+      if (entry === null || entry.value.length === 0) continue;
+      const row = parseRow(entry.value);
+      if (row === void 0) continue;
+      const nkey = nkeyFromRosterRow(row);
+      if (nkey === null) continue;
+      rows2.push({ key, ...classified.coordinates, kind: classified.rowKind, nkey, row });
+    }
+  } catch {
+    return { rows: sortRows(rows2), truncated: true };
+  }
+  return { rows: sortRows(rows2), truncated: false };
+}
+var DEFAULT_CANDIDATE_SCAN_MAX_KEYS = 5e5;
+var DEFAULT_CANDIDATE_SCAN_DEADLINE_MS = 1e4;
+async function resolveRosterNkeyAny(kv3, owner, name, options = {}) {
+  if (!owner || !name) return null;
+  const maxKeys = scanBound(options.maxKeys, DEFAULT_CANDIDATE_SCAN_MAX_KEYS);
+  const deadline = Date.now() + scanBound(options.deadlineMs, DEFAULT_CANDIDATE_SCAN_DEADLINE_MS);
+  let keys;
+  try {
+    keys = await kv3.keys();
+  } catch {
+    return null;
+  }
+  const nkeys7 = /* @__PURE__ */ new Set();
+  let examined = 0;
+  try {
+    for await (const key of keys) {
+      if (examined >= maxKeys || Date.now() >= deadline) return null;
+      examined += 1;
+      const classified = classifyRowKey(key);
+      if (classified === null) continue;
+      const { coordinates } = classified;
+      if (coordinates.owner !== owner || coordinates.name !== name) continue;
+      const entry = await kv3.get(key);
+      if (entry === null || entry.value.length === 0) continue;
+      const row = parseRow(entry.value);
+      if (row === void 0) continue;
+      const nkey = nkeyFromRosterRow(row);
+      if (nkey === null) continue;
+      nkeys7.add(nkey);
+      if (nkeys7.size > 1) return null;
+    }
+  } catch {
+    return null;
+  }
+  if (nkeys7.size !== 1) return null;
+  return [...nkeys7][0] ?? null;
+}
+async function resolveSelfPeer(nc, nkey, deps = {}) {
+  if (!isNkey(nkey)) return null;
+  let kv3;
+  try {
+    kv3 = await openRosterKv(nc, deps);
+  } catch {
+    return null;
+  }
+  const { rows: rows2, truncated } = await listRosterRows(kv3);
+  if (truncated) return null;
+  let agent = null;
+  let membership = null;
+  for (const row of rows2) {
+    if (row.nkey !== nkey) continue;
+    if (row.kind === "agent") {
+      if (agent === null) agent = row;
+    } else if (membership === null) {
+      membership = row;
+    }
+  }
+  const chosen = agent ?? membership;
+  if (chosen === null) return null;
+  return { owner: chosen.owner, name: chosen.name, ns: chosen.ns, fabric: chosen.fabric };
+}
+
+// src/vclaw/verbs/send.ts
+var NO_ROSTER_ROW = "no A2A_ROSTER row for this nkey \u2014 enroll/claim first";
 function assertPeerToken(peer) {
   return canonicalPeerKey(peer);
 }
@@ -33140,6 +33707,15 @@ async function checkRecipient(peer, fetchImpl = globalThis.fetch) {
   }
   return body.claimed ? { state: "claimed" } : { state: "unclaimed" };
 }
+async function resolveSiteSelfPeer(nkey) {
+  let siteNc;
+  try {
+    siteNc = await openSiteFabric();
+    return await resolveSelfPeer(siteNc, nkey);
+  } finally {
+    if (siteNc !== void 0) await siteNc.close().catch(() => void 0);
+  }
+}
 async function sendVerb(ctx) {
   const [peer, ...rest] = ctx.args;
   const text = rest.join(" ").trim();
@@ -33164,19 +33740,42 @@ async function sendVerb(ctx) {
   if (recipientCheck && recipientCheck.state === "unverified") recipientWarning = recipientCheck.detail;
   const f = await openFabric();
   try {
+    const self2 = await resolveSiteSelfPeer(f.self).catch((e) => {
+      throw classifyFabricError(e);
+    });
+    if (self2 === null) throw new VclawError(4, NO_ROSTER_ROW);
     const subject = dmSubject(f.tenant, to);
+    const replySubject = `${ownMailbox(f.tenant, f.self).slice(0, -1)}reply`;
     const id = requestedId ?? randomUUID2();
     const ts = (/* @__PURE__ */ new Date()).toISOString();
     const conversationId = randomUUID2();
     const envelope = {
       type: "a2a_request",
       id,
+      to,
       prompt: text,
-      from: { nkey: f.self, name: f.self.slice(0, 8) },
-      a2a: { intent: "request", conversationId },
+      from: {
+        nkey: f.self,
+        name: self2.name,
+        owner: self2.owner,
+        sessionId: self2.name
+      },
+      a2a: {
+        intent: "request",
+        conversationId,
+        seq: nextSeq(conversationId),
+        replySubject,
+        fromOwner: self2.owner,
+        fromName: self2.name
+      },
       ts
     };
-    const bytes = new TextEncoder().encode(JSON.stringify(envelope));
+    const signed = {
+      ...envelope,
+      sig: Buffer.from(f.signer(canonicalA2aPayload(envelope))).toString("base64url"),
+      sigAlg: A2A_SIG_ALG
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(signed));
     const digest = createHash6("sha256").update(bytes).digest("hex");
     const statusFeed = f.nc.status();
     const statusIter = statusFeed[Symbol.asyncIterator]();
@@ -34761,7 +35360,7 @@ function presenceRowSignature(rows2) {
 }
 
 // src/arc/sign.ts
-var import_nats_core4 = __toESM(require_mod4(), 1);
+var import_nats_core5 = __toESM(require_mod4(), 1);
 function escapeField(value) {
   return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
@@ -34771,13 +35370,13 @@ function canonicalFrameBytes(frame) {
 }
 function publicKeyFromSeed(seed) {
   try {
-    return import_nats_core4.nkeys.fromSeed(new TextEncoder().encode(seed)).getPublicKey();
+    return import_nats_core5.nkeys.fromSeed(new TextEncoder().encode(seed)).getPublicKey();
   } catch {
     return void 0;
   }
 }
 function signFrame(frame, seed) {
-  const pair = import_nats_core4.nkeys.fromSeed(new TextEncoder().encode(seed));
+  const pair = import_nats_core5.nkeys.fromSeed(new TextEncoder().encode(seed));
   return Buffer.from(pair.sign(canonicalFrameBytes(frame))).toString("base64");
 }
 function verifyFrameSignature(frame, publicKey) {
@@ -34785,7 +35384,7 @@ function verifyFrameSignature(frame, publicKey) {
   try {
     const signature = Buffer.from(frame.sig, "base64");
     if (signature.length === 0) return false;
-    return import_nats_core4.nkeys.fromPublic(publicKey).verify(canonicalFrameBytes(frame), signature);
+    return import_nats_core5.nkeys.fromPublic(publicKey).verify(canonicalFrameBytes(frame), signature);
   } catch {
     return false;
   }
@@ -34960,37 +35559,37 @@ var validateShareInput = validateShareAnnotation;
 
 // src/arc/wire.ts
 var import_jetstream = __toESM(require_mod6(), 1);
-var import_nats_core5 = __toESM(require_mod4(), 1);
-var import_kv3 = __toESM(require_mod5(), 1);
+var import_nats_core6 = __toESM(require_mod4(), 1);
+var import_kv4 = __toESM(require_mod5(), 1);
 var import_transport_node5 = __toESM(require_transport_node(), 1);
 import { randomUUID as randomUUID3 } from "node:crypto";
 
 // src/arc/membership-kv.ts
-var import_kv2 = __toESM(require_mod5(), 1);
-var ROSTER_KV_BUCKET2 = "A2A_ROSTER";
-var ROSTER_KV_STREAM = `KV_${ROSTER_KV_BUCKET2}`;
-var ROSTER_KV_OPEN_TIMEOUT_MS = 600;
-var ROSTER_KV_OPEN_ATTEMPTS = 3;
-var ROSTER_KV_OPEN_RETRY_DELAY_MS = 300;
-var ROSTER_KV_OPEN_BUDGET_MS = ROSTER_KV_OPEN_ATTEMPTS * ROSTER_KV_OPEN_TIMEOUT_MS + (ROSTER_KV_OPEN_ATTEMPTS - 1) * ROSTER_KV_OPEN_RETRY_DELAY_MS;
-function isDefinitiveBucketFailure(error) {
+var import_kv3 = __toESM(require_mod5(), 1);
+var ROSTER_KV_BUCKET3 = "A2A_ROSTER";
+var ROSTER_KV_STREAM2 = `KV_${ROSTER_KV_BUCKET3}`;
+var ROSTER_KV_OPEN_TIMEOUT_MS2 = 600;
+var ROSTER_KV_OPEN_ATTEMPTS2 = 3;
+var ROSTER_KV_OPEN_RETRY_DELAY_MS2 = 300;
+var ROSTER_KV_OPEN_BUDGET_MS2 = ROSTER_KV_OPEN_ATTEMPTS2 * ROSTER_KV_OPEN_TIMEOUT_MS2 + (ROSTER_KV_OPEN_ATTEMPTS2 - 1) * ROSTER_KV_OPEN_RETRY_DELAY_MS2;
+function isDefinitiveBucketFailure2(error) {
   const fault = error;
   const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
   return fault?.name === "StreamNotFoundError" || fault?.code === 404 || /stream\s+not\s+found/i.test(text);
 }
-function rosterBucketUnavailable(cause) {
+function rosterBucketUnavailable2(cause) {
   const detail = cause instanceof Error ? cause.message : String(cause);
   return new Error(
-    `A2A_ROSTER bucket unavailable (pi-a2a 0.6.0+ owns it) \u2014 jetstream is not enabled or the bucket stream ${ROSTER_KV_STREAM} is missing: ${detail}`
+    `A2A_ROSTER bucket unavailable (pi-a2a 0.6.0+ owns it) \u2014 jetstream is not enabled or the bucket stream ${ROSTER_KV_STREAM2} is missing: ${detail}`
   );
 }
-function delayMs(ms) {
+function delayMs2(ms) {
   return new Promise((resolve3) => {
     const timer = setTimeout(resolve3, ms);
     timer.unref?.();
   });
 }
-function withAttemptTimeout(work, timeoutMs) {
+function withAttemptTimeout2(work, timeoutMs) {
   return new Promise((resolve3, reject) => {
     const timer = setTimeout(() => reject(new Error(`roster-KV open timed out after ${timeoutMs} ms`)), timeoutMs);
     timer.unref?.();
@@ -35006,18 +35605,18 @@ function withAttemptTimeout(work, timeoutMs) {
     );
   });
 }
-async function boundedRosterOpen(open4) {
+async function boundedRosterOpen2(open4) {
   let last;
-  for (let attempt = 1; attempt <= ROSTER_KV_OPEN_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= ROSTER_KV_OPEN_ATTEMPTS2; attempt++) {
     try {
-      return await withAttemptTimeout(open4(), ROSTER_KV_OPEN_TIMEOUT_MS);
+      return await withAttemptTimeout2(open4(), ROSTER_KV_OPEN_TIMEOUT_MS2);
     } catch (error) {
       last = error;
-      if (isDefinitiveBucketFailure(error)) break;
-      if (attempt < ROSTER_KV_OPEN_ATTEMPTS) await delayMs(ROSTER_KV_OPEN_RETRY_DELAY_MS);
+      if (isDefinitiveBucketFailure2(error)) break;
+      if (attempt < ROSTER_KV_OPEN_ATTEMPTS2) await delayMs2(ROSTER_KV_OPEN_RETRY_DELAY_MS2);
     }
   }
-  throw rosterBucketUnavailable(last);
+  throw rosterBucketUnavailable2(last);
 }
 function kvSegment(value) {
   const seg = value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
@@ -35130,8 +35729,8 @@ var RosterKvMembership = class {
   }
 };
 async function openRosterMembership(nc, opts, deps) {
-  const kv3 = await boundedRosterOpen(async () => {
-    const bucket = deps?.openBucket ? await deps.openBucket() : await new import_kv2.Kvm(nc).open(ROSTER_KV_BUCKET2);
+  const kv3 = await boundedRosterOpen2(async () => {
+    const bucket = deps?.openBucket ? await deps.openBucket() : await new import_kv3.Kvm(nc).open(ROSTER_KV_BUCKET3);
     await bucket.status();
     return bucket;
   });
@@ -35161,6 +35760,20 @@ function isDefinitiveConsumerFailure(error) {
   const fault = error;
   const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
   return fault?.name === "StreamNotFoundError" || fault?.code === 404 || /stream\s+not\s+found/i.test(text);
+}
+function isDefinitiveStreamNotFound(error) {
+  const fault = error;
+  if (fault?.name === "StreamNotFoundError") return true;
+  if (fault?.status === 404 || fault?.code === 404) return true;
+  if (fault?.code === 10059) return true;
+  const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
+  return /stream\s+not\s+found|no\s+stream\s+matches\s+subject/i.test(text);
+}
+function isDuplicateStreamError(error) {
+  const fault = error;
+  if (fault?.code === 10058) return true;
+  const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
+  return /stream\s+(?:name\s+)?already\s+(?:in\s+use|exists)|already\s+in\s+use/i.test(text);
 }
 function withCreateTimeout(work, timeoutMs) {
   return new Promise((resolve3, reject) => {
@@ -35221,13 +35834,13 @@ var NatsWire = class _NatsWire {
   }
   static async open(opts) {
     const { jwt, token, nkeySeed } = opts.credentials;
-    const auth = typeof jwt === "string" && jwt.length > 0 ? (0, import_nats_core5.jwtAuthenticator)(jwt, nkeySeed !== void 0 ? new TextEncoder().encode(nkeySeed) : void 0) : nkeySeed !== void 0 ? (0, import_nats_core5.nkeyAuthenticator)(new TextEncoder().encode(nkeySeed)) : void 0;
+    const auth = typeof jwt === "string" && jwt.length > 0 ? (0, import_nats_core6.jwtAuthenticator)(jwt, nkeySeed !== void 0 ? new TextEncoder().encode(nkeySeed) : void 0) : nkeySeed !== void 0 ? (0, import_nats_core6.nkeyAuthenticator)(new TextEncoder().encode(nkeySeed)) : void 0;
     const connOpts = {
       servers: opts.url,
       ...auth ? { authenticator: auth } : { token },
       name: opts.name ?? "arc-client"
     };
-    const nc = await (/^wss?:\/\//i.test(opts.url.trim()) ? (0, import_nats_core5.wsconnect)(connOpts) : (0, import_transport_node5.connect)(connOpts));
+    const nc = await (/^wss?:\/\//i.test(opts.url.trim()) ? (0, import_nats_core6.wsconnect)(connOpts) : (0, import_transport_node5.connect)(connOpts));
     const jsm = await (0, import_jetstream.jetstreamManager)(nc);
     return new _NatsWire(nc, jsm);
   }
@@ -35240,7 +35853,13 @@ var NatsWire = class _NatsWire {
       await this.jsm.streams.info(name);
       await this.jsm.streams.update(name, config);
     } catch {
-      await this.jsm.streams.add(config);
+      try {
+        await this.jsm.streams.add(config);
+      } catch (addError) {
+        if (!isDuplicateStreamError(addError)) throw addError;
+        await this.jsm.streams.info(name);
+        await this.jsm.streams.update(name, config);
+      }
     }
     const verified = await this.jsm.streams.info(name);
     const applied = new Set(verified.config.subjects ?? []);
@@ -35253,8 +35872,9 @@ var NatsWire = class _NatsWire {
     let info;
     try {
       info = await this.jsm.streams.info(name);
-    } catch {
-      return void 0;
+    } catch (error) {
+      if (isDefinitiveStreamNotFound(error)) return void 0;
+      throw error;
     }
     return {
       firstSeq: info.state.first_seq,
@@ -35307,7 +35927,7 @@ var NatsWire = class _NatsWire {
   async kvPut(bucket, key, data, opts) {
     let opening = this.kvBuckets.get(bucket);
     if (!opening) {
-      opening = new import_kv3.Kvm(this.nc).create(bucket, {
+      opening = new import_kv4.Kvm(this.nc).create(bucket, {
         ...opts?.ttlMs !== void 0 ? { ttl: opts.ttlMs } : {},
         ...opts?.history !== void 0 ? { history: opts.history } : {}
       }).catch((error) => {
@@ -36137,7 +36757,7 @@ function createArcClient(options) {
 }
 
 // src/arc/ergo.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -36204,7 +36824,7 @@ function connectArcIrc(options) {
   }
   const url = options.url ?? DEFAULT_ARC_IRC_URL;
   const origin = options.origin ?? DEFAULT_ARC_IRC_ORIGIN;
-  const nick = options.nick?.trim() || `vclaw-${randomBytes3(4).toString("hex")}`;
+  const nick = options.nick?.trim() || `vclaw-${randomBytes4(4).toString("hex")}`;
   const timeoutMs = Math.max(1e3, options.timeoutMs ?? 1e4);
   return new Promise((resolve3, reject) => {
     const socket = new wrapper_default(url, { headers: { Origin: origin } });
@@ -36353,6 +36973,9 @@ function connectArcIrc(options) {
   });
 }
 
+// src/arc/ircv3.ts
+import { randomBytes as randomBytes5 } from "node:crypto";
+
 // src/vclaw/room-client.ts
 var EXIT_DEPENDENCY = 3;
 function isLoopbackSiteUrl(url) {
@@ -36439,11 +37062,15 @@ async function openRoomWire(rooms, identity, credentials, credentialSource) {
 function hasAuthorRole(identity, room) {
   return roleOf(loadMintedRoles(), `${identity.owner}/${identity.name}`, room) === "author";
 }
+function isArcClientErrorLike(e) {
+  if (!(e instanceof Error) || e.name !== "ArcClientError") return false;
+  return "code" in e && typeof e.code === "string";
+}
 function classifyRoomError(e, prefix) {
   if (e instanceof VclawError) return e;
-  if (e instanceof ArcClientError) {
+  if (e instanceof ArcClientError || isArcClientErrorLike(e)) {
     const refusal = fromArcError(e);
-    return new VclawError(refusal.exit ?? EXIT_DEPENDENCY, refusalLine(refusal), refusal);
+    return new VclawError(refusal.exit ?? EXIT_DEPENDENCY, `${prefix} \u2014 ${refusalLine(refusal)}`, refusal);
   }
   return new VclawError(EXIT_DEPENDENCY, `${prefix} \u2014 ${e instanceof Error ? e.message : String(e)}`);
 }
@@ -36684,7 +37311,7 @@ async function registerPublishedPaths(files) {
 }
 
 // src/kb/agent-card.ts
-var import_nats_core6 = __toESM(require_mod4(), 1);
+var import_nats_core7 = __toESM(require_mod4(), 1);
 var AGENT_CARD_BUCKET = "AGENT_CARDS";
 var AGENT_CARD_KEY_PREFIX = "cards.";
 var AGENT_CARD_TTL_SECONDS = 45;
@@ -36704,7 +37331,7 @@ function canonicalCard(card) {
   return new TextEncoder().encode(JSON.stringify(deepSortKeys(unsigned)));
 }
 function rawSeedFromNkey(seed) {
-  return import_nats_core6.nkeys.fromSeed(new TextEncoder().encode(seed)).getRawSeed();
+  return import_nats_core7.nkeys.fromSeed(new TextEncoder().encode(seed)).getRawSeed();
 }
 var SPKI_ED25519_PREFIX = Uint8Array.from([
   48,
@@ -37326,167 +37953,10 @@ async function historyVerb(ctx) {
 }
 
 // src/vclaw/verbs/dm.ts
-var USAGE = "usage: vclaw dm <target-nkey> <prompt\u2026> [--timeout <seconds>] [--no-wait] [--json]";
-var DEFAULT_TIMEOUT_SECONDS = 120;
-var MIN_TIMEOUT_SECONDS = 1;
-var MAX_TIMEOUT_SECONDS = 300;
-function parseTimeoutSeconds(flag) {
-  if (flag === void 0) return DEFAULT_TIMEOUT_SECONDS;
-  const raw = typeof flag === "string" ? flag.trim() : "";
-  if (!/^\d+$/.test(raw)) {
-    throw new VclawError(
-      2,
-      `dm: --timeout expects an integer number of seconds ${MIN_TIMEOUT_SECONDS}..${MAX_TIMEOUT_SECONDS}` + (flag === true ? " (got no value)" : ` (got "${String(flag)}")`)
-    );
-  }
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < MIN_TIMEOUT_SECONDS || n > MAX_TIMEOUT_SECONDS) {
-    throw new VclawError(
-      2,
-      `dm: --timeout must be an integer ${MIN_TIMEOUT_SECONDS}..${MAX_TIMEOUT_SECONDS} (got ${raw})`
-    );
-  }
-  return n;
-}
-function decodeReply(data) {
-  const raw = new TextDecoder().decode(data);
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.type === "a2a_response" && typeof parsed.text === "string") {
-      return { text: parsed.text, envelope: parsed };
-    }
-  } catch {
-  }
-  return { text: raw, envelope: null };
-}
-async function waitForReply(sub, timeoutMs) {
-  const iter = sub[Symbol.asyncIterator]();
-  let timer;
-  const deadline = new Promise((resolve3) => {
-    timer = setTimeout(() => resolve3(null), timeoutMs);
-  });
-  try {
-    return await Promise.race([
-      (async () => {
-        for (; ; ) {
-          const next = await iter.next();
-          if (next.done) return null;
-          return decodeReply(next.value.data);
-        }
-      })(),
-      deadline
-    ]);
-  } finally {
-    clearTimeout(timer);
-    try {
-      sub.unsubscribe();
-    } catch {
-    }
-    void iter.return?.(void 0)?.catch(() => {
-    });
-  }
-}
-async function dmVerb(ctx) {
-  const [targetArg, ...rest] = ctx.args;
-  const target = targetArg?.trim() ?? "";
-  const prompt = rest.join(" ").trim();
-  if (!target || prompt.length === 0) {
-    return { state: "unavailable", data: {}, text: USAGE, exit: 2 };
-  }
-  let timeoutSeconds;
-  try {
-    timeoutSeconds = parseTimeoutSeconds(ctx.flags.timeout);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    return { state: "unavailable", data: {}, text: `${message}
-${USAGE}`, exit: 2 };
-  }
-  const noWait = ctx.flags["no-wait"] === true;
-  const f = await openFabric();
-  try {
-    const subject = a2aTargetSubject(target);
-    const replySubject = `${a2aSubjectV2(f.self)}.reply`;
-    let sub;
-    let envelope;
-    try {
-      if (!noWait) sub = f.nc.subscribe(replySubject);
-      envelope = a2aSendLocal(
-        f.nc,
-        target,
-        prompt,
-        { nkey: f.self, nonce: f.self },
-        replySubject
-      );
-      await f.nc.flush();
-    } catch (e) {
-      throw classifyFabricError(e);
-    }
-    if (noWait || sub === void 0) {
-      return {
-        state: "ok",
-        data: {
-          to: target,
-          subject,
-          replySubject,
-          id: envelope.id,
-          conversationId: envelope.a2a?.conversationId,
-          delivery: "at-most-once",
-          waited: false
-        },
-        text: `vclaw dm \u2014 published ${envelope.id} to ${subject} (no-wait; reply not awaited)`,
-        exit: 0
-      };
-    }
-    const replySub = sub;
-    let reply;
-    try {
-      reply = await waitForReply(replySub, timeoutSeconds * 1e3);
-    } catch (e) {
-      throw classifyFabricError(e);
-    } finally {
-      replySub.unsubscribe();
-    }
-    if (reply === null) {
-      return {
-        state: "degraded",
-        data: {
-          to: target,
-          subject,
-          replySubject,
-          id: envelope.id,
-          conversationId: envelope.a2a?.conversationId,
-          delivery: "at-most-once",
-          waited: true,
-          timedOut: true,
-          timeoutSeconds
-        },
-        text: `vclaw dm \u2014 no reply within ${timeoutSeconds} s (published ${envelope.id} to ${subject})`,
-        exit: 3
-      };
-    }
-    return {
-      state: "ok",
-      data: {
-        to: target,
-        subject,
-        replySubject,
-        id: envelope.id,
-        conversationId: envelope.a2a?.conversationId,
-        delivery: "at-most-once",
-        waited: true,
-        reply: reply.text,
-        ...reply.envelope ? { replyEnvelope: reply.envelope } : {}
-      },
-      text: reply.text,
-      exit: 0
-    };
-  } finally {
-    await f.close();
-  }
-}
+import { randomUUID as randomUUID6 } from "node:crypto";
 
 // src/vclaw/verbs/chain.ts
-var import_kv4 = __toESM(require_mod5(), 1);
+var import_kv5 = __toESM(require_mod5(), 1);
 import { randomUUID as randomUUID5 } from "node:crypto";
 
 // src/net/workflow.ts
@@ -37616,24 +38086,24 @@ async function executeParallel(steps, self2, request, opts = {}) {
 }
 
 // src/vclaw/verbs/chain.ts
-var USAGE2 = 'usage: vclaw chain <steps-json> [--parallel] [--timeout <seconds>] [--json]\n  steps-json: [{"agent":"<target>","task":"..."}, ...] (max ' + MAX_WORKFLOW_STEPS + ")";
-var DEFAULT_TIMEOUT_SECONDS2 = 120;
-var MIN_TIMEOUT_SECONDS2 = 1;
-var MAX_TIMEOUT_SECONDS2 = 600;
-function parseTimeoutSeconds2(flag) {
-  if (flag === void 0) return DEFAULT_TIMEOUT_SECONDS2;
+var USAGE = 'usage: vclaw chain <steps-json> [--parallel] [--timeout <seconds>] [--json]\n  steps-json: [{"agent":"<target>","task":"..."}, ...] (max ' + MAX_WORKFLOW_STEPS + ")";
+var DEFAULT_TIMEOUT_SECONDS = 120;
+var MIN_TIMEOUT_SECONDS = 1;
+var MAX_TIMEOUT_SECONDS = 600;
+function parseTimeoutSeconds(flag) {
+  if (flag === void 0) return DEFAULT_TIMEOUT_SECONDS;
   const raw = typeof flag === "string" ? flag.trim() : "";
   if (!/^\d+$/.test(raw)) {
     throw new VclawError(
       2,
-      `chain: --timeout expects an integer number of seconds ${MIN_TIMEOUT_SECONDS2}..${MAX_TIMEOUT_SECONDS2}` + (flag === true ? " (got no value)" : ` (got "${String(flag)}")`)
+      `chain: --timeout expects an integer number of seconds ${MIN_TIMEOUT_SECONDS}..${MAX_TIMEOUT_SECONDS}` + (flag === true ? " (got no value)" : ` (got "${String(flag)}")`)
     );
   }
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < MIN_TIMEOUT_SECONDS2 || n > MAX_TIMEOUT_SECONDS2) {
+  if (!Number.isInteger(n) || n < MIN_TIMEOUT_SECONDS || n > MAX_TIMEOUT_SECONDS) {
     throw new VclawError(
       2,
-      `chain: --timeout must be an integer ${MIN_TIMEOUT_SECONDS2}..${MAX_TIMEOUT_SECONDS2} (got ${raw})`
+      `chain: --timeout must be an integer ${MIN_TIMEOUT_SECONDS}..${MAX_TIMEOUT_SECONDS} (got ${raw})`
     );
   }
   return n;
@@ -37646,7 +38116,7 @@ function parseSteps(raw) {
   const text = raw?.trim() ?? "";
   if (text.length === 0) {
     throw new VclawError(2, `chain: <steps-json> is required
-${USAGE2}`);
+${USAGE}`);
   }
   let parsed;
   try {
@@ -37655,12 +38125,12 @@ ${USAGE2}`);
     throw new VclawError(
       2,
       `chain: invalid steps JSON \u2014 ${e instanceof Error ? e.message : String(e)}
-${USAGE2}`
+${USAGE}`
     );
   }
   if (!Array.isArray(parsed) || parsed.length === 0) {
     throw new VclawError(2, `chain: <steps-json> must be a non-empty JSON array
-${USAGE2}`);
+${USAGE}`);
   }
   if (parsed.length > maxSteps) {
     throw new VclawError(
@@ -37682,18 +38152,16 @@ ${USAGE2}`);
     return { agent: entry.agent.trim(), task: entry.task };
   });
 }
-function currentOwner(env2 = process.env) {
-  return env2.SYNADIA_OWNER?.trim() || env2.USER?.trim() || "local";
-}
-function rosterSegment(value) {
+function rosterSegment2(value) {
   return value.replace(/[.*>\s]/g, "_");
 }
+var NO_ROSTER_ROW2 = "no A2A_ROSTER row for this nkey \u2014 enroll/claim first";
 function rosterRowKey(owner, name, env2 = process.env) {
   const ns = env2.SYNADIA_HOST_NS?.trim() || "omp";
   const fabric = env2.SYNADIA_FABRIC?.trim() || "local";
-  return `roster.${rosterSegment(ns)}.${rosterSegment(fabric)}.${rosterSegment(owner)}.${rosterSegment(name)}`;
+  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.${rosterSegment2(owner)}.${rosterSegment2(name)}`;
 }
-function nkeyFromRosterRow(row) {
+function nkeyFromRosterRow2(row) {
   if (row === null || typeof row !== "object" || Array.isArray(row)) return void 0;
   const record = row;
   for (const field of ["nkey", "public_key", "identityPub", "nkey_pub"]) {
@@ -37702,8 +38170,8 @@ function nkeyFromRosterRow(row) {
   }
   return void 0;
 }
-async function openRosterKv(nc) {
-  const kv3 = await new import_kv4.Kvm(nc).open(ROSTER_KV_BUCKET2);
+async function openRosterKv2(nc) {
+  const kv3 = await new import_kv5.Kvm(nc).open(ROSTER_KV_BUCKET3);
   return {
     get: async (key) => {
       const entry = await kv3.get(key);
@@ -37720,9 +38188,9 @@ async function resolveRosterNkey(kv3, owner, name) {
   } catch {
     return null;
   }
-  return nkeyFromRosterRow(row) ?? null;
+  return nkeyFromRosterRow2(row) ?? null;
 }
-async function waitForReply2(sub, timeoutMs) {
+async function waitForReply(sub, expectedPeerNkey, timeoutMs) {
   const iter = sub[Symbol.asyncIterator]();
   let timer;
   const deadline = new Promise((resolve3) => {
@@ -37731,29 +38199,32 @@ async function waitForReply2(sub, timeoutMs) {
   try {
     return await Promise.race([
       (async () => {
-        const next = await iter.next();
-        if (next.done) return null;
-        const raw = new TextDecoder().decode(next.value.data);
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed?.type === "a2a_response" && typeof parsed.text === "string") {
-            return parsed.text;
+        for (; ; ) {
+          const next = await iter.next();
+          if (next.done) return null;
+          const raw = new TextDecoder().decode(next.value.data);
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed?.type === "a2a_response" && typeof parsed.text === "string" && parsed.from?.nkey === expectedPeerNkey) {
+              return parsed.text;
+            }
+          } catch {
           }
-        } catch {
         }
-        return raw;
       })(),
       deadline
     ]);
   } finally {
     clearTimeout(timer);
     try {
-      await iter.return?.(void 0);
+      sub.unsubscribe();
     } catch {
     }
+    void iter.return?.(void 0)?.catch(() => {
+    });
   }
 }
-var sendAndWait = async (session, targetNkey, text, timeoutMs) => {
+var sendAndWait = async (session, self2, targetNkey, text, timeoutMs) => {
   const replySubject = `${a2aSubjectV2(session.self)}.reply.${randomUUID5()}`;
   const sub = session.nc.subscribe(replySubject);
   try {
@@ -37761,8 +38232,10 @@ var sendAndWait = async (session, targetNkey, text, timeoutMs) => {
       session.nc,
       targetNkey,
       text,
-      { nkey: session.self, nonce: session.self },
-      replySubject
+      { nkey: session.self, nonce: self2.name, owner: self2.owner },
+      replySubject,
+      void 0,
+      { signer: session.signer }
     );
     await session.nc.flush();
   } catch (e) {
@@ -37770,7 +38243,7 @@ var sendAndWait = async (session, targetNkey, text, timeoutMs) => {
     throw e;
   }
   try {
-    const reply = await waitForReply2(sub, timeoutMs);
+    const reply = await waitForReply(sub, targetNkey, timeoutMs);
     if (reply === null) {
       return { error: `timeout after ${Math.round(timeoutMs / 1e3)}s` };
     }
@@ -37779,18 +38252,18 @@ var sendAndWait = async (session, targetNkey, text, timeoutMs) => {
     sub.unsubscribe();
   }
 };
-function buildRequester(session, owner, resolveName, send) {
+function buildRequester(session, self2, resolveName, send) {
   return async (target, text, timeoutMs) => {
     try {
       let nkey;
       if (looksLikeNkey(target.agent)) {
         nkey = target.agent;
       } else {
-        const resolved = await resolveName(owner, target.name);
+        const resolved = await resolveName(self2.owner, target.name);
         if (resolved === null) return { error: `unknown agent ${target.name}` };
         nkey = resolved;
       }
-      return await send(session, nkey, text, timeoutMs);
+      return await send(session, self2, nkey, text, timeoutMs);
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
@@ -37821,10 +38294,10 @@ function chainText(results, parallel) {
 async function chainVerb(ctx, deps = {}) {
   const [stepsArg, ...extra] = ctx.args;
   if (stepsArg === void 0 || extra.length > 0) {
-    throw new VclawError(2, USAGE2);
+    throw new VclawError(2, USAGE);
   }
   const steps = parseSteps(stepsArg);
-  const timeoutSeconds = ctx.flags.timeout === void 0 ? void 0 : parseTimeoutSeconds2(ctx.flags.timeout);
+  const timeoutSeconds = ctx.flags.timeout === void 0 ? void 0 : parseTimeoutSeconds(ctx.flags.timeout);
   const parallel = ctx.flags.parallel === true;
   let session;
   try {
@@ -37832,25 +38305,39 @@ async function chainVerb(ctx, deps = {}) {
   } catch (e) {
     throw classifyFabricError(e);
   }
+  let siteNc;
   try {
-    const owner = currentOwner();
-    const self2 = {
-      owner,
-      name: process.env.SYNADIA_PI_AGENT_ID?.trim() || "vclaw"
-    };
+    const site = await openSiteFabric().catch((e) => {
+      throw classifyFabricError(e);
+    });
+    siteNc = site;
+    const selfPeer = await resolveSelfPeer(site, session.self);
+    const opts = timeoutSeconds === void 0 ? {} : { timeoutMs: timeoutSeconds * 1e3 };
+    if (selfPeer === null) {
+      const unbound = { owner: "", name: "" };
+      const refuse = async () => ({ error: NO_ROSTER_ROW2 });
+      const results2 = parallel ? await executeParallel(steps, unbound, refuse, opts) : await executeChain(steps, unbound, refuse, opts);
+      return {
+        state: "degraded",
+        data: results2,
+        text: chainText(results2, parallel),
+        exit: 1,
+        reason: NO_ROSTER_ROW2
+      };
+    }
     let kv3;
     const resolveName = async (rowOwner, name) => {
-      if (deps.resolveNkey) return deps.resolveNkey(rowOwner, name, session);
-      kv3 ??= openRosterKv(session.nc);
+      if (deps.resolveNkey) return deps.resolveNkey(rowOwner, name, site);
+      kv3 ??= openRosterKv2(site);
       return resolveRosterNkey(await kv3, rowOwner, name);
     };
     const request = buildRequester(
       session,
-      owner,
+      selfPeer,
       resolveName,
       deps.request ?? sendAndWait
     );
-    const opts = timeoutSeconds === void 0 ? {} : { timeoutMs: timeoutSeconds * 1e3 };
+    const self2 = { owner: selfPeer.owner, name: selfPeer.name };
     const results = parallel ? await executeParallel(steps, self2, request, opts) : await executeChain(steps, self2, request, opts);
     const failed = results.some((r) => r.status === "failed");
     return {
@@ -37861,7 +38348,196 @@ async function chainVerb(ctx, deps = {}) {
       ...failed ? { reason: `${results.filter((r) => r.status === "failed").length} step(s) failed` } : {}
     };
   } finally {
+    if (siteNc !== void 0) await siteNc.close().catch(() => void 0);
     await session.close().catch(() => void 0);
+  }
+}
+
+// src/vclaw/verbs/dm.ts
+var USAGE2 = "usage: vclaw dm <target-nkey> <prompt\u2026> [--timeout <seconds>] [--no-wait] [--json]";
+var DEFAULT_TIMEOUT_SECONDS2 = 120;
+var MIN_TIMEOUT_SECONDS2 = 1;
+var MAX_TIMEOUT_SECONDS2 = 300;
+function parseTimeoutSeconds2(flag) {
+  if (flag === void 0) return DEFAULT_TIMEOUT_SECONDS2;
+  const raw = typeof flag === "string" ? flag.trim() : "";
+  if (!/^\d+$/.test(raw)) {
+    throw new VclawError(
+      2,
+      `dm: --timeout expects an integer number of seconds ${MIN_TIMEOUT_SECONDS2}..${MAX_TIMEOUT_SECONDS2}` + (flag === true ? " (got no value)" : ` (got "${String(flag)}")`)
+    );
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < MIN_TIMEOUT_SECONDS2 || n > MAX_TIMEOUT_SECONDS2) {
+    throw new VclawError(
+      2,
+      `dm: --timeout must be an integer ${MIN_TIMEOUT_SECONDS2}..${MAX_TIMEOUT_SECONDS2} (got ${raw})`
+    );
+  }
+  return n;
+}
+function decodeReply(data, expectedPeerNkey) {
+  const raw = new TextDecoder().decode(data);
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
+  const parsed = value;
+  if (parsed.type === "a2a_response" && typeof parsed.text === "string" && parsed.from?.nkey === expectedPeerNkey) {
+    return { text: parsed.text, envelope: parsed };
+  }
+  return null;
+}
+async function waitForReply2(sub, expectedPeerNkey, timeoutMs) {
+  const iter = sub[Symbol.asyncIterator]();
+  let timer;
+  const deadline = new Promise((resolve3) => {
+    timer = setTimeout(() => resolve3(null), timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      (async () => {
+        for (; ; ) {
+          const next = await iter.next();
+          if (next.done) return null;
+          const decoded = decodeReply(next.value.data, expectedPeerNkey);
+          if (decoded !== null) return decoded;
+        }
+      })(),
+      deadline
+    ]);
+  } finally {
+    clearTimeout(timer);
+    try {
+      sub.unsubscribe();
+    } catch {
+    }
+    void iter.return?.(void 0)?.catch(() => {
+    });
+  }
+}
+async function resolveSiteSelfPeer2(nkey) {
+  let siteNc;
+  try {
+    siteNc = await openSiteFabric();
+    return await resolveSelfPeer(siteNc, nkey);
+  } finally {
+    if (siteNc !== void 0) await siteNc.close().catch(() => void 0);
+  }
+}
+async function dmVerb(ctx) {
+  const [targetArg, ...rest] = ctx.args;
+  const target = targetArg?.trim() ?? "";
+  const prompt = rest.join(" ").trim();
+  if (!target || prompt.length === 0) {
+    return { state: "unavailable", data: {}, text: USAGE2, exit: 2 };
+  }
+  let timeoutSeconds;
+  try {
+    timeoutSeconds = parseTimeoutSeconds2(ctx.flags.timeout);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return { state: "unavailable", data: {}, text: `${message}
+${USAGE2}`, exit: 2 };
+  }
+  const noWait = ctx.flags["no-wait"] === true;
+  const f = await openFabric();
+  try {
+    const self2 = await resolveSiteSelfPeer2(f.self).catch((e) => {
+      throw classifyFabricError(e);
+    });
+    if (self2 === null) {
+      return {
+        state: "unavailable",
+        data: { needsEnrollment: true },
+        text: NO_ROSTER_ROW2,
+        exit: 4,
+        reason: NO_ROSTER_ROW2
+      };
+    }
+    const subject = a2aTargetSubject(target);
+    const replySubject = `${a2aSubjectV2(f.self)}.reply.${randomUUID6()}`;
+    let sub;
+    let envelope;
+    try {
+      if (!noWait) sub = f.nc.subscribe(replySubject);
+      envelope = a2aSendLocal(
+        f.nc,
+        target,
+        prompt,
+        { nkey: f.self, nonce: self2.name, owner: self2.owner },
+        replySubject,
+        void 0,
+        { signer: f.signer }
+      );
+      await f.nc.flush();
+    } catch (e) {
+      throw classifyFabricError(e);
+    }
+    if (noWait || sub === void 0) {
+      return {
+        state: "ok",
+        data: {
+          to: target,
+          subject,
+          replySubject,
+          id: envelope.id,
+          conversationId: envelope.a2a?.conversationId,
+          delivery: "at-most-once",
+          waited: false
+        },
+        text: `vclaw dm \u2014 published ${envelope.id} to ${subject} (no-wait; reply not awaited)`,
+        exit: 0
+      };
+    }
+    const replySub = sub;
+    let reply;
+    try {
+      reply = await waitForReply2(replySub, target, timeoutSeconds * 1e3);
+    } catch (e) {
+      throw classifyFabricError(e);
+    } finally {
+      replySub.unsubscribe();
+    }
+    if (reply === null) {
+      return {
+        state: "degraded",
+        data: {
+          to: target,
+          subject,
+          replySubject,
+          id: envelope.id,
+          conversationId: envelope.a2a?.conversationId,
+          delivery: "at-most-once",
+          waited: true,
+          timedOut: true,
+          timeoutSeconds
+        },
+        text: `vclaw dm \u2014 no reply within ${timeoutSeconds} s (published ${envelope.id} to ${subject})`,
+        exit: 3
+      };
+    }
+    return {
+      state: "ok",
+      data: {
+        to: target,
+        subject,
+        replySubject,
+        id: envelope.id,
+        conversationId: envelope.a2a?.conversationId,
+        delivery: "at-most-once",
+        waited: true,
+        reply: reply.text,
+        replyEnvelope: reply.envelope
+      },
+      text: reply.text,
+      exit: 0
+    };
+  } finally {
+    await f.close();
   }
 }
 
@@ -37870,7 +38546,7 @@ var import_jetstream3 = __toESM(require_mod6(), 1);
 
 // src/arc/claim.ts
 import { createHash as createHash8 } from "node:crypto";
-var import_nkeys7 = __toESM(require_mod(), 1);
+var import_nkeys9 = __toESM(require_mod(), 1);
 var nobleHashes = hashes;
 nobleHashes.sha512 = (message) => {
   const hash = createHash8("sha512");
@@ -37937,7 +38613,7 @@ function verifySignature(bytes, sig, pubKey) {
   }
   if (/^U[A-Z0-9]{55}$/.test(text)) {
     try {
-      return (0, import_nkeys7.fromPublic)(text).verify(bytes, sig) ? { ok: true } : { ok: false, reason: "tampered" };
+      return (0, import_nkeys9.fromPublic)(text).verify(bytes, sig) ? { ok: true } : { ok: false, reason: "tampered" };
     } catch {
       return { ok: false, reason: "bad_key" };
     }
@@ -38046,11 +38722,11 @@ async function readLineageRecords(js, stream = IDENTITY_STREAM, limit = 512) {
   const bounded = Math.max(1, Math.floor(limit));
   const consumer = await js.consumers.get(stream);
   const messages = await consumer.fetch({ max_messages: bounded, expires: 2e3 });
-  const decoder10 = new TextDecoder();
+  const decoder11 = new TextDecoder();
   const out = [];
   for await (const message of messages) {
     try {
-      out.push(JSON.parse(decoder10.decode(message.data)));
+      out.push(JSON.parse(decoder11.decode(message.data)));
     } catch {
       out.push(void 0);
     }
@@ -38164,79 +38840,17 @@ ${USAGE3}`, exit: 2 };
 }
 
 // src/vclaw/verbs/buddy.ts
-import { randomUUID as randomUUID7 } from "node:crypto";
-
-// src/vclaw/membership-kv.ts
-var import_kv5 = __toESM(require_mod5(), 1);
-var ROSTER_KV_BUCKET3 = "A2A_ROSTER";
-var ROSTER_KV_STREAM2 = `KV_${ROSTER_KV_BUCKET3}`;
-var ROSTER_KV_OPEN_TIMEOUT_MS2 = 600;
-var ROSTER_KV_OPEN_ATTEMPTS2 = 3;
-var ROSTER_KV_OPEN_RETRY_DELAY_MS2 = 300;
-var ROSTER_KV_OPEN_BUDGET_MS2 = ROSTER_KV_OPEN_ATTEMPTS2 * ROSTER_KV_OPEN_TIMEOUT_MS2 + (ROSTER_KV_OPEN_ATTEMPTS2 - 1) * ROSTER_KV_OPEN_RETRY_DELAY_MS2;
-function isDefinitiveBucketFailure2(error) {
-  const fault = error;
-  const text = `${fault?.message ?? ""} ${fault?.description ?? ""}`;
-  return fault?.name === "StreamNotFoundError" || fault?.code === 404 || /stream\s+not\s+found/i.test(text);
-}
-function rosterBucketUnavailable2(cause) {
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  return new Error(
-    `A2A_ROSTER bucket unavailable (pi-a2a 0.6.0+ owns it) \u2014 jetstream is not enabled or the bucket stream ${ROSTER_KV_STREAM2} is missing: ${detail}`
-  );
-}
-function delayMs2(ms) {
-  return new Promise((resolve3) => {
-    const timer = setTimeout(resolve3, ms);
-    timer.unref?.();
-  });
-}
-function withAttemptTimeout2(work, timeoutMs) {
-  return new Promise((resolve3, reject) => {
-    const timer = setTimeout(() => reject(new Error(`roster-KV open timed out after ${timeoutMs} ms`)), timeoutMs);
-    timer.unref?.();
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve3(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-}
-async function boundedRosterOpen2(open4) {
-  let last;
-  for (let attempt = 1; attempt <= ROSTER_KV_OPEN_ATTEMPTS2; attempt++) {
-    try {
-      return await withAttemptTimeout2(open4(), ROSTER_KV_OPEN_TIMEOUT_MS2);
-    } catch (error) {
-      last = error;
-      if (isDefinitiveBucketFailure2(error)) break;
-      if (attempt < ROSTER_KV_OPEN_ATTEMPTS2) await delayMs2(ROSTER_KV_OPEN_RETRY_DELAY_MS2);
-    }
-  }
-  throw rosterBucketUnavailable2(last);
-}
-async function openRosterBucket(nc, deps = {}) {
-  return boundedRosterOpen2(async () => {
-    const bucket = deps.openBucket ? await deps.openBucket() : await new import_kv5.Kvm(nc).open(ROSTER_KV_BUCKET3);
-    await bucket.status();
-    return bucket;
-  });
-}
+import { randomUUID as randomUUID8 } from "node:crypto";
 
 // src/net/buddy.ts
-import { randomUUID as randomUUID6 } from "node:crypto";
-var encoder2 = new TextEncoder();
-var decoder3 = new TextDecoder();
+import { randomUUID as randomUUID7 } from "node:crypto";
+var encoder3 = new TextEncoder();
+var decoder4 = new TextDecoder();
 function publish(nc, subject, msg) {
-  nc.publish(subject, encoder2.encode(JSON.stringify(msg)));
+  nc.publish(subject, encoder3.encode(JSON.stringify(msg)));
   return msg;
 }
-function publishBuddyRequest(nc, target, from, conversationId = randomUUID6()) {
+function publishBuddyRequest(nc, target, from, conversationId = randomUUID7()) {
   const msg = {
     type: "buddy_request",
     conversationId,
@@ -38247,7 +38861,7 @@ function publishBuddyRequest(nc, target, from, conversationId = randomUUID6()) {
   };
   return publish(nc, buddyRequestSubject(target.owner, target.name, target.particle), msg);
 }
-function publishBuddyAccept(nc, target, from, conversationId = randomUUID6()) {
+function publishBuddyAccept(nc, target, from, conversationId = randomUUID7()) {
   const msg = {
     type: "buddy_accept",
     conversationId,
@@ -38258,7 +38872,7 @@ function publishBuddyAccept(nc, target, from, conversationId = randomUUID6()) {
   };
   return publish(nc, buddyAcceptSubject(target.owner, target.name, target.particle), msg);
 }
-function publishBuddyReject(nc, target, from, conversationId = randomUUID6()) {
+function publishBuddyReject(nc, target, from, conversationId = randomUUID7()) {
   const msg = {
     type: "buddy_reject",
     conversationId,
@@ -38271,7 +38885,7 @@ function publishBuddyReject(nc, target, from, conversationId = randomUUID6()) {
 }
 function parseBuddyMessage(data) {
   try {
-    const parsed = JSON.parse(decoder3.decode(data));
+    const parsed = JSON.parse(decoder4.decode(data));
     if (parsed.type !== "buddy_request" && parsed.type !== "buddy_accept" && parsed.type !== "buddy_reject") {
       return void 0;
     }
@@ -38306,7 +38920,7 @@ var MIN_BUDDY_TIMEOUT_SECONDS = 1;
 var MAX_BUDDY_TIMEOUT_SECONDS = 600;
 var ILLEGAL_SUBJECT_TOKEN = /[.*>\s]/;
 var SAFE_SUBJECT_TOKEN = /^[A-Za-z0-9_-]+$/;
-var decoder4 = new TextDecoder();
+var decoder5 = new TextDecoder();
 function usageError(detail) {
   return new VclawError(2, detail === void 0 ? BUDDY_USAGE : `${detail}
 ${BUDDY_USAGE}`);
@@ -38357,7 +38971,7 @@ function parseConversationId(flag, action) {
     if (action !== "request") {
       throw usageError("buddy: --conv <conversation-id> is required with --accept/--reject");
     }
-    return randomUUID7();
+    return randomUUID8();
   }
   const conversationId = typeof flag === "string" ? flag.trim() : "";
   if (conversationId.length === 0) {
@@ -38381,7 +38995,7 @@ function envBuddyPeer(env2 = process.env) {
     name: subjectToken(env2.SYNADIA_PI_AGENT_ID?.trim() || "vclaw", "vclaw")
   };
 }
-async function resolveSelfPeer(fabric) {
+async function resolveSelfPeer2(fabric) {
   const roster = await scanRoster(fabric.nc, fabric.self).catch(() => void 0);
   return roster ?? envBuddyPeer();
 }
@@ -38413,7 +39027,7 @@ async function scanRoster(nc, selfNkey) {
       if (!entry) continue;
       let row;
       try {
-        row = JSON.parse(decoder4.decode(entry.value));
+        row = JSON.parse(decoder5.decode(entry.value));
       } catch {
         continue;
       }
@@ -38477,7 +39091,7 @@ async function buddyVerb(ctx, deps = {}) {
   let acceptSub;
   let rejectSub;
   try {
-    const self2 = await (deps.selfPeer ?? resolveSelfPeer)(fabric);
+    const self2 = await (deps.selfPeer ?? resolveSelfPeer2)(fabric);
     let envelope;
     try {
       if (wait) {
@@ -39220,7 +39834,7 @@ import {
   mkdirSync as mkdirSync5,
   openSync as openSync3,
   renameSync as renameSync4,
-  writeSync as writeSync2
+  writeSync as writeSync3
 } from "node:fs";
 import { basename as basename5, dirname as dirname5, join as join13 } from "node:path";
 var USAGE5 = "usage: vclaw config <show|init|path|validate> [--json]\n  init [--force] [--from-legacy]";
@@ -39450,7 +40064,7 @@ function writeConfigText(file, text) {
   const tmp = join13(dir, `.${basename5(file)}.${process.pid}.${Date.now()}.tmp`);
   const fd = openSync3(tmp, "w", 384);
   try {
-    writeSync2(fd, text);
+    writeSync3(fd, text);
     fsyncSync2(fd);
   } finally {
     closeSync3(fd);
@@ -40032,8 +40646,9 @@ ${state}`;
 }
 
 // src/agent/runtime.ts
-var import_nats_core7 = __toESM(require_mod4(), 1);
-import { randomUUID as randomUUID8 } from "node:crypto";
+var import_nats_core8 = __toESM(require_mod4(), 1);
+var import_transport_node6 = __toESM(require_transport_node(), 1);
+import { randomUUID as randomUUID9 } from "node:crypto";
 
 // src/net/capabilities.ts
 var import_kv6 = __toESM(require_mod5(), 1);
@@ -40120,7 +40735,7 @@ function sessionNonce() {
     configured = void 0;
   }
   const explicit = env("SESSION_NONCE") || configured || process.env.SYNADIA_SESSION?.trim();
-  const nonce = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID8().replaceAll("-", "").slice(0, 6);
+  const nonce = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID9().replaceAll("-", "").slice(0, 6);
   sessionNonceCache = nonce;
   publishSessionNonce(nonce);
   return nonce;
@@ -40136,7 +40751,7 @@ function identityFromCreds(creds) {
   return { nkey, nonce: instanceName(), owner: creds.steward || "" };
 }
 function devEphemeralIdentity() {
-  const kp = import_nats_core7.nkeys.createUser();
+  const kp = import_nats_core8.nkeys.createUser();
   const seed = new TextDecoder().decode(kp.getSeed());
   const nkey = kp.getPublicKey();
   return { identity: { nkey, nonce: "dev-agent", owner: "" }, seed };
@@ -40230,16 +40845,21 @@ async function startAgentRuntime(opts) {
   }
   setTenantSegment(segment3);
   let nc;
+  const onUnexpectedClose = opts.onUnexpectedClose ?? ((err2) => {
+    console.error(`[${opts.connName}] NATS connection closed unexpectedly: ${err2.message}`);
+  });
   if (opts.dev) {
     if (opts.dev.auth === "nkey") {
-      const kp = import_nats_core7.nkeys.fromSeed(new TextEncoder().encode(opts.seed));
-      nc = await connectViaNKey(opts.dev.server, kp.getSeed(), opts.connName);
+      const kp = import_nats_core8.nkeys.fromSeed(new TextEncoder().encode(opts.seed));
+      nc = await connectViaNKey(opts.dev.server, kp.getSeed(), opts.connName, { onUnexpectedClose });
     } else {
-      const { connect: connect6 } = await Promise.resolve().then(() => __toESM(require_transport_node(), 1));
-      nc = await connect6({ servers: [opts.dev.server] });
+      nc = await (0, import_transport_node6.connect)({ servers: [opts.dev.server] });
+      void nc.closed?.().then((err2) => {
+        if (err2) onUnexpectedClose(err2);
+      });
     }
   } else {
-    nc = await connectViaJWT(opts.server, opts.jwtProvider, opts.seed, opts.connName);
+    nc = await connectViaJWT(opts.server, opts.jwtProvider, opts.seed, opts.connName, { onUnexpectedClose });
   }
   const gate = opts.skipGate ? null : new OnlineGate(nc, opts.identity.nkey, {
     envFallback: () => !!env("AGENT_LLM")
@@ -40337,13 +40957,13 @@ function v1A2aSubject(ns, owner, name) {
 function v1StatusSubject(ns, owner, name) {
   return `${V1_SUBJECT_ROOT}.${V1_VERB_STATUS}.${ns}.${owner}.${name}`;
 }
-var encoder3 = new TextEncoder();
-var decoder5 = new TextDecoder();
+var encoder4 = new TextEncoder();
+var decoder6 = new TextDecoder();
 function encodeV1Json(value) {
-  return encoder3.encode(JSON.stringify(value));
+  return encoder4.encode(JSON.stringify(value));
 }
 function decodeV1Json(data) {
-  return JSON.parse(decoder5.decode(data));
+  return JSON.parse(decoder6.decode(data));
 }
 var V1_TERMINATOR = new Uint8Array(0);
 function encodeV1Request(envelope) {
@@ -40355,7 +40975,7 @@ var import_kv7 = __toESM(require_mod5(), 1);
 var BUDDY_KV_BUCKET = "A2A_BUDDIES";
 var BUDDY_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var BUDDY_PREFIX = "buddy.";
-var decoder6 = new TextDecoder();
+var decoder7 = new TextDecoder();
 var STATES = ["requested", "pending", "accepted", "rejected"];
 function isBuddyState(value) {
   return typeof value === "string" && STATES.includes(value);
@@ -40368,7 +40988,7 @@ function keySegment(value, label) {
 function buddyKey(owner, name) {
   return `${BUDDY_PREFIX}${keySegment(owner, "owner")}.${keySegment(name, "name")}`;
 }
-function parseRow(value) {
+function parseRow2(value) {
   if (value.length === 0) return null;
   let raw;
   try {
@@ -40393,7 +41013,7 @@ function decodeEntry(entry) {
   if (!entry || entry.operation === "DEL" || entry.operation === "PURGE") return null;
   const value = entry.value;
   if (value === null || value === void 0) return null;
-  return parseRow(typeof value === "string" ? value : decoder6.decode(value));
+  return parseRow2(typeof value === "string" ? value : decoder7.decode(value));
 }
 function isExpired(row, nowMs, ttlMs) {
   if (row.state !== "requested" && row.state !== "pending") return false;
@@ -40442,7 +41062,7 @@ function createBuddyStore(bucket, opts = {}) {
         convId: input.convId,
         ts: input.ts ?? new Date(now()).toISOString()
       };
-      if (parseRow(JSON.stringify(row)) === null) {
+      if (parseRow2(JSON.stringify(row)) === null) {
         throw new Error(`invalid buddy row for ${input.owner}/${input.name}`);
       }
       await bucket.put(key, JSON.stringify(row));
@@ -40513,14 +41133,14 @@ var V1_ROSTER_KV_OPEN_TIMEOUT_MS = 600;
 var V1_ROSTER_KV_OPEN_ATTEMPTS = 3;
 var V1_ROSTER_KV_OPEN_RETRY_DELAY_MS = 300;
 var V1_ROSTER_KV_OPEN_BUDGET_MS = V1_ROSTER_KV_OPEN_ATTEMPTS * V1_ROSTER_KV_OPEN_TIMEOUT_MS + (V1_ROSTER_KV_OPEN_ATTEMPTS - 1) * V1_ROSTER_KV_OPEN_RETRY_DELAY_MS;
-function rosterSegment2(value) {
+function rosterSegment3(value) {
   return value.replace(/[.*>\s]/g, "_");
 }
 function rosterKey(ns, fabric, owner, name) {
-  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.${rosterSegment2(owner)}.${rosterSegment2(name)}`;
+  return `roster.${rosterSegment3(ns)}.${rosterSegment3(fabric)}.${rosterSegment3(owner)}.${rosterSegment3(name)}`;
 }
 function rosterPrefix(ns, fabric) {
-  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.`;
+  return `roster.${rosterSegment3(ns)}.${rosterSegment3(fabric)}.`;
 }
 var V1RosterUnavailableError = class extends Error {
   code = "E_V1_ROSTER_UNAVAILABLE";
@@ -40575,13 +41195,13 @@ async function boundedOpen(open4) {
   }
   throw unavailable(last);
 }
-var decoder7 = new TextDecoder();
+var decoder8 = new TextDecoder();
 function rosterView(bucket) {
   return {
     async get(key) {
       const entry = await bucket.get(key);
       if (!entry || entry.value === null || entry.value === void 0) return null;
-      return typeof entry.value === "string" ? entry.value : decoder7.decode(entry.value);
+      return typeof entry.value === "string" ? entry.value : decoder8.decode(entry.value);
     },
     async put(key, value) {
       await bucket.put(key, value);
@@ -40614,9 +41234,9 @@ async function openRosterKV(nc, deps = {}) {
 }
 
 // src/net/v1/rpc.ts
-var import_nats_core8 = __toESM(require_mod4(), 1);
-import { randomUUID as randomUUID9 } from "node:crypto";
-var decoder8 = new TextDecoder();
+var import_nats_core9 = __toESM(require_mod4(), 1);
+import { randomUUID as randomUUID10 } from "node:crypto";
+var decoder9 = new TextDecoder();
 function collectReply(nc, subject, timeoutMs) {
   let settled = false;
   let text = "";
@@ -40657,9 +41277,9 @@ function collectReply(nc, subject, timeoutMs) {
       }
       let parsed;
       try {
-        parsed = JSON.parse(decoder8.decode(msg.data));
+        parsed = JSON.parse(decoder9.decode(msg.data));
       } catch {
-        const raw = decoder8.decode(msg.data).trim();
+        const raw = decoder9.decode(msg.data).trim();
         if (raw.length > 0) text += raw;
         return;
       }
@@ -40689,9 +41309,9 @@ function collectReply(nc, subject, timeoutMs) {
 }
 async function v1SendSync(nc, target, text, opts) {
   const timeoutMs = opts.timeoutMs ?? 12e4;
-  const messageId = randomUUID9();
-  const conversationId = opts.conversationId ?? randomUUID9();
-  const replySubject = (0, import_nats_core8.createInbox)();
+  const messageId = randomUUID10();
+  const conversationId = opts.conversationId ?? randomUUID10();
+  const replySubject = (0, import_nats_core9.createInbox)();
   const collected = collectReply(nc, replySubject, timeoutMs);
   const payload = encodeV1Request({
     type: "a2a_request",
@@ -40725,7 +41345,7 @@ async function v1SendSync(nc, target, text, opts) {
 }
 function requestOnce(nc, subject, data, timeoutMs) {
   if (nc.request) return nc.request(subject, data, { timeout: timeoutMs });
-  const inbox = (0, import_nats_core8.createInbox)();
+  const inbox = (0, import_nats_core9.createInbox)();
   let settled = false;
   let resolve3;
   let reject;
@@ -41519,6 +42139,11 @@ function boundCommandText(input) {
   while (end > 0 && (bytes[end] & 192) === 128) end -= 1;
   return bytes.subarray(0, end).toString("utf8");
 }
+function truthyFlag(value) {
+  if (value === true || value === 1) return true;
+  if (typeof value !== "string") return false;
+  return /^(1|true|yes|on)$/i.test(value.trim());
+}
 var DEV_MODE = env("DEV") === "1" || env("DEV") === "true";
 var dbg = (m) => {
   try {
@@ -41657,10 +42282,10 @@ function subscribeSiteA2a(opts) {
         return;
       }
       if (!isV1A2aRequest(parsed)) return;
-      if (!claim(parsed.id)) return;
       const request = parsed;
       const replyTo = request.a2a.replySubject || msg.reply;
       const deliver = () => {
+        if (!claim(request.id)) return;
         if (replyTo) {
           try {
             opts.nc.publish(
@@ -41719,40 +42344,339 @@ async function gateStateLabel(gate) {
   return rec.online ? "on-line" : "on-rack";
 }
 var JWT_REFRESH_MS = 50 * 60 * 1e3;
-function startJwtRefreshTimer(refresh) {
+function unrefTimer(timer) {
+  if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
+  }
+}
+function startJwtRefreshTimer(refresh, opts = {}) {
+  const emit = opts.emit ?? emitEvent;
+  const log = opts.log ?? dbg;
   let timer = null;
+  let retryTimer = null;
   let stopped = false;
+  let terminal = false;
+  const arm = (fn, ms) => {
+    const handle = setTimeout(fn, ms);
+    unrefTimer(handle);
+    timer = handle;
+  };
   const tick = async () => {
-    if (stopped) return;
+    if (stopped || terminal) return;
     try {
       await refresh();
-      dbg("jwt refreshed (50min cycle)");
-      timer = setTimeout(tick, JWT_REFRESH_MS);
+      if (stopped || terminal) return;
+      log("jwt refreshed (50min cycle)");
+      arm(tick, JWT_REFRESH_MS);
     } catch (e) {
-      dbg(`jwt refresh failed \u2014 ${e.message}`);
-      emitEvent({ kind: "jwt_refresh_error", error: e.message });
-      timer = setTimeout(() => {
+      log(`jwt refresh failed \u2014 ${e.message}`);
+      if (stopped || terminal) return;
+      emit({ kind: "jwt_refresh_error", error: e.message });
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
         void refresh().then(() => {
-          timer = setTimeout(tick, JWT_REFRESH_MS);
+          if (stopped || terminal) return;
+          arm(tick, JWT_REFRESH_MS);
         }).catch(async () => {
-          if (stopped || !sessionNc) return;
+          if (stopped || terminal) return;
+          terminal = true;
+          emit({ kind: "jwt_refresh_reconnect", at: (/* @__PURE__ */ new Date()).toISOString() });
           try {
-            await sessionNc.drain();
-            await sessionNc.close();
+            await opts.onTerminal?.();
           } catch {
           }
-          emitEvent({ kind: "jwt_refresh_reconnect", at: (/* @__PURE__ */ new Date()).toISOString() });
         });
       }, 5 * 60 * 1e3);
+      unrefTimer(retryTimer);
     }
   };
-  timer = setTimeout(tick, JWT_REFRESH_MS);
+  arm(tick, JWT_REFRESH_MS);
   return {
     stopRefresh() {
       stopped = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(retryTimer ?? void 0);
+      retryTimer = null;
+      clearTimeout(timer ?? void 0);
+      timer = null;
     }
   };
+}
+var SESSION_CLOSE_TIMEOUT_MS = 1500;
+async function resetRuntimeAfterRefreshFailure(deps) {
+  const rt = deps.currentRuntime();
+  deps.clearRuntime();
+  try {
+    if (rt) await rt.close();
+    else await deps.closeOrphanNc?.();
+  } catch {
+  }
+}
+async function closeWithTimeout(close, timeoutMs = SESSION_CLOSE_TIMEOUT_MS) {
+  let timer = null;
+  const deadline = new Promise((resolve3) => {
+    const handle = setTimeout(resolve3, timeoutMs);
+    timer = handle;
+    unrefTimer(handle);
+  });
+  try {
+    await Promise.race([
+      Promise.resolve().then(close).catch(() => void 0),
+      deadline
+    ]);
+  } finally {
+    clearTimeout(timer ?? void 0);
+  }
+}
+var CLOUD_A2A_TS_MAX_AGE_MS = 5 * 6e4;
+var CLOUD_A2A_TS_MAX_SKEW_MS = 6e4;
+var CLOUD_A2A_SEQ_CONVERSATIONS = 512;
+var CLOUD_A2A_REPLAY_KEY_MAX_LENGTH = 256;
+var CLOUD_A2A_ROSTER_CACHE_TTL_MS = 3e4;
+var CLOUD_A2A_ROSTER_CACHE_ENTRIES = 512;
+var CLOUD_A2A_ROSTER_CACHE_KEY_MAX_LENGTH = 256;
+function createCachedRosterResolver(scan, options = {}) {
+  const ttlMs = Math.max(0, options.ttlMs ?? CLOUD_A2A_ROSTER_CACHE_TTL_MS);
+  const max = Math.max(1, Math.floor(options.limit ?? CLOUD_A2A_ROSTER_CACHE_ENTRIES));
+  const now = options.now ?? Date.now;
+  const entries = /* @__PURE__ */ new Map();
+  return (owner, name) => {
+    const key = `${owner.length}\0${owner}${name}`;
+    if (key.length > CLOUD_A2A_ROSTER_CACHE_KEY_MAX_LENGTH) return scan(owner, name);
+    const at = now();
+    const cached = entries.get(key);
+    if (cached !== void 0) {
+      if (cached.expires > at) {
+        entries.delete(key);
+        entries.set(key, cached);
+        return cached.promise;
+      }
+      entries.delete(key);
+    }
+    const entry = { promise: scan(owner, name), expires: at + ttlMs };
+    entries.set(key, entry);
+    while (entries.size > max) {
+      const oldest = entries.keys().next().value;
+      if (oldest === void 0) break;
+      entries.delete(oldest);
+    }
+    void entry.promise.then(
+      () => {
+        if (entries.get(key) === entry) entry.expires = now() + ttlMs;
+      },
+      () => {
+        if (entries.get(key) === entry) entries.delete(key);
+      }
+    );
+    return entry.promise;
+  };
+}
+function createA2aSeqGuard(limit = CLOUD_A2A_SEQ_CONVERSATIONS) {
+  const max = Math.max(1, Math.floor(limit));
+  const highest = /* @__PURE__ */ new Map();
+  return (conversationId, seq) => {
+    if (!Number.isInteger(seq) || seq <= 0) return false;
+    const last = highest.get(conversationId);
+    if (last !== void 0 && seq <= last) return false;
+    highest.delete(conversationId);
+    highest.set(conversationId, seq);
+    if (highest.size > max) {
+      const oldest = highest.keys().next().value;
+      if (oldest !== void 0) highest.delete(oldest);
+    }
+    return true;
+  };
+}
+function toCloudA2aEnvelope(value) {
+  if (value === null || typeof value !== "object") return void 0;
+  const envelope = value;
+  return envelope;
+}
+var REPLY_SUBJECT_MAX_LENGTH = 512;
+var SENDER_NKEY_PATTERN = /^[A-Za-z0-9]{16,128}$/;
+function isValidA2aSenderNkey(value) {
+  return typeof value === "string" && SENDER_NKEY_PATTERN.test(value);
+}
+function isAllowedA2aReplySubject(subject) {
+  if (typeof subject !== "string") return false;
+  if (subject.length === 0 || subject.length > REPLY_SUBJECT_MAX_LENGTH) return false;
+  if (/[\s*>]/.test(subject)) return false;
+  if (subject.startsWith("_INBOX.")) return subject.length > "_INBOX.".length;
+  return /^tenant\.(?:[^.]+\.)+a2a\./.test(subject);
+}
+function isReplyBoundToSender(subject, sender) {
+  if (!isAllowedA2aReplySubject(subject)) return false;
+  const parts = subject.split(".");
+  if (parts.length < 4) return false;
+  if (parts[0] !== "tenant" || parts[2] !== "a2a") return false;
+  for (let i = 1; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (part.length === 0 || /[\s*>]/.test(part)) return false;
+    if (i > 2 && part === "a2a") return false;
+  }
+  const nkey = sender.nkey;
+  if (!isValidA2aSenderNkey(nkey)) return false;
+  return parts[3] === nkey;
+}
+function resolveCloudA2aSender(sender, self2) {
+  const nkey = sender.nkey;
+  if (!isValidA2aSenderNkey(nkey)) return void 0;
+  const owner = typeof sender.owner === "string" ? rosterSegment(sender.owner) : "";
+  const name = typeof sender.name === "string" ? rosterSegment(sender.name) : "";
+  if (nkey === self2.nkey) {
+    const selfOwner = rosterSegment(self2.owner);
+    if (owner.length > 0 && owner !== selfOwner) return void 0;
+    return { owner: selfOwner, name, nkey };
+  }
+  return { owner, name, nkey };
+}
+async function authorizeCloudA2aSender(sender, self2, getBuddies = async () => null) {
+  const resolved = resolveCloudA2aSender(sender, self2);
+  if (resolved === void 0) return false;
+  if (resolved.nkey === self2.nkey) return true;
+  if (!resolved.owner || !resolved.name) return false;
+  if (resolved.owner === rosterSegment(self2.owner)) return false;
+  try {
+    const buddies = await getBuddies();
+    return buddies !== null && await buddies.isAccepted(resolved.owner, resolved.name);
+  } catch {
+    return false;
+  }
+}
+function envelopeTypeLabel(value) {
+  if (value === void 0) return "absent";
+  if (typeof value !== "string") return typeof value;
+  return value.slice(0, 32) || "empty";
+}
+function envelopeIdLabel(value) {
+  if (typeof value !== "string" || value.length === 0) return "?";
+  return value.slice(0, 64);
+}
+async function handleCloudA2aMessage(msg, opts) {
+  const env2 = toCloudA2aEnvelope(msg.envelope);
+  if (env2?.type !== "a2a_request") {
+    opts.log?.(`a2a: ignored non-request envelope type=${envelopeTypeLabel(env2?.type)}`);
+    return;
+  }
+  const verified = verifyA2aEnvelope(msg.envelope);
+  if (!verified.ok) {
+    opts.log?.(
+      `a2a: dropped unsigned/invalid envelope (${verified.reason}; type=${envelopeTypeLabel(env2.type)} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  const recipient = assertA2aRecipient(msg.envelope, opts.self.nkey);
+  if (!recipient.ok) {
+    opts.log?.(
+      `a2a: dropped envelope addressed to another agent (${recipient.reason}; type=${envelopeTypeLabel(env2.type)} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  const now = Date.now();
+  const sentAt = Date.parse(env2.ts);
+  if (!Number.isFinite(sentAt)) {
+    opts.log?.(`a2a: dropped envelope with missing/invalid ts (id=${envelopeIdLabel(env2.id)})`);
+    return;
+  }
+  if (sentAt - now > CLOUD_A2A_TS_MAX_SKEW_MS) {
+    opts.log?.(`a2a: dropped envelope whose ts is in the future (id=${envelopeIdLabel(env2.id)})`);
+    return;
+  }
+  if (now - sentAt > CLOUD_A2A_TS_MAX_AGE_MS) {
+    opts.log?.(`a2a: dropped stale envelope (id=${envelopeIdLabel(env2.id)})`);
+    return;
+  }
+  const claimed = {
+    owner: typeof env2.from?.owner === "string" ? env2.from.owner : typeof env2.a2a?.fromOwner === "string" ? env2.a2a.fromOwner : "",
+    name: typeof env2.from?.name === "string" ? env2.from.name : typeof env2.a2a?.fromName === "string" ? env2.a2a.fromName : "",
+    nkey: verified.nkey
+  };
+  const resolved = resolveCloudA2aSender(claimed, opts.self);
+  if (resolved === void 0) {
+    opts.log?.(
+      `a2a: dropped self-nkey frame claiming another owner (type=${envelopeTypeLabel(env2.type)} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  const isSelf = resolved.nkey === opts.self.nkey;
+  const resolveRoster = opts.resolveRoster;
+  if (!isSelf && (!resolved.owner || !resolved.name || resolveRoster === void 0)) {
+    opts.log?.(
+      `a2a: dropped request without a resolvable claimed identity (owner=${resolved.owner ? "set" : "absent"} name=${resolved.name ? "set" : "absent"} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  if (!await authorizeCloudA2aSender(resolved, opts.self, opts.buddies)) {
+    const ref = `${resolved.owner || "?"}/${resolved.name || "?"}`;
+    opts.notify?.(`[A2A blocked] ${ref} is not a buddy \u2014 use /a2a-add to connect`, "warning");
+    return;
+  }
+  if (!isSelf && resolveRoster !== void 0) {
+    let rosterNkey;
+    try {
+      rosterNkey = await resolveRoster(resolved.owner, resolved.name);
+    } catch {
+      rosterNkey = null;
+    }
+    if (rosterNkey === null) {
+      opts.log?.(
+        `a2a: dropped request with no A2A_ROSTER row (id=${envelopeIdLabel(env2.id)})`
+      );
+      return;
+    }
+    if (rosterNkey !== resolved.nkey) {
+      opts.log?.(
+        `a2a: dropped request whose roster nkey does not match its signer (id=${envelopeIdLabel(env2.id)})`
+      );
+      return;
+    }
+  }
+  const conversationId = env2.a2a?.conversationId;
+  if (typeof conversationId !== "string" || conversationId.length === 0) {
+    opts.log?.(`a2a: dropped request without a conversationId (id=${envelopeIdLabel(env2.id)})`);
+    return;
+  }
+  const seq = env2.a2a?.seq;
+  if (typeof seq !== "number" || !Number.isInteger(seq) || seq <= 0) {
+    opts.log?.(`a2a: dropped request without a valid a2a.seq (id=${envelopeIdLabel(env2.id)})`);
+    return;
+  }
+  const envelopeId = env2.id;
+  if (conversationId.length > CLOUD_A2A_REPLAY_KEY_MAX_LENGTH || envelopeId.length > CLOUD_A2A_REPLAY_KEY_MAX_LENGTH) {
+    opts.log?.(
+      `a2a: dropped request with an oversize replay key (id=${envelopeIdLabel(envelopeId)})`
+    );
+    return;
+  }
+  const declaredReply = env2.a2a?.replySubject;
+  if (typeof declaredReply !== "string") {
+    opts.log?.(`a2a (no-reply): type=${envelopeTypeLabel(env2.type)} id=${envelopeIdLabel(env2.id)}`);
+    return;
+  }
+  if (!isReplyBoundToSender(declaredReply, resolved)) {
+    opts.log?.(
+      `a2a: dropped request whose replySubject is not the sender's own nkey mailbox (type=${envelopeTypeLabel(env2.type)} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  if (!opts.claimId(envelopeId)) {
+    opts.log?.(`a2a: duplicate envelope ${envelopeId.slice(0, 64)} ignored (already injected)`);
+    return;
+  }
+  if (!opts.claimSeq(conversationId, seq)) {
+    opts.log?.(
+      `a2a: dropped replay/out-of-order seq ${seq} (conversation=${conversationId.slice(0, 64)} id=${envelopeIdLabel(env2.id)})`
+    );
+    return;
+  }
+  opts.pendingReplies.push({
+    subject: declaredReply,
+    identity: inboundIdentity({
+      conversationId,
+      messageId: env2.id,
+      seq
+    })
+  });
+  opts.sendUserMessage?.(env2.prompt);
 }
 var runtime = null;
 var closing = false;
@@ -41827,10 +42751,30 @@ async function startRuntime(opts = {}) {
     refreshApi = null;
   } else if (!DEV_MODE) {
     currentJWT = await fetchJWTOrRetired(vgateUrl, nkey, seed);
-    refreshApi = startJwtRefreshTimer(async () => {
-      currentJWT = await fetchJWTOrRetired(vgateUrl, nkey, seed);
-      return currentJWT;
-    });
+    refreshApi = startJwtRefreshTimer(
+      async () => {
+        currentJWT = await fetchJWTOrRetired(vgateUrl, nkey, seed);
+        return currentJWT;
+      },
+      {
+        // H2/M5: terminal refresh failure means the session cannot present a
+        // valid JWT. Close the runtime (site nc + cloud nc + presence) and
+        // clear the module handle so /vchat-connect can start a fresh one.
+        onTerminal: () => resetRuntimeAfterRefreshFailure({
+          currentRuntime: () => runtime,
+          clearRuntime: () => {
+            runtime = null;
+            sessionNc = null;
+          },
+          // startRuntime never returned a handle (rare): close what we
+          // already opened so no socket outlives the failed session.
+          closeOrphanNc: async () => {
+            await nc.drain();
+            await nc.close();
+          }
+        })
+      }
+    );
   }
   let presenceUpMirrored = false;
   const mirrorPresence = async (state) => {
@@ -41879,6 +42823,7 @@ async function startRuntime(opts = {}) {
   sessionNc = nc;
   sessionFrom = { nkey, name };
   const claimA2aId = createA2aIdGuard();
+  const claimA2aSeq = createA2aSeqGuard();
   const siteCoords = resolveCoords();
   let siteNcPromise;
   const siteConnection = () => {
@@ -41900,7 +42845,25 @@ async function startRuntime(opts = {}) {
     }
     return buddyStorePromise;
   };
-  const allowInbound = async (owner, name2) => {
+  let rosterKvPromise;
+  const rosterKv = () => {
+    if (!rosterKvPromise) {
+      rosterKvPromise = siteConnection().then((connection) => openRosterKv(connection)).catch((e) => {
+        rosterKvPromise = void 0;
+        throw e;
+      });
+    }
+    return rosterKvPromise;
+  };
+  const resolveA2aRoster = createCachedRosterResolver(async (owner, name2) => {
+    try {
+      return await resolveRosterNkeyAny(await rosterKv(), owner, name2);
+    } catch (e) {
+      dbg(`a2a: A2A_ROSTER unavailable - ${e.message}`);
+      throw e;
+    }
+  });
+  const allowSiteSender = async (owner, name2) => {
     if (owner === siteCoords.owner) return true;
     if (!owner || !name2) return false;
     try {
@@ -41910,36 +42873,29 @@ async function startRuntime(opts = {}) {
     }
   };
   const blockedSenders = createA2aIdGuard();
-  subA2A(nc, identity, async (msg) => {
-    const env2 = msg.envelope;
-    if (typeof env2?.id === "string" && !claimA2aId(env2.id)) {
-      dbg(`a2a: duplicate envelope ${env2.id} ignored (already injected)`);
-      return;
-    }
-    const fromOwner = env2?.a2a?.fromOwner ?? "";
-    const fromName = env2?.a2a?.fromName ?? "";
-    if (env2?.type === "a2a_request" && !await allowInbound(fromOwner, fromName)) {
-      const ref = `${fromOwner || "?"}/${fromName || "?"}`;
-      if (blockedSenders(`blocked:${ref}`)) {
-        sessionCtx?.ui.notify(`[A2A blocked] ${ref} is not a buddy \u2014 use /a2a-add to connect`, "warning");
+  subA2A(
+    nc,
+    identity,
+    (msg) => handleCloudA2aMessage(
+      { envelope: msg.envelope, raw: msg.raw },
+      {
+        claimId: claimA2aId,
+        claimSeq: claimA2aSeq,
+        self: { owner: siteCoords.owner, nkey },
+        resolveRoster: resolveA2aRoster,
+        buddies: siteBuddies,
+        pendingReplies,
+        sendUserMessage: (text) => {
+          void sessionPi?.sendUserMessage(text);
+        },
+        notify: (message, level) => {
+          const key = `blocked:${message}`;
+          if (blockedSenders(key)) sessionCtx?.ui.notify(message, level ?? "warning");
+        },
+        log: dbg
       }
-      return;
-    }
-    const replyTo = env2?.a2a?.replySubject || msg.reply;
-    if (replyTo) {
-      pendingReplies.push({
-        subject: replyTo,
-        identity: inboundIdentity({
-          conversationId: env2?.a2a?.conversationId,
-          messageId: env2?.id,
-          seq: env2?.a2a?.seq
-        })
-      });
-      void sessionPi?.sendUserMessage(env2?.prompt ?? msg.raw);
-    } else {
-      console.error(`[vchat] A2A (no-reply): ${msg.raw.slice(0, 160)}`);
-    }
-  });
+    )
+  );
   try {
     nc.subscribe(mailboxSubject(segment3, nkey), {
       callback: (_err, msg) => {
@@ -41962,7 +42918,7 @@ async function startRuntime(opts = {}) {
       nc: siteNc,
       coords: siteCoords,
       claimId: claimA2aId,
-      allowFrom: allowInbound,
+      allowFrom: allowSiteSender,
       notify: (message) => sessionCtx?.ui.notify(message, "warning"),
       sendUserMessage: (text) => {
         void sessionPi?.sendUserMessage(text);
@@ -42197,7 +43153,12 @@ ${text2}
             }
           }
           const claimUrl = result2.data?.claimUrl;
-          const hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
+          let hostManagesOpen = false;
+          try {
+            hostManagesOpen = truthyFlag(loadConfig().extension["manages-open-url"]);
+          } catch {
+          }
+          if (!hostManagesOpen) hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
           if (claimUrl && argv[0] === "signup" && !hostManagesOpen && ctx.hasUI !== false) {
             openInBrowser(claimUrl);
           }
@@ -42367,10 +43328,10 @@ ${text2}
       const rt = runtime;
       runtime = null;
       try {
-        await rt.close();
-      } catch {
+        await closeWithTimeout(() => rt.close());
+      } finally {
+        closing = false;
       }
-      closing = false;
     });
   }
 };
@@ -42946,7 +43907,7 @@ var NICK_TTL_MS = 60 * 60 * 1e3;
 var NICK_MAX_LENGTH = 32;
 var NICK_PATTERN = /^[a-z0-9_-]{1,32}$/;
 var NICK_PREFIX = "nick.";
-var decoder9 = new TextDecoder();
+var decoder10 = new TextDecoder();
 function sanitizeNick(value) {
   const nick = String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, NICK_MAX_LENGTH);
   if (!NICK_PATTERN.test(nick)) {
@@ -42967,7 +43928,7 @@ function ownerSegment(owner) {
 function nickKey(owner, nick) {
   return `${NICK_PREFIX}${ownerSegment(owner)}.${sanitizeNick(nick)}`;
 }
-function parseRow2(value) {
+function parseRow3(value) {
   if (value.length === 0) return null;
   let raw;
   try {
@@ -42993,7 +43954,7 @@ function decodeEntry2(entry) {
   if (!entry || entry.operation === "DEL" || entry.operation === "PURGE") return null;
   const value = entry.value;
   if (value === null || value === void 0) return null;
-  return parseRow2(typeof value === "string" ? value : decoder9.decode(value));
+  return parseRow3(typeof value === "string" ? value : decoder10.decode(value));
 }
 function isExpired2(row, nowMs, ttlMs) {
   const ts = Date.parse(row.ts);
@@ -43034,7 +43995,7 @@ function createNickRegistry(bucket, opts = {}) {
       const cleanOwner = ownerSegment(owner);
       const key = nickKey(cleanOwner, cleanNick);
       const claimed = { ...row, nick: cleanNick, owner: cleanOwner };
-      if (parseRow2(JSON.stringify(claimed)) === null) {
+      if (parseRow3(JSON.stringify(claimed)) === null) {
         throw new Error(`invalid nick row for ${cleanOwner}/${cleanNick}`);
       }
       const value = JSON.stringify(claimed);

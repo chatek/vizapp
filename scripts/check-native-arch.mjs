@@ -18,7 +18,7 @@
  *
  * A machine whose binaries are already correct exits without touching files.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +52,9 @@ function repair() {
   if (!binaries.includes('pty.node')) return false
   mkdirSync(releaseDir, { recursive: true })
   for (const name of binaries) copyFileSync(join(prebuildDir, name), join(releaseDir, name))
+  // npm re-extraction can drop the exec bit on spawn-helper; posix_spawnp then
+  // fails even though the arch is correct (measured 2026-12-07).
+  if (binaries.includes('spawn-helper')) chmodSync(join(releaseDir, 'spawn-helper'), 0o755)
   return true
 }
 
