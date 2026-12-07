@@ -247,10 +247,21 @@ export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onCh
     'closed': 'closed',
     'mutual-required': 'pending_outgoing',
     'curated-required': 'pending_curated',
+    // G2: 'absent' (no principal) hides the row — apply() filters it before
+    // this map is reached, so no ninth-state UI is ever drawn.
     'absent': 'none',
   }
   const consentState = (peer: VclawRosterPeer): FabricConsentState => {
     if (peer.consentVerdict === null) return 'unavailable'
+    if (peer.consentVerdict === 'mutual-required') {
+      // G2 direction rule: only a peer→viewer (incoming) pending edge may
+      // offer Accept. Every other shape — outgoing, or no direction at all
+      // because the endpoint has not supplied one — falls back to the
+      // conservative 'pending_outgoing' (Requested/disabled). The fallback
+      // never fabricates an Accept; the endpoint MUST supply direction for
+      // the incoming branch to render.
+      return peer.consentDirection === 'incoming' ? 'pending_incoming' : 'pending_outgoing'
+    }
     if (peer.consentVerdict !== undefined) return CONSENT_VERDICT_TO_STATE[peer.consentVerdict] ?? 'none'
     return 'none'
   }
@@ -275,9 +286,13 @@ export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onCh
     // the fail-closed banner) until a clean or fallback-bearing snapshot lands.
     if (snapshot.degraded !== undefined && snapshot.peers.length === 0) return
     appliedAt = snapshot.observedAt
-    publishFabricRoster(snapshot.peers.map(toEntry))
+    // G2: 'absent' = no principal behind the row. Drop it BEFORE building
+    // entries, so counts, groups, the tab badge and presence all exclude it —
+    // hiding the row is the whole contract; there is no ninth-state rendering.
+    const renderedPeers = snapshot.peers.filter((peer) => peer.consentVerdict !== 'absent')
+    publishFabricRoster(renderedPeers.map(toEntry))
     publishFabricPresence(
-      snapshot.peers.flatMap((peer) => peer.nodeId === undefined
+      renderedPeers.flatMap((peer) => peer.nodeId === undefined
         ? []
         : [{
             nodeId: peer.nodeId,

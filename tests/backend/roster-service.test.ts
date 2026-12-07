@@ -28,6 +28,7 @@ import {
 } from '../../electron/main/roster-service'
 import { registerIpc } from '../../electron/main/ipc'
 import type { IdentityResolver } from '../../electron/main/identity-resolver'
+import type { ConsentReading } from '../../electron/main/consent-client'
 import type { VclawInboxMessage, VclawInboxSnapshot } from '../../electron/main/inbox-spool'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 
@@ -833,31 +834,47 @@ describe('consent read seam (D-1)', () => {
   const claimedRunner = () =>
     vi.fn(async () => namesResult([{ owner: 'alice', name: 'alice-1', lastSeenMinute: 0 }]))
 
-  it('a resolved row gains its consentVerdict', async () => {
-    const read = vi.fn(async (): Promise<'allowed' | null> => 'allowed')
+  it('a resolved row gains its consentVerdict and no direction when none was supplied', async () => {
+    const read = vi.fn(async (): Promise<ConsentReading | null> => ({ verdict: 'allowed' }))
     const subject = service({ runner: resolvedRunner(), consentReader: { read } })
     const snapshot = await subject.refresh(true)
     subject.stop()
     expect(read).toHaveBeenCalledWith('node:alice')
     expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: 'allowed' })
+    expect(snapshot.peers[0].consentDirection).toBeUndefined()
+    expect(JSON.stringify(snapshot)).not.toContain('consentDirection')
+  })
+
+  it('carries consentDirection only when the reading carries one', async () => {
+    const read = vi.fn(async (): Promise<ConsentReading | null> => ({ verdict: 'mutual-required', direction: 'incoming' }))
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({
+      nodeId: 'node:alice',
+      consentVerdict: 'mutual-required',
+      consentDirection: 'incoming',
+    })
   })
 
   it('an unresolved (claimed-only) row gets no field and is never read', async () => {
-    const read = vi.fn(async () => 'allowed' as const)
+    const read = vi.fn(async (): Promise<ConsentReading | null> => ({ verdict: 'allowed' }))
     const subject = service({ runner: claimedRunner(), consentReader: { read } })
     const snapshot = await subject.refresh(true)
     subject.stop()
     expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
     expect(snapshot.peers[0].consentVerdict).toBeUndefined()
+    expect(snapshot.peers[0].consentDirection).toBeUndefined()
     expect(read).not.toHaveBeenCalled()
   })
 
   it('a null read is carried as consentVerdict: null (attempted-and-failed)', async () => {
-    const read = vi.fn(async () => null)
+    const read = vi.fn(async (): Promise<ConsentReading | null> => null)
     const subject = service({ runner: resolvedRunner(), consentReader: { read } })
     const snapshot = await subject.refresh(true)
     subject.stop()
     expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: null })
+    expect(snapshot.peers[0].consentDirection).toBeUndefined()
   })
 
   it('a throwing reader never breaks compute and leaves the field null', async () => {
@@ -873,7 +890,7 @@ describe('consent read seam (D-1)', () => {
 
   it('a hanging reader is raced against the 3 s bound (compute still completes)', async () => {
     vi.useFakeTimers()
-    const read = vi.fn((): Promise<'allowed' | null> => new Promise(() => {}))
+    const read = vi.fn((): Promise<ConsentReading | null> => new Promise(() => {}))
     const subject = service({ runner: resolvedRunner(), consentReader: { read } })
     const pending = subject.refresh(true)
     await vi.advanceTimersByTimeAsync(3_000)
@@ -882,17 +899,19 @@ describe('consent read seam (D-1)', () => {
     expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: null })
   })
 
-  it('no reader: snapshots carry no consentVerdict field anywhere', async () => {
+  it('no reader: snapshots carry no consent fields anywhere', async () => {
     const subject = service({ runner: resolvedRunner() })
     const snapshot = await subject.refresh(true)
     subject.stop()
     expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice' })
     expect(snapshot.peers[0].consentVerdict).toBeUndefined()
+    expect(snapshot.peers[0].consentDirection).toBeUndefined()
     expect(JSON.stringify(snapshot)).not.toContain('consentVerdict')
+    expect(JSON.stringify(snapshot)).not.toContain('consentDirection')
   })
 
   it('the presence-tick rebuild re-attaches the verdict without flapping', async () => {
-    const read = vi.fn(async () => 'blocked' as const)
+    const read = vi.fn(async (): Promise<ConsentReading | null> => ({ verdict: 'blocked' }))
     const subject = service({ runner: resolvedRunner(), consentReader: { read } })
     await subject.start()
     expect(subject.snapshot().peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: 'blocked' })

@@ -36,14 +36,14 @@ describe('consent read client', () => {
   it('a 200 {verdict} payload resolves the verdict, hits the endpoint once within the TTL', async () => {
     const fetchImpl = vi.fn(async () => ok({ verdict: 'allowed' }))
     const client = createConsentClient({ enabled: true, vgateUrl: 'https://vgate.example', fetchImpl })
-    await expect(client.read('node:alice')).resolves.toBe('allowed')
+    await expect(client.read('node:alice')).resolves.toEqual({ verdict: 'allowed' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://vgate.example/v1/arc/consent/active?peer=node%3Aalice',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     // Second call inside the TTL: cache hit, zero additional fetches.
-    await expect(client.read('node:alice')).resolves.toBe('allowed')
+    await expect(client.read('node:alice')).resolves.toEqual({ verdict: 'allowed' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
@@ -53,13 +53,52 @@ describe('consent read client', () => {
       vgateUrl: 'https://vgate.example',
       fetchImpl: vi.fn(async () => ok({ state: 'Mutual-Required ' })),
     })
-    await expect(stateClient.read('node:a')).resolves.toBe('mutual-required')
+    await expect(stateClient.read('node:a')).resolves.toEqual({ verdict: 'mutual-required' })
     const stringClient = createConsentClient({
       enabled: true,
       vgateUrl: 'https://vgate.example',
       fetchImpl: vi.fn(async () => new Response('"blocked"', { status: 200 })),
     })
-    await expect(stringClient.read('node:b')).resolves.toBe('blocked')
+    await expect(stringClient.read('node:b')).resolves.toEqual({ verdict: 'blocked' })
+  })
+
+  it('parses an optional direction and normalizes peer_to_viewer→incoming, viewer_to_peer→outgoing', async () => {
+    const cases: Array<[Record<string, unknown>, object]> = [
+      [{ verdict: 'mutual-required', direction: ' Peer_To_Viewer ' }, { verdict: 'mutual-required', direction: 'incoming' }],
+      [{ verdict: 'mutual-required', orientation: 'VIEWER_TO_PEER' }, { verdict: 'mutual-required', direction: 'outgoing' }],
+      [{ verdict: 'mutual-required', direction: 'INCOMING' }, { verdict: 'mutual-required', direction: 'incoming' }],
+    ]
+    for (const [body, expected] of cases) {
+      const client = createConsentClient({
+        enabled: true,
+        vgateUrl: 'https://vgate.example',
+        fetchImpl: vi.fn(async () => ok(body)),
+      })
+      await expect(client.read('node:pending')).resolves.toEqual(expected)
+    }
+  })
+
+  it('an unknown or absent direction is not invented, and the whole reading is cached', async () => {
+    const fetchImpl = vi.fn(async () => ok({ verdict: 'mutual-required', direction: 'sideways' }))
+    const client = createConsentClient({ enabled: true, vgateUrl: 'https://vgate.example', fetchImpl })
+    await expect(client.read('node:x')).resolves.toEqual({ verdict: 'mutual-required' })
+    await expect(client.read('node:x')).resolves.toEqual({ verdict: 'mutual-required' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('the cache preserves the direction; a bare string body carries none', async () => {
+    const fetchImpl = vi.fn(async () => ok({ verdict: 'mutual-required', direction: 'incoming' }))
+    const client = createConsentClient({ enabled: true, vgateUrl: 'https://vgate.example', fetchImpl })
+    await expect(client.read('node:in')).resolves.toEqual({ verdict: 'mutual-required', direction: 'incoming' })
+    await expect(client.read('node:in')).resolves.toEqual({ verdict: 'mutual-required', direction: 'incoming' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+    const stringClient = createConsentClient({
+      enabled: true,
+      vgateUrl: 'https://vgate.example',
+      fetchImpl: vi.fn(async () => new Response('"mutual-required"', { status: 200 })),
+    })
+    await expect(stringClient.read('node:bare')).resolves.toEqual({ verdict: 'mutual-required' })
   })
 
   it('an unknown verdict string answers null and is NOT cached (retried next call)', async () => {
@@ -73,8 +112,8 @@ describe('consent read client', () => {
   it('a clean 200 without a verdict value answers "absent" and IS cached', async () => {
     const fetchImpl = vi.fn(async () => ok({}))
     const client = createConsentClient({ enabled: true, vgateUrl: 'https://vgate.example', fetchImpl })
-    await expect(client.read('node:quiet')).resolves.toBe('absent')
-    await expect(client.read('node:quiet')).resolves.toBe('absent')
+    await expect(client.read('node:quiet')).resolves.toEqual({ verdict: 'absent' })
+    await expect(client.read('node:quiet')).resolves.toEqual({ verdict: 'absent' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
@@ -122,12 +161,12 @@ describe('consent read client', () => {
       fetchImpl,
       ttlMs: 1_000,
     })
-    await expect(client.read('node:x')).resolves.toBe('allowed')
+    await expect(client.read('node:x')).resolves.toEqual({ verdict: 'allowed' })
     vi.advanceTimersByTime(999)
-    await expect(client.read('node:x')).resolves.toBe('allowed')
+    await expect(client.read('node:x')).resolves.toEqual({ verdict: 'allowed' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(1)
-    await expect(client.read('node:x')).resolves.toBe('allowed')
+    await expect(client.read('node:x')).resolves.toEqual({ verdict: 'allowed' })
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 })

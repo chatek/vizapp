@@ -33,6 +33,12 @@ export interface VclawRosterPeer {
    * forced-'none' behavior, byte-identical).
    */
   consentVerdict?: 'allowed' | 'blocked' | 'closed' | 'mutual-required' | 'curated-required' | 'absent' | null
+  /**
+   * G2 direction of a pending edge, whenever the consent read supplies one:
+   * `incoming` = peer→viewer (Accept), `outgoing` = viewer→peer (Requested).
+   * Absent when the endpoint gave no direction — never invented.
+   */
+  consentDirection?: 'incoming' | 'outgoing'
 }
 
 export interface VclawRosterSnapshot {

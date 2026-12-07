@@ -36,12 +36,25 @@ const VERDICT_VALUES: readonly string[] = [
   'absent',
 ]
 
+/** Direction of a pending consent edge, normalized to the viewer's frame. */
+export type ConsentDirection = 'incoming' | 'outgoing'
+
+/**
+ * One consent read: the verdict plus an OPTIONAL edge direction. `direction`
+ * is present only when the endpoint supplied a recognizable one — an absent or
+ * unknown direction stays absent so the UI never invents an Accept.
+ */
+export interface ConsentReading {
+  verdict: ConsentVerdict
+  direction?: ConsentDirection
+}
+
 export interface ConsentClient {
   /**
-   * The active consent verdict for `peerNodeId`, 'absent' for a clean
-   * 200-without-verdict, or null when the read failed (not cached).
+   * The active consent reading for `peerNodeId` ('absent' verdict for a clean
+   * 200-without-verdict), or null when the read failed (not cached).
    */
-  read(peerNodeId: string): Promise<ConsentVerdict | null>
+  read(peerNodeId: string): Promise<ConsentReading | null>
 }
 
 export interface ConsentClientOptions {
@@ -63,24 +76,49 @@ export function consentReadGate(env: NodeJS.ProcessEnv = process.env): { enabled
   return { enabled: env[CONSENT_READ_FLAG] === '1' && vgateUrl.length > 0, vgateUrl }
 }
 
-/**
- * One 200 payload → a cached verdict ('allowed'…/'absent'), null (a nonempty
- * value that is not one of the six strings), or a thrown parse failure.
- * Accepted shapes: `{verdict: string}`, `{state: string}`, or a bare JSON
- * string body. Missing/empty value = a clean absent.
- */
-async function verdictFromResponse(response: Response): Promise<ConsentVerdict | null> {
-  let value: unknown
-  try {
-    const payload: unknown = await response.json()
-    if (typeof payload === 'string') value = payload
-    else if (isRecord(payload)) value = payload.verdict ?? payload.state
-  } catch {
-    return null
-  }
+const DIRECTION_VALUES: Readonly<Record<string, ConsentDirection>> = {
+  incoming: 'incoming',
+  outgoing: 'outgoing',
+  peer_to_viewer: 'incoming',
+  viewer_to_peer: 'outgoing',
+}
+
+/** A wire verdict string → the six-verdict closed set (empty = clean absent). */
+function normalizeVerdict(value: unknown): ConsentVerdict | null {
   if (typeof value !== 'string' || value.trim() === '') return 'absent'
   const normalized = value.trim().toLowerCase()
   return (VERDICT_VALUES as readonly string[]).includes(normalized) ? (normalized as ConsentVerdict) : null
+}
+
+/** A wire direction (`direction` or `orientation`) → the viewer-frame axis. */
+function normalizeDirection(value: unknown): ConsentDirection | undefined {
+  if (typeof value !== 'string') return undefined
+  return DIRECTION_VALUES[value.trim().toLowerCase()]
+}
+
+/**
+ * One 200 payload → a cached reading ('allowed'…/'absent' plus an optional
+ * direction), null (a nonempty value that is not one of the six strings), or
+ * a thrown parse failure. Accepted shapes: `{verdict|state: string, direction|
+ * orientation?: string}`, or a bare JSON string body (verdict only — no
+ * direction can be invented there). Missing/empty verdict = a clean absent.
+ */
+async function readingFromResponse(response: Response): Promise<ConsentReading | null> {
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    return null
+  }
+  if (typeof payload === 'string') {
+    const verdict = normalizeVerdict(payload)
+    return verdict === null ? null : { verdict }
+  }
+  if (!isRecord(payload)) return { verdict: 'absent' }
+  const verdict = normalizeVerdict(payload.verdict ?? payload.state)
+  if (verdict === null) return null
+  const direction = normalizeDirection(payload.direction ?? payload.orientation)
+  return direction === undefined ? { verdict } : { verdict, direction }
 }
 
 export function createConsentClient(options: ConsentClientOptions): ConsentClient {
@@ -93,32 +131,32 @@ export function createConsentClient(options: ConsentClientOptions): ConsentClien
   const timeoutMs = options.timeoutMs ?? CONSENT_READ_TIMEOUT_MS
   const ttlMs = options.ttlMs ?? CONSENT_READ_TTL_MS
   const base = options.vgateUrl.replace(/\/+$/, '')
-  const cache = new Map<string, { verdict: ConsentVerdict; expiresAt: number }>()
+  const cache = new Map<string, { reading: ConsentReading; expiresAt: number }>()
   return {
     async read(peerNodeId) {
       const id = peerNodeId.trim()
       if (id === '') return null
       const hit = cache.get(id)
       if (hit !== undefined) {
-        if (hit.expiresAt > Date.now()) return hit.verdict
+        if (hit.expiresAt > Date.now()) return hit.reading
         cache.delete(id)
       }
-      let verdict: ConsentVerdict | null
+      let reading: ConsentReading | null
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeoutMs)
       timer.unref?.()
       try {
         const url = `${base}/v1/arc/consent/active?peer=${encodeURIComponent(id)}`
         const response = await fetchImpl(url, { signal: controller.signal })
-        verdict = response.status === 200 ? await verdictFromResponse(response) : null
+        reading = response.status === 200 ? await readingFromResponse(response) : null
       } catch {
-        verdict = null
+        reading = null
       } finally {
         clearTimeout(timer)
       }
-      // Positive verdicts AND 'absent' are cached; null (failure) never is.
-      if (verdict !== null) cache.set(id, { verdict, expiresAt: Date.now() + ttlMs })
-      return verdict
+      // Positive readings AND 'absent' are cached whole; null (failure) never is.
+      if (reading !== null) cache.set(id, { reading, expiresAt: Date.now() + ttlMs })
+      return reading
     },
   }
 }

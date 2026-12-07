@@ -150,3 +150,54 @@ describe('startFabricRosterBridge forwarded events', () => {
     unsubRoster()
   })
 })
+
+describe('G2 consent mapping', () => {
+  it('drops an absent (no-principal) peer from both the roster and presence', async () => {
+    const rostered: string[][] = []
+    const unsubRoster = subscribeFabricRoster((entries) => rostered.push(entries.map((entry) => entry.nodeId)))
+    const presenceSeen: string[] = []
+    const unsubPresence = subscribeFabricPresence((entries) => presenceSeen.push(...entries.map((entry) => entry.nodeId)))
+    const api = fakeApi(async () => snapshot({ peers: [] }))
+    const teardown = startFabricRosterBridge(api)
+    api.fireChanged(snapshot({
+      observedAt: '2026-11-30T00:00:05Z',
+      peers: [
+        peer({ key: 'n-gone', nodeId: 'node-gone', consentVerdict: 'absent' }),
+        peer({ key: 'n-kept', nodeId: 'node-kept', consentVerdict: 'allowed' }),
+      ],
+    }))
+    expect(rostered).toEqual([['node-kept']])
+    expect(presenceSeen).toEqual(['node-kept'])
+    teardown()
+    unsubRoster()
+    unsubPresence()
+    await vi.advanceTimersByTimeAsync(10_000)
+  })
+
+  it('maps mutual-required by direction: incoming→pending_incoming, outgoing or missing→pending_outgoing', async () => {
+    const consents: Record<string, string> = {}
+    const unsubRoster = subscribeFabricRoster((entries) => {
+      for (const entry of entries) consents[entry.nodeId] = entry.consent
+    })
+    const api = fakeApi(async () => snapshot({ peers: [] }))
+    const teardown = startFabricRosterBridge(api)
+    api.fireChanged(snapshot({
+      observedAt: '2026-11-30T00:00:06Z',
+      peers: [
+        peer({ key: 'n-in', nodeId: 'node-in', consentVerdict: 'mutual-required', consentDirection: 'incoming' }),
+        peer({ key: 'n-out', nodeId: 'node-out', consentVerdict: 'mutual-required', consentDirection: 'outgoing' }),
+        peer({ key: 'n-none', nodeId: 'node-none', consentVerdict: 'mutual-required' }),
+        peer({ key: 'n-allowed', nodeId: 'node-allowed', consentVerdict: 'allowed' }),
+      ],
+    }))
+    expect(consents).toEqual({
+      'node-in': 'pending_incoming',
+      'node-out': 'pending_outgoing',
+      'node-none': 'pending_outgoing',
+      'node-allowed': 'mutual',
+    })
+    teardown()
+    unsubRoster()
+    await vi.advanceTimersByTimeAsync(10_000)
+  })
+})

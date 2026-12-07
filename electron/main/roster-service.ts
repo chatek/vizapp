@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { VclawInboxMessage, VclawInboxSnapshot } from './inbox-spool'
 import { vclawSdkRootDirectory } from './vclaw-sdk-root'
 import { isRecord } from './validation'
-import type { ConsentVerdict } from './consent-client'
+import type { ConsentReading } from './consent-client'
 import type { IdentityResolver } from './identity-resolver'
 import type { VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
 
@@ -241,11 +241,12 @@ export interface VclawRosterServiceOptions {
   /**
    * Consent-READ seam (D-1, People-tab completeness): for every row WITH a
    * `nodeId` the injected reader supplies the registry verdict, raced against a
-   * 3 s bound. Absent ⇒ no `consentVerdict` field anywhere (byte-for-byte the
+   * 3 s bound. Absent ⇒ no consent fields anywhere (byte-for-byte the
    * pre-consent behavior). A null answer is an ATTEMPTED read that failed and
    * is carried as `consentVerdict: null` so the UI maps it to 'unavailable'.
+   * A reading's `direction` is carried only when the endpoint supplied one.
    */
-  consentReader?: { read(peerNodeId: string): Promise<ConsentVerdict | null> }
+  consentReader?: { read(peerNodeId: string): Promise<ConsentReading | null> }
   /** Injected in tests; defaults to the vendored CLI's in-process runner. */
   runner?: VclawRosterRunner
   now?: () => number
@@ -399,9 +400,9 @@ const CONSENT_READ_TIMEOUT_MS = 3_000
  * must always complete.
  */
 async function readPeerConsent(
-  reader: { read(peerNodeId: string): Promise<ConsentVerdict | null> },
+  reader: { read(peerNodeId: string): Promise<ConsentReading | null> },
   nodeId: string,
-): Promise<ConsentVerdict | null> {
+): Promise<ConsentReading | null> {
   try {
     return await Promise.race([
       Promise.resolve(reader.read(nodeId)),
@@ -452,7 +453,7 @@ export class VclawRosterService {
   private readonly agentCards: (() => ReadonlyMap<string, { ts: number }> | undefined) | undefined
   private readonly hbLive: (() => ReadonlyMap<string, { ts: number }>) | undefined
   private readonly identityResolver: IdentityResolver | undefined
-  private readonly consentReader: { read(peerNodeId: string): Promise<ConsentVerdict | null> } | undefined
+  private readonly consentReader: { read(peerNodeId: string): Promise<ConsentReading | null> } | undefined
   private readonly runner: VclawRosterRunner | undefined
   private readonly now: () => number
   private readonly pollIntervalMs: number
@@ -656,23 +657,28 @@ export class VclawRosterService {
    * ATTEMPTED read that failed (timeout/throw/network) and is carried as
    * `consentVerdict: null` so the bridge maps it to 'unavailable' — a failed
    * read must never masquerade as a healthy 'none'. An absent reader returns
-   * the snapshot untouched (no field anywhere), and rows without a `nodeId`
-   * never get the field.
+   * the snapshot untouched (no fields anywhere), rows without a `nodeId` never
+   * get the fields, and `consentDirection` is attached only when the reading
+   * carries one (the endpoint never gets an invented direction).
    */
   private async withConsentVerdicts(snapshot: VclawRosterSnapshot): Promise<VclawRosterSnapshot> {
     const reader = this.consentReader
     if (reader === undefined) return snapshot
     const targets = snapshot.peers.filter((peer) => peer.nodeId !== undefined)
     if (targets.length === 0) return snapshot
-    const verdicts = await Promise.all(targets.map((peer) => readPeerConsent(reader, peer.nodeId as string)))
-    const byNodeId = new Map<string, ConsentVerdict | null>()
-    for (const [index, verdict] of verdicts.entries()) byNodeId.set(targets[index].nodeId as string, verdict)
+    const readings = await Promise.all(targets.map((peer) => readPeerConsent(reader, peer.nodeId as string)))
+    const byNodeId = new Map<string, ConsentReading | null>()
+    for (const [index, reading] of readings.entries()) byNodeId.set(targets[index].nodeId as string, reading)
     return {
       ...snapshot,
       peers: snapshot.peers.map((peer) => {
         if (peer.nodeId === undefined) return peer
-        const verdict = byNodeId.get(peer.nodeId)
-        return verdict === undefined ? peer : { ...peer, consentVerdict: verdict }
+        const reading = byNodeId.get(peer.nodeId)
+        if (reading === undefined) return peer
+        if (reading === null) return { ...peer, consentVerdict: null }
+        return reading.direction === undefined
+          ? { ...peer, consentVerdict: reading.verdict }
+          : { ...peer, consentVerdict: reading.verdict, consentDirection: reading.direction }
       }),
     }
   }

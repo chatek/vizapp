@@ -375,6 +375,7 @@ describe('consent verdict → CTA mapping (D-1)', () => {
     nodeId: string,
     handle: string,
     consentVerdict: VclawRosterPeer['consentVerdict'],
+    consentDirection?: VclawRosterPeer['consentDirection'],
   ): VclawRosterPeer => ({
     key: `${handle}/${handle}-1`,
     handle,
@@ -386,6 +387,7 @@ describe('consent verdict → CTA mapping (D-1)', () => {
     source: 'room-roster-kv',
     nodeId,
     consentVerdict,
+    consentDirection,
   })
 
   /**
@@ -427,11 +429,27 @@ describe('consent verdict → CTA mapping (D-1)', () => {
     expect(row.querySelector('button.people-cta')).toBeNull()
   })
 
-  it('a failed-read row (null) renders unavailable disabled CTAs; a no-verdict row keeps none', async () => {
+  it('mutual-required maps by direction: incoming renders Accept, outgoing renders Requested', async () => {
     await renderPeople()
     await act(async () => {
       await publishSnapshot([
-        peer('node:healthy', 'healthy-peer', 'absent'),
+        peer('node:in', 'incoming-peer', 'mutual-required', 'incoming'),
+        peer('node:out', 'outgoing-peer', 'mutual-required', 'outgoing'),
+      ])
+    })
+    const accept = rowFor('incoming-peer').querySelector<HTMLButtonElement>('button.people-cta')!
+    expect(accept.textContent).toContain('Accept')
+    expect(accept.disabled).toBe(false)
+    const requested = rowFor('outgoing-peer').querySelector<HTMLButtonElement>('button.people-cta')!
+    expect(requested.textContent).toContain('Requested')
+    expect(requested.disabled).toBe(true)
+  })
+
+  it('a failed-read row (null) renders unavailable disabled CTAs; a healthy row still renders', async () => {
+    await renderPeople()
+    await act(async () => {
+      await publishSnapshot([
+        peer('node:healthy', 'healthy-peer', 'allowed'),
         // null = the read was attempted and failed — must not masquerade as a
         // healthy 'none'. One verdict-carrying row keeps the roster out of the
         // all-unavailable fail-close so this row stays visible.
@@ -442,6 +460,15 @@ describe('consent verdict → CTA mapping (D-1)', () => {
     const connect = rowFor('failed-peer').querySelector<HTMLButtonElement>('button.people-cta')!
     expect(connect).not.toBeNull()
     expect(connect.disabled).toBe(true)
-    expect(rowFor('healthy-peer').textContent).toContain('Connect')
+    expect(rowFor('healthy-peer').textContent).toContain('Share Show')
+  })
+
+  it('an absent (no-principal) verdict renders no row at all', async () => {
+    await renderPeople()
+    await act(async () => {
+      await publishSnapshot([peer('node:absent', 'absent-peer', 'absent')])
+    })
+    expect($('.people-row')).toHaveLength(0)
+    expect(container.textContent).not.toContain('@absent-peer')
   })
 })
