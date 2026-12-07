@@ -93,8 +93,11 @@ export function assertPackagedModuleClosure(asarPath, rootDependencies) {
   const asarFiles = new Set(listPackage(asarPath, { isPack: false }).map((entry) => entry.replace(/^\//, '')))
   const packagePrefixes = new Set()
   for (const file of asarFiles) {
-    const match = /^(.+)\/package\.json$/.exec(file)
-    if (match && match[1].includes('node_modules/')) packagePrefixes.add(match[1])
+    // A package root is a DIRECT child of a node_modules dir; nested folders
+    // that merely carry their own package.json (fast-uri/benchmark) are not
+    // installed packages and their bench-only imports must not gate the build.
+    const match = /^(.+?\/node_modules\/(?:@[^/]+\/)?[^/]+)\/package\.json$/.exec(file)
+    if (match) packagePrefixes.add(match[1])
   }
 
   const missing = []
