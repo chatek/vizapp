@@ -21,6 +21,10 @@
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
       "integrity": "sha512-BHSkIwp+QffecJDaQpVVREUWbY7sDqNLXG6lnZSqdZLgZmguycQHVxU7/MIV5uiMtHQ77BPGOaHnr99GPOPxUQ=="
     },
+    "node_modules/@vizmaster/viz-shell-contract": {
+      "resolved": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz",
+      "integrity": "sha512-KZlCTpBQ4UartgMajqp1zCdt3ytjY2i2NY6qi8PrOsx/JLxCJLTJK1Zi8bLQ8d0TV+1LpVvuXRoULa81M7dx7g=="
+    },
     "node_modules/prime-agent": {
       "resolved": "file:vendor/prime-agent-0.7.0-gooeypi.1.tgz",
       "integrity": "sha512-WrsxPwAFfhuTnpL2q6x7wftoZJuzFJDVZ4YbmfkFLqqum05rE8GB8H6HGFAM9rCWa4mXBou4qoOpe7ryWU5j9Q=="
@@ -50,6 +54,11 @@
       "path": "vendor/vclawhub-agent-2.5.0.tgz",
       "integrity": "sha512-iCgDYflvPHz+U6G2Q9KfVSJ1D5WGkMZQZouShqfDRV+zI4U7HZmBXBhccdBmBtzpxYmUJrV6pe3JtHxAbHfZtA==",
       "note": "Superseded archive documented by vendor/vclawhub-agent-3.0.5.md; package.json installs 3.0.5, kept on disk for provenance."
+    },
+    "vclawhub-agent-3.0.5-base": {
+      "path": "vendor/vclawhub-agent-3.0.5.tgz",
+      "integrity": "sha512-Ip9ZRH6MXUp2Vfy3x0T+E+g3rq7GCCgcXWPqVgd8RwDWhZ7FiYDe0qnrdvwH0H9j+LrAxJmCMGx7eaFfPZVJww==",
+      "note": "Unpatched 3.0.5 pack from agent-sdk 81a9ad5, documented by vendor/vclawhub-agent-3.0.5.md; the installed artifact is the PATCHED vizmaster.1 repack (artifacts.vclawhub-agent)."
     }
   },
   "handoff": {

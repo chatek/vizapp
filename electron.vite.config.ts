@@ -10,8 +10,7 @@ const rendererAlias = fileURLToPath(new URL('./src', import.meta.url))
 
 // A2UI lives in the MiniApp checkout, not in VizApp's dependencies. Pin the
 // renderer to those copies so build, tests, and TS resolve one instance each.
-const a2uiPkg = (name: string) =>
-  fileURLToPath(new URL(`../MiniApp/a2ui/node_modules/${name}`, import.meta.url))
+const a2uiPkg = (name: string) => fileURLToPath(new URL(`../MiniApp/a2ui/node_modules/${name}`, import.meta.url))
 
 // Anchored regex aliases: string aliases prefix-bleed into subpaths
 // (`@a2ui/web_core` would also rewrite `@a2ui/web_core/universal`, landing on a
@@ -62,11 +61,7 @@ export default defineConfig({
     root: '.',
     plugins: [react()],
     resolve: {
-      alias: [
-        { find: /^@\//, replacement: `${rendererAlias}/` },
-        ...reactAliases,
-        ...a2uiAliases,
-      ],
+      alias: [{ find: /^@\//, replacement: `${rendererAlias}/` }, ...reactAliases, ...a2uiAliases],
       // VizApp and the A2UI packages each depend on React; share one instance
       // so hooks and context cross the boundary.
       dedupe: ['react', 'react-dom'],
@@ -87,10 +82,16 @@ export default defineConfig({
             // `/react/` rule, and only ever loads lazily through the
             // SurfaceHost's dynamic import (never referenced by index.html).
             if (
-              id.includes('/@a2ui/') || id.includes('/lit/') || id.includes('/@lit/') ||
-              id.includes('/markdown-it/') || id.includes('/clsx/') || id.includes('/zod') ||
-              id.includes('/signals-core/') || id.includes('/validate-color/')
-            ) return 'a2ui-vendor'
+              id.includes('/@a2ui/') ||
+              id.includes('/lit/') ||
+              id.includes('/@lit/') ||
+              id.includes('/markdown-it/') ||
+              id.includes('/clsx/') ||
+              id.includes('/zod') ||
+              id.includes('/signals-core/') ||
+              id.includes('/validate-color/')
+            )
+              return 'a2ui-vendor'
             if (id.includes('/@xterm/')) return 'terminal-vendor'
             if (id.includes('/react-markdown/') || id.includes('/remark-') || id.includes('/unified/')) return 'markdown-vendor'
             if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) return 'react-vendor'

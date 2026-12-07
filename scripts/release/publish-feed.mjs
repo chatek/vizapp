@@ -155,9 +155,7 @@ export async function runPublish(argv, deps = {}) {
     macFiles.push({ url: name, sha512, size })
     console.log('mac  ', name, size, sha512.slice(0, 12))
   }
-  const feeds = [
-    { name: FEED_NAMES.mac, body: buildFeed({ version: options.version, platform: 'mac', files: macFiles }) },
-  ]
+  const feeds = [{ name: FEED_NAMES.mac, body: buildFeed({ version: options.version, platform: 'mac', files: macFiles }) }]
   let winFile
   if (options.winExe) {
     copyArtefact(options, options.winExe, runner)

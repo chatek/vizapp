@@ -42,11 +42,7 @@ import path from 'node:path'
 import { Kvm } from '@nats-io/kv'
 import { createUser } from '@nats-io/nkeys'
 import { connect } from '@nats-io/transport-node'
-import {
-  createArcClient,
-  publicKeyFromSeed,
-  verifyFrameSignature,
-} from '@vclawhub/agent/arc'
+import { createArcClient, publicKeyFromSeed, verifyFrameSignature } from '@vclawhub/agent/arc'
 
 /** The bucket pi-a2a 0.6.0+ owns — mirror of arc/membership-kv.ts's constant. */
 const ROSTER_KV_BUCKET = 'A2A_ROSTER'
@@ -183,7 +179,9 @@ async function natsServerVersion(executable) {
   return new Promise((resolve) => {
     const child = spawn(executable, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] })
     let out = ''
-    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stdout.on('data', (chunk) => {
+      out += chunk
+    })
     child.on('error', () => resolve('unknown'))
     child.on('close', () => {
       const match = /v?\d+\.\d+\.\d+/.exec(out)
@@ -201,29 +199,26 @@ async function startEphemeralBroker({ storeDir, homeDir }) {
     probe.on('close', () => resolve(true))
   })
   if (!onPath) {
-    failBlocker(
-      'nats-server was not found on PATH. Install it (e.g. `brew install nats-server`) '
-      + 'or start a JetStream broker yourself and pass --url nats://host:port.',
-    )
+    failBlocker('nats-server was not found on PATH. Install it (e.g. `brew install nats-server`) ' + 'or start a JetStream broker yourself and pass --url nats://host:port.')
   }
   const version = await natsServerVersion(executable)
   const port = await freePort()
-  const child = spawn(executable, [
-    '-js',
-    '-addr', '127.0.0.1',
-    '-p', String(port),
-    '-store_dir', storeDir,
-  ], {
+  const child = spawn(executable, ['-js', '-addr', '127.0.0.1', '-p', String(port), '-store_dir', storeDir], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, HOME: homeDir },
   })
-  child.stderr.on('data', () => { /* broker chatter stays out of stdout */ })
+  child.stderr.on('data', () => {
+    /* broker chatter stays out of stdout */
+  })
   const url = `nats://127.0.0.1:${port}`
   await new Promise((/** @type {(value: void) => void} */ resolve, reject) => {
     const deadline = Date.now() + 10_000
     const probe = () => {
       const socket = net.connect(port, '127.0.0.1')
-      socket.once('connect', () => { socket.destroy(); resolve() })
+      socket.once('connect', () => {
+        socket.destroy()
+        resolve()
+      })
       socket.once('error', () => {
         socket.destroy()
         if (Date.now() > deadline) reject(new Error(`nats-server did not open ${url} within 10s`))
@@ -238,10 +233,15 @@ async function startEphemeralBroker({ storeDir, homeDir }) {
 
 function stopProcess(child) {
   return new Promise((/** @type {(value: void) => void} */ resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) { resolve(); return }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve()
+      return
+    }
     child.once('exit', resolve)
     child.kill('SIGTERM')
-    setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL') }, 2_000).unref?.()
+    setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+    }, 2_000).unref?.()
   })
 }
 
@@ -374,15 +374,9 @@ export async function runAcceptance(options = {}) {
     const frame = replay.frames[0]
     assert(frame.class === 'a2ui', `frame class was ${String(frame.class)}`)
     const parsed = JSON.parse(frame.text)
-    assert(
-      JSON.stringify(parsed) === JSON.stringify(JSON.parse(sentText)),
-      'replayed batch text did not deep-equal the sent batch',
-    )
+    assert(JSON.stringify(parsed) === JSON.stringify(JSON.parse(sentText)), 'replayed batch text did not deep-equal the sent batch')
     assert(typeof frame.sig === 'string' && frame.sig.length > 0, 'frame carried no sig')
-    assert(
-      verifyFrameSignature(frame, senderPublicKey) === true,
-      'frame signature did not verify against the generated public key',
-    )
+    assert(verifyFrameSignature(frame, senderPublicKey) === true, 'frame signature did not verify against the generated public key')
     assert(frame.verified === true, `frame.verified was ${String(frame.verified)}`)
     assert(replay.truncated === false, 'replay reported truncation')
 
@@ -425,8 +419,10 @@ if (isDirectRun()) {
   const args = process.argv.slice(2)
   let url
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--url') { url = args[i + 1]; i += 1 }
-    else if (args[i]?.startsWith('--url=')) url = args[i].slice('--url='.length)
+    if (args[i] === '--url') {
+      url = args[i + 1]
+      i += 1
+    } else if (args[i]?.startsWith('--url=')) url = args[i].slice('--url='.length)
     else if (args[i] === '--help') {
       console.log('usage: node scripts/release/a2ui-replay-acceptance.mjs [--url nats://host:port]')
       process.exit(0)

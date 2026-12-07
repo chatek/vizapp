@@ -1802,7 +1802,9 @@ describe('post-package verification helpers', () => {
 
   test('keeps every platform native unpack allowlist exact and architecture-specific', () => {
     const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-    expect(packageJson.author).toEqual({ name: 'GooeyPi contributors', email: '42459108+am-will@users.noreply.github.com' })
+    // Rebrand (93d919a7) updated package.json's author; the fork provenance
+    // (email/homepage below) stays unchanged.
+    expect(packageJson.author).toEqual({ name: 'VClaw Networks', email: '42459108+am-will@users.noreply.github.com' })
     expect(packageJson.description).toBe('A desktop workspace for Pi, OMP, and Prime Agent')
     expect(packageJson.homepage).toBe('https://github.com/am-will/gooey-pi')
     expect(packageJson.build.productName).toBe('VizMaster')
@@ -2250,8 +2252,14 @@ describe('vendored supply-chain pins', () => {
   test('every non-registry dependency in the lockfile matches its recorded pin exactly', () => {
     const lockfile = JSON.parse(readFileSync('package-lock.json', 'utf8'))
     const pins = JSON.parse(readFileSync('scripts/release/dependency-pins.json', 'utf8')).packages
-    const nonRegistry = (Object.entries(lockfile.packages ?? {}) as Array<[string, { resolved?: string; integrity?: string }]>).filter(
-      ([, entry]) => typeof entry.resolved === 'string' && entry.resolved.length > 0 && !entry.resolved.startsWith('https://registry.npmjs.org'),
+    const nonRegistry = (Object.entries(lockfile.packages ?? {}) as Array<[string, { resolved?: string; integrity?: string; link?: boolean }]>).filter(
+      ([, entry]) =>
+        typeof entry.resolved === 'string' &&
+        entry.resolved.length > 0 &&
+        !entry.resolved.startsWith('https://registry.npmjs.org') &&
+        // npm workspace links (link: true, e.g. @a2ui/react → ../MiniApp/a2ui)
+        // ship from this same commit; they have no tarball integrity to pin.
+        !entry.link,
     )
 
     // The lockfile sha512 hashes are the supply-chain integrity boundary for

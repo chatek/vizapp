@@ -506,6 +506,13 @@ export default function App() {
     if (!inspectorVisible) toggleInspector()
   }, [inspectorVisible, settingsState.selectInspectorTab, toggleInspector])
 
+  // Stable identity for the memoized Inspector: an inline arrow here would
+  // defeat React.memo on every App render (the memo contract the re-render
+  // containment test pins).
+  const handleInspectorTabChange = useCallback((tab: InspectorTab) => {
+    if (tab === 'vizshows') openInspectorTab(tab); else settingsState.selectInspectorTab(tab)
+  }, [openInspectorTab, settingsState.selectInspectorTab])
+
   // Stable identity: transcript-link effects install this as the vizshow
   // navigator and the inbox login jump depends on it; a new callback every
   // sidebar toggle would replay those effects.
@@ -1025,6 +1032,27 @@ export default function App() {
   }, [bridge, busy, externalSessionRunning, queuedMessages, sendPrompt, submitting])
 
   const vizshowBuilds = vizshow.snapshot?.builds ?? EMPTY_BUILDS
+
+  // Stable identity across App re-renders (sidebar toggles, transcript ticks):
+  // the Inspector is React.memo'd and this whole payload is one prop. Built
+  // from useCallback'd actions plus state that legitimately changes it.
+  // newSession is a plain function from useWorkspaceActions, so it rides a ref.
+  const newSessionRef = useRef(newSession)
+  newSessionRef.current = newSession
+  const inspectorVizShows = useMemo(() => ({
+    builds: vizshowBuilds,
+    registry: registryState,
+    syncPending: registrySyncPending,
+    onOpen: openVizshowBuild,
+    onOpenPublished: openVizshowPublished,
+    onOpenShared: openVizshowShared,
+    onOpenExternal: openVizshowBuildExternal,
+    onSync: syncRegistry,
+    onCreate: () => newSessionRef.current(),
+    onOpenWeb: openWebHome,
+    onOpenLocalApp: openVizShowHub,
+    onOpenHosted: openHostedGallery,
+  }), [vizshowBuilds, registryState, registrySyncPending, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
   // Fetch links/eligibility when the shelf tab opens and whenever the build list gains or loses a row.
   useEffect(() => {
     if (settingsState.inspectorTab !== 'vizshows') return
@@ -1043,7 +1071,7 @@ export default function App() {
   const vizFocusActive = vizFocus !== null
   const inspectorPane = inspectorVisible ? <>
     <ResizeHandle orientation="vertical" label="Resize inspector" value={layout.inspectorWidth} min={INSPECTOR_MIN} max={layout.inspectorMax} defaultValue={INSPECTOR_DEFAULT} onChange={layout.setInspectorWidth} />
-    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={(tab) => { if (tab === 'vizshows') openInspectorTab(tab); else settingsState.selectInspectorTab(tab) }} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} vizShows={{ builds: vizshowBuilds, registry: registryState, syncPending: registrySyncPending, onOpen: openVizshowBuild, onOpenPublished: openVizshowPublished, onOpenShared: openVizshowShared, onOpenExternal: openVizshowBuildExternal, onSync: syncRegistry, onCreate: () => newSession(), onOpenWeb: openWebHome, onOpenLocalApp: openVizShowHub, onOpenHosted: openHostedGallery }} overlay={layout.compactLayout} platform={platform} /></Suspense>
+    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={handleInspectorTabChange} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} vizShows={inspectorVizShows} overlay={layout.compactLayout} platform={platform} /></Suspense>
     <button type="button" className="panel-scrim panel-scrim--inspector" aria-label="Close inspector" onClick={toggleInspector} />
   </> : null
 
