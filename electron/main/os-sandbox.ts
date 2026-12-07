@@ -44,9 +44,7 @@ export interface OsSandboxGate {
  * behavior byte-for-byte.
  */
 export function shouldEnableOsSandbox(gate: OsSandboxGate): boolean {
-  return gate.isPackaged
-    && (gate.platform ?? process.platform) === 'darwin'
-    && gate.stateDirectory !== GENERIC_OMP_STATE_DIR
+  return gate.isPackaged && (gate.platform ?? process.platform) === 'darwin' && gate.stateDirectory !== GENERIC_OMP_STATE_DIR
 }
 
 export interface OsSandboxInvocation {
@@ -74,12 +72,7 @@ export interface OsSandboxWrapOptions {
  * Enabled mode fails closed: a missing sandbox binary or a missing executable
  * directory throws instead of silently spawning the harness unsandboxed.
  */
-export function wrapHarnessInvocation(
-  file: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  options: OsSandboxWrapOptions = {},
-): OsSandboxInvocation {
+export function wrapHarnessInvocation(file: string, args: readonly string[], env: NodeJS.ProcessEnv, options: OsSandboxWrapOptions = {}): OsSandboxInvocation {
   if (!osSandboxEnabled) return { file, args: [...args], env }
 
   const platform = options.platform ?? process.platform
@@ -139,6 +132,13 @@ function schemeString(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
 }
 
+/** The enclosing macOS .app bundle, or the executable's directory when there is none. */
+function appBundleRoot(executable: string): string {
+  const marker = '.app/'
+  const index = executable.indexOf(marker)
+  return index > 0 ? executable.slice(0, index + marker.length - 1) : dirname(executable)
+}
+
 /**
  * Builds the per-spawn profile. Rule order matters: `sandbox-exec` applies the
  * last matching rule, so the broad home deny comes first and the narrow
@@ -149,8 +149,7 @@ function buildOsSandboxProfile(home: string, executable: string, workingDirector
   // the kernel's resolved path is covered as well as the lexical one.
   const homeRoots = [...new Set([home, realpathOrSelf(home)])].filter((root) => root.startsWith('/'))
   const vizmasterRoots = homeRoots.map((root) => join(root, '.vizmaster'))
-  const readWriteRoots = ['default', 'agent', 'config', 'vizshow', 'run']
-    .flatMap((name) => vizmasterRoots.map((root) => join(root, name)))
+  const readWriteRoots = ['default', 'agent', 'config', 'vizshow', 'run', 'natives'].flatMap((name) => vizmasterRoots.map((root) => join(root, name)))
 
   const rules = ['(version 1)', '(allow default)']
   for (const root of homeRoots) {
@@ -177,14 +176,28 @@ function buildOsSandboxProfile(home: string, executable: string, workingDirector
     rules.push(`(allow file-read-metadata (literal ${schemeString(root)}))`)
   }
   // The executable itself must be readable/executable even when it lives in a
-  // package-manager directory under the (denied) home.
-  rules.push(`(allow file-read* (literal ${schemeString(executable)}))`)
+  // package-manager directory under the (denied) home. OMP's bundled runtime
+  // also reads its own directory and the app bundle (extensions live in
+  // Contents/Resources/extensions), which is under home for an unpacked QA app.
+  const executableDirectory = dirname(executable)
+  const appRoot = appBundleRoot(executable)
+  for (const root of new Set([executableDirectory, appRoot])) {
+    rules.push(`(allow file-read* (subpath ${schemeString(root)}))`)
+  }
+  // OMP's Bun runtime keeps two caches at its legacy ~/.omp root even when
+  // PI_CONFIG_DIR points the agent state at ~/.vizmaster: the native addon
+  // extraction and the touch-hook preload. Allow only those caches; sessions,
+  // credentials and every other ~/.omp path stay denied.
+  for (const root of homeRoots) {
+    for (const segments of [['agent', 'cache'], ['natives']] as const) {
+      rules.push(`(allow file-read* file-write* (subpath ${schemeString(join(root, '.omp', ...segments))}))`)
+    }
+  }
   // The active project's folder: multi-project members keep their work anywhere
   // on the OS, and the harness's cwd IS that folder. Allow it read/write after
   // the home deny; everything else under the home stays denied.
   if (workingDirectory) {
-    const projectRoots = [...new Set([workingDirectory, realpathOrSelf(workingDirectory)])]
-      .filter((root) => root.startsWith('/'))
+    const projectRoots = [...new Set([workingDirectory, realpathOrSelf(workingDirectory)])].filter((root) => root.startsWith('/'))
     for (const root of projectRoots) {
       rules.push(`(allow file-read* file-write* (subpath ${schemeString(root)}))`)
     }

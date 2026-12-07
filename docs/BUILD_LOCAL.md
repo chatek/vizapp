@@ -32,6 +32,34 @@ or Developer-ID-signed bundle, a tested update feed, or anything you may ship.
 
 ---
 
+## Fast local QA rebuild
+
+The one command for re-running the packaged QA app after a source change:
+
+```bash
+npm run qa:mac:check                    # read-only prerequisite check (nothing built, nothing opened)
+npm run qa:mac                          # rebuild from current source, verify, open the fresh app
+npm run qa:mac -- --no-open             # build and print the app path without opening
+npm run qa:mac -- --replace-dev         # stop the exact local electron-vite dev tree, then launch
+```
+
+- `qa:mac:check` is read-only: it lists the hot-patch prerequisites — the `@sinclair/typebox`,
+  `partial-json`, `@a2ui/web_core`, `@a2ui/react` dependencies, the `@vizmaster/vizshow-contract`
+  package, the sandbox source markers (`appBundleRoot` and the `.omp` cache rule in
+  `electron/main/os-sandbox.ts`), the member payload (`product/payload/BUILD.json` + `dist`), and
+  the vendored `omp-darwin-<arch>` binary — and builds nothing.
+- `qa:mac` rebuilds from the current source through `package:mac:local-qa --skip-verify` and
+  opens the fresh app. It **refuses to build** when any prerequisite above is missing, instead of
+  producing an app that cannot run.
+- `qa:mac` verifies the packaged `app.asar` contains those dependencies before opening anything.
+- `--no-open` stops after the build and prints the app path.
+- If a VizMaster single-instance lock is held, the default **refuses to launch** rather than
+  killing something. `--replace-dev` is the opt-in: it stops only the exact local
+  `electron-vite dev` tree, never an unrelated app.
+- **Never hand-patch `release/`.** It is throwaway build output; a fix belongs in the checkout or
+  its installed dependencies, and then in a rebuild.
+- This is **local QA only**: unsigned, not a release, no publish, no DMG promotion.
+
 ## 1 · When a local build is legitimate
 
 To answer one of these questions:

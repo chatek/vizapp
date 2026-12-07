@@ -21,6 +21,10 @@ Building and packaging have one entry point: start at [`docs/BUILD.md`](docs/BUI
 - **Local packaging** for QA is the `npm run package:<platform>:local-qa` family and the
   `--dir` flow in [`docs/BUILD_LOCAL.md`](docs/BUILD_LOCAL.md). These artefacts are
   unsigned and for smoke-testing only; never present one as a release.
+- **Re-running the packaged QA app is `npm run qa:mac`** (check prereqs first with
+  `npm run qa:mac:check`). It rebuilds from current source and verifies the hot-patch
+  prerequisites before opening. Never hand-patch `release/` — fix the checkout or its
+  installed dependencies and rebuild.
 - **Official releases are cut by the maintainer**, not by CI. There is no automated release
   pipeline in this repository; do not document or plan one without also adding the workflow
   that runs it.
