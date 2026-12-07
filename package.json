@@ -132,8 +132,8 @@
       "!**/node_modules/prime-agent/docs/**",
       "!**/node_modules/prime-agent/dist/bundle/**",
       "!**/node_modules/prime-agent/dist/modes/**",
-      "!**/node_modules/prime-agent/**/*.map",
-      "!**/node_modules/prime-agent/**/*.d.ts",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.ts",
       "!**/node_modules/@earendil-works/pi-tui/**",
       "!**/node_modules/koffi/**"
     ],
