@@ -3,6 +3,7 @@ import { Layers, PanelRightClose, Terminal, Users } from 'lucide-react'
 import type { BrowserAnnotationsApi } from '@/hooks/useBrowserAnnotations'
 import type { StampedPointerEvent } from '@/hooks/useAgentBrowserTabs'
 import type { AgentBrowserTabRecord, AutomationScheduleRecord, GitStatus, InspectorTab, NativeHeartbeatRecord, ProjectRecord, RuntimeInfo, TranscriptMessage } from '@/types/api'
+import type { VclawChannelEntry } from '@/lib/vclaw-channel'
 import type { AgentSlotRect } from './AgentBrowserLayer'
 import { BrowserPanel } from './inspector/BrowserPanel'
 import { ChangesPanel } from './inspector/ChangesPanel'
@@ -20,8 +21,8 @@ export interface InspectorProps {
   appThemeMode?: 'light' | 'dark'
   activeTab: InspectorTab
   onTabChange(tab: InspectorTab): void
-  /** Run one /vclaw command through the session's prompt lane. */
-  onRunVclawCommand(command: string): void
+  /** The VClaw tab's own OMP channel: entries, busy state, and its run entry point. */
+  vclawChannel: { entries: VclawChannelEntry[]; busy: boolean; disabledReason?: string; run(command: string): void }
   onClose(): void
   /** Active harness agent name ("Prime Agent" / "OMP"). */
   agentName?: string
@@ -72,7 +73,7 @@ export interface InspectorProps {
 const tabs: Array<{ id: InspectorTab; label: string; icon?: typeof Users }> = [{ id: 'people', label: 'People', icon: Users }, { id: 'vizshows', label: 'VizShows', icon: Layers }, { id: 'vclaw', label: 'VClaw', icon: Terminal }, { id: 'files', label: 'Files' }, { id: 'summary', label: 'Summary' }]
 
 /** Memoized so streaming transcript updates (which this component only consumes in the Summary and VClaw tabs) do not re-render the inspector shell. */
-export const Inspector = memo(function Inspector({ activeTab, onTabChange, onRunVclawCommand, onClose, agentName, shortName, project, cwd, runtime, messages, git, automations, heartbeats, onOpenAutomation, browserHome, browserNavigationRequest, onBrowserNavigationRequestHandled, browserAnnotations, agentBrowserTabs, activeAgentTabId, agentPreviewSelected, onSelectAgentTab, onCloseAgentTab, onShowBrowserPreview, onAgentSlotRect, agentSessionKey, onPreviewContext, previewPointerEvent, onNavigateAgentTab, onRefreshGit, onOpenExternal, onRevealPath, onGrantProject, shareShowId, vizShows, overlay = false, platform = 'darwin', appThemeMode = 'light' }: InspectorProps) {
+export const Inspector = memo(function Inspector({ activeTab, onTabChange, vclawChannel, onClose, agentName, shortName, project, cwd, runtime, messages, git, automations, heartbeats, onOpenAutomation, browserHome, browserNavigationRequest, onBrowserNavigationRequestHandled, browserAnnotations, agentBrowserTabs, activeAgentTabId, agentPreviewSelected, onSelectAgentTab, onCloseAgentTab, onShowBrowserPreview, onAgentSlotRect, agentSessionKey, onPreviewContext, previewPointerEvent, onNavigateAgentTab, onRefreshGit, onOpenExternal, onRevealPath, onGrantProject, shareShowId, vizShows, overlay = false, platform = 'darwin', appThemeMode = 'light' }: InspectorProps) {
   const inspectorRef = useFocusTrap<HTMLElement>(overlay, onClose)
   const rosterCount = useFabricRosterCount()
   // Legacy stored state: 'inbox' was absorbed into 'people'. Normalize once, here,
@@ -100,7 +101,7 @@ export const Inspector = memo(function Inspector({ activeTab, onTabChange, onRun
       {resolvedTab === 'summary' ? <SummaryPanel agentName={agentName} shortName={shortName} project={project} runtime={runtime} messages={messages} git={git} automations={automations} heartbeats={heartbeats} onOpenAutomation={onOpenAutomation}/> : null}
       {resolvedTab === 'changes' ? <ChangesPanel key={cwd ?? 'no-workspace'} cwd={cwd} git={git} readOnly={project?.readOnly === true} onGrantProject={onGrantProject} onRefreshGit={onRefreshGit}/> : null}
       {resolvedTab === 'browser' ? <BrowserPanel platform={platform} home={browserHome} appThemeMode={appThemeMode} navigationRequest={browserNavigationRequest} onNavigationRequestHandled={onBrowserNavigationRequestHandled} onOpenExternal={onOpenExternal} annotations={browserAnnotations} agentTabs={agentBrowserTabs} activeAgentTabId={activeAgentTabId} previewSelected={agentPreviewSelected} onSelectAgentTab={onSelectAgentTab} onCloseAgentTab={onCloseAgentTab} onShowPreview={onShowBrowserPreview} onAgentSlotRect={onAgentSlotRect} agentSessionKey={agentSessionKey} onPreviewContext={onPreviewContext} previewPointerEvent={previewPointerEvent} onNavigateAgentTab={onNavigateAgentTab}/> : null}
-      {resolvedTab === 'vclaw' ? <VclawPanel messages={messages} onRunCommand={onRunVclawCommand}/> : null}
+      {resolvedTab === 'vclaw' ? <VclawPanel entries={vclawChannel.entries} busy={vclawChannel.busy} disabledReason={vclawChannel.disabledReason} onRunCommand={vclawChannel.run}/> : null}
       {resolvedTab === 'files' ? <FilesPanel project={project} git={git} onReveal={onRevealPath}/> : null}
       {resolvedTab === 'people' ? <PeoplePanel showId={shareShowId ?? null}/> : null}
       {resolvedTab === 'vizshows' && vizShows ? <VizShowsIndex {...vizShows} compact /> : null}

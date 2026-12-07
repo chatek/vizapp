@@ -29,6 +29,7 @@ import { AgentBrowserLayer, type AgentSlotRect } from '@/components/AgentBrowser
 import { useAgentBrowserTabs } from '@/hooks/useAgentBrowserTabs'
 import { useVizshow } from '@/hooks/useVizshow'
 import { useAgentEvents } from '@/hooks/useAgentEvents'
+import { useVclawChannel } from '@/hooks/useVclawChannel'
 import { useAppSettings } from '@/hooks/useAppSettings'
 import { useAppUpdates } from '@/hooks/useAppUpdates'
 import { useBootstrap } from '@/hooks/useBootstrap'
@@ -383,6 +384,8 @@ export default function App() {
     } catch (error) { if (gitRequestRef.current === requestId && workspace.workspaceRef.current.cwd === cwd) reportError(error) }
   }, [activeCwd, bridge, reportError, workspace.workspaceRef])
 
+  const vclawChannel = useVclawChannel({ bridge, cwd: activeCwd })
+
   useAgentEvents({
     bridge, runtimeIdRef: workspace.runtimeIdRef, runtimeSessionsRef: workspace.runtimeSessionsRef,
     runtimeOwnerRef: workspace.runtimeOwnerRef, workspaceRef: workspace.workspaceRef,
@@ -390,6 +393,7 @@ export default function App() {
     clearQueuedPromptFlushFailures: workspace.clearQueuedPromptFlushFailures,
     clearQueuedPrompts: workspace.clearQueuedPrompts, queueAgentEvent: workspace.queueAgentEvent,
     reconcileTranscriptForEvent: workspace.reconcileTranscriptForEvent,
+    isForeignRuntime: vclawChannel.isChannelRuntime,
     showExtensionUi: extension.showExtensionUi, clearExtensionUi: extension.clearExtensionUi,
     refreshGit, refreshGitOnTerminalEvent: Boolean(activeCwd),
     activeSessionVisible: view === 'session',
@@ -534,12 +538,6 @@ export default function App() {
   const handleInspectorTabChange = useCallback((tab: InspectorTab) => {
     if (tab === 'vizshows') openInspectorTab(tab); else settingsState.selectInspectorTab(tab)
   }, [openInspectorTab, settingsState.selectInspectorTab])
-
-  // Same memo contract as above: the VClaw panel's run command must keep one
-  // identity or every App render re-renders the memoized Inspector subtree.
-  const runVclawCommand = useCallback((command: string) => {
-    void sendPrompt(command).catch(() => undefined)
-  }, [sendPrompt])
 
   // Stable identity: transcript-link effects install this as the vizshow
   // navigator and the inbox login jump depends on it; a new callback every
@@ -1099,7 +1097,7 @@ export default function App() {
   const vizFocusActive = vizFocus !== null
   const inspectorPane = inspectorVisible ? <>
     <ResizeHandle orientation="vertical" label="Resize inspector" value={layout.inspectorWidth} min={INSPECTOR_MIN} max={layout.inspectorMax} defaultValue={INSPECTOR_DEFAULT} onChange={layout.setInspectorWidth} />
-    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={handleInspectorTabChange} onRunVclawCommand={runVclawCommand} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' || settingsState.inspectorTab === 'vclaw' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} vizShows={inspectorVizShows} overlay={layout.compactLayout} platform={platform} /></Suspense>
+    <Suspense fallback={<LoadingPanel label="inspector" />}><Inspector key={`inspector-${browserGeneration}`} appThemeMode={titleBarThemeOf(settingsState.settings.theme, window.matchMedia('(prefers-color-scheme: dark)').matches)} activeTab={settingsState.inspectorTab} onTabChange={handleInspectorTabChange} vclawChannel={vclawChannel} onClose={toggleInspector} agentName={HARNESS_AGENT_NAMES[activeHarness]} shortName={HARNESS_SHORT_NAMES[activeHarness]} project={activeProject} cwd={activeCwd} runtime={workspace.runtime} messages={settingsState.inspectorTab === 'summary' ? workspace.messages : EMPTY_MESSAGES} git={git} automations={inspectorAutomations} heartbeats={inspectorHeartbeats} onOpenAutomation={openAutomation} browserHome={settingsState.settings.browserHome} browserNavigationRequest={browserNavigationRequest} onBrowserNavigationRequestHandled={handleBrowserNavigationRequest} browserAnnotations={browserAnnotations} agentBrowserTabs={activeAgentTabs} activeAgentTabId={activeAgentTabId} agentPreviewSelected={agentPreviewSelected} onSelectAgentTab={selectAgentTab} onCloseAgentTab={agentBrowser.close} onShowBrowserPreview={showBrowserPreview} onAgentSlotRect={setAgentSlotRect} agentSessionKey={activeRuntimeSessionFile ?? activeSessionFilePath} onPreviewContext={previewContext} previewPointerEvent={agentBrowser.pointerEvent?.tabId === 'preview' ? agentBrowser.pointerEvent : null} onNavigateAgentTab={navigateAgentTab} onRefreshGit={refreshGit} onOpenExternal={openExternal} onRevealPath={revealInFileManager} onGrantProject={grantActiveProject} shareShowId={currentShowId} vizShows={inspectorVizShows} overlay={layout.compactLayout} platform={platform} /></Suspense>
     <button type="button" className="panel-scrim panel-scrim--inspector" aria-label="Close inspector" onClick={toggleInspector} />
   </> : null
 

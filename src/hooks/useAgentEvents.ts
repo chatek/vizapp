@@ -19,6 +19,8 @@ interface UseAgentEventsOptions {
   clearQueuedPrompts?(): void
   queueAgentEvent(event: Record<string, unknown>): void
   reconcileTranscriptForEvent(runtimeId: string, event: Record<string, unknown>): void
+  /** Runtimes owned by another surface (the VClaw channel): never touch session state. */
+  isForeignRuntime?(runtimeId: string): boolean
   showExtensionUi(runtimeId: string, event: Record<string, unknown>): void
   clearExtensionUi(runtimeId?: string): void
   refreshGit(): Promise<void>
@@ -39,6 +41,7 @@ export function useAgentEvents({
   clearQueuedPrompts = () => undefined,
   queueAgentEvent,
   reconcileTranscriptForEvent,
+  isForeignRuntime,
   showExtensionUi,
   clearExtensionUi,
   refreshGit,
@@ -57,6 +60,7 @@ export function useAgentEvents({
     }
     const unsubscribe = bridge.agent.onEvent(({ runtimeId, event }) => {
       const type = typeof event.type === 'string' ? event.type : ''
+      if (isForeignRuntime?.(runtimeId)) return
       const sessionFile = runtimeSessionsRef.current.get(runtimeId)
         ?? (runtimeIdRef.current === runtimeId ? workspaceRef.current.sessionFile : undefined)
       if (sessionFile) {
@@ -147,6 +151,7 @@ export function useAgentEvents({
     clearQueuedPromptFlushFailures,
     clearQueuedPrompts,
     reconcileQueuedPrompts,
+    isForeignRuntime,
     workspaceRef,
     queueAgentEvent,
     reconcileTranscriptForEvent,

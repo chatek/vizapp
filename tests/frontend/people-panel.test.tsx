@@ -79,7 +79,7 @@ const renderPeople = async (props: { showId?: string | null } = { showId: 'show-
 const inspectorProps = (activeTab: InspectorTab): InspectorProps => ({
   activeTab,
   onTabChange: vi.fn(),
-  onRunVclawCommand: vi.fn(),
+  vclawChannel: { entries: [], busy: false, run: vi.fn() },
   onClose: vi.fn(),
   messages: [],
   git: { files: [] } as unknown as InspectorProps['git'],

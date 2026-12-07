@@ -107,9 +107,9 @@ describe('inspector re-render containment', () => {
     await toggleSidebar()
     const last = props[props.length - 1]
     expect(last).not.toBe(first)
-    // The vclaw tab also reads the transcript, and App keeps one array identity.
-    expect(last.messages.length).toBeGreaterThan(0)
     expect(last.messages).toBe(first.messages)
+    expect(last.vclawChannel).toBe(first.vclawChannel)
+    expect(last.vclawChannel.entries).toBe(first.vclawChannel.entries)
     expect(last.git).toBe(first.git)
     expect(last.browserAnnotations).toBe(first.browserAnnotations)
     expect(last.automations).toBe(first.automations)

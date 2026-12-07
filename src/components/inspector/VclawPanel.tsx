@@ -1,6 +1,6 @@
 import { ArrowUp } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
-import type { TranscriptMessage } from '@/types/api'
+import { normalizeVclawCommand, type VclawChannelEntry } from '@/lib/vclaw-channel'
 
 const QUICK_COMMANDS = [
   { label: 'Status', command: '/vclaw status' },
@@ -11,22 +11,28 @@ const QUICK_COMMANDS = [
 
 const MAX_INPUT_HEIGHT = 120
 
+type VclawPanelProps = {
+  entries: VclawChannelEntry[]
+  busy: boolean
+  disabledReason?: string
+  onRunCommand: (command: string) => void
+}
+
 /**
- * VClaw inspector tab: fixed quick commands, the session's durable `/vclaw`
- * output rows, and a dedicated console composer. Purely presentational —
- * commands leave through `onRunCommand`; this panel never dispatches intents
- * or touches IPC.
+ * VClaw inspector tab: fixed quick commands, this channel's durable `/vclaw`
+ * rows, and a dedicated console composer. Purely presentational — commands
+ * leave through `onRunCommand`; this panel never dispatches intents or touches
+ * IPC, and never reads the main transcript.
  */
-export function VclawPanel({ messages, onRunCommand }: { messages: TranscriptMessage[]; onRunCommand: (command: string) => void }) {
+export function VclawPanel({ entries, busy, disabledReason, onRunCommand }: VclawPanelProps) {
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const logRef = useRef<HTMLDivElement>(null)
-  const rows = messages.filter((message) => message.kind === 'vclaw_cmd').slice(-50)
 
   useEffect(() => {
     const log = logRef.current
     if (log) log.scrollTop = log.scrollHeight
-  }, [rows.length])
+  }, [entries.length])
 
   useEffect(() => {
     const input = inputRef.current
@@ -35,10 +41,10 @@ export function VclawPanel({ messages, onRunCommand }: { messages: TranscriptMes
     input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT)}px`
   }, [draft])
 
+  const blocked = Boolean(disabledReason)
   const send = () => {
-    const trimmed = draft.trim()
-    if (!trimmed) return
-    const command = /^\/vclaw\b/.test(trimmed) || trimmed.startsWith('/') ? trimmed : `/vclaw ${trimmed}`
+    const command = normalizeVclawCommand(draft)
+    if (!command || blocked || busy) return
     onRunCommand(command)
     setDraft('')
     inputRef.current?.focus()
@@ -64,7 +70,7 @@ export function VclawPanel({ messages, onRunCommand }: { messages: TranscriptMes
     <section className="inspector-vclaw" aria-label="VClaw">
       <div>
         <h2 className="inspector-vclaw__title">VClaw</h2>
-        <p className="inspector-vclaw__subtitle">Fabric commands and recent output</p>
+        <p className="inspector-vclaw__subtitle">Fabric commands and channel output</p>
       </div>
       <div className="inspector-vclaw__actions">
         {QUICK_COMMANDS.map((entry) => (
@@ -74,21 +80,37 @@ export function VclawPanel({ messages, onRunCommand }: { messages: TranscriptMes
         ))}
       </div>
       <div className="inspector-vclaw__recent" ref={logRef}>
-        {rows.length === 0 ? (
-          <p className="inspector-vclaw__empty">No /vclaw output in this session yet. Type a command below.</p>
+        {entries.length === 0 ? (
+          <p className="inspector-vclaw__empty">No /vclaw output in this channel yet. Type a command below.</p>
         ) : (
           <ul className="inspector-vclaw__rows">
-            {rows.map((message) => (
-              <li key={message.id} className="inspector-vclaw__row">
-                <div className="inspector-vclaw__row-head">
-                  <code className="inspector-vclaw__verb">/{message.command?.verb || 'vclaw'}</code>
-                  {typeof message.command?.ok === 'boolean' ? (
-                    <span className={`inspector-vclaw__chip inspector-vclaw__chip--${message.command.ok ? 'ok' : 'failed'}`}>{message.command.ok ? 'ok' : 'failed'}</span>
-                  ) : null}
-                </div>
-                <p className="inspector-vclaw__body">{message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')}</p>
-              </li>
-            ))}
+            {entries.map((entry) => {
+              if (entry.kind === 'command') {
+                return (
+                  <li key={entry.id} className="inspector-vclaw__row inspector-vclaw__row--command">
+                    <p className="inspector-vclaw__command">&gt; {entry.text}</p>
+                  </li>
+                )
+              }
+              if (entry.kind === 'notice') {
+                return (
+                  <li key={entry.id} className="inspector-vclaw__row inspector-vclaw__row--notice">
+                    <p className={`inspector-vclaw__notice${entry.tone ? ` inspector-vclaw__notice--${entry.tone}` : ''}`}>{entry.text}</p>
+                  </li>
+                )
+              }
+              return (
+                <li key={entry.id} className="inspector-vclaw__row inspector-vclaw__row--output">
+                  <div className="inspector-vclaw__row-head">
+                    <code className="inspector-vclaw__verb">/{entry.verb || 'vclaw'}</code>
+                    {typeof entry.ok === 'boolean' ? (
+                      <span className={`inspector-vclaw__chip inspector-vclaw__chip--${entry.ok ? 'ok' : 'failed'}`}>{entry.ok ? 'ok' : 'failed'}</span>
+                    ) : null}
+                  </div>
+                  <p className="inspector-vclaw__body">{entry.text}</p>
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>
@@ -100,13 +122,24 @@ export function VclawPanel({ messages, onRunCommand }: { messages: TranscriptMes
           placeholder="Type /vclaw status — Enter sends, Shift+Enter adds a line"
           rows={1}
           value={draft}
+          disabled={blocked}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button type="button" className="inspector-vclaw__send" aria-label="Send VClaw command" disabled={draft.trim().length === 0} onClick={send}>
+        <button
+          type="button"
+          className={`inspector-vclaw__send${busy ? ' inspector-vclaw__send--busy' : ''}`}
+          aria-label="Send VClaw command"
+          aria-busy={busy || undefined}
+          title={busy ? 'Running…' : undefined}
+          disabled={blocked || busy || normalizeVclawCommand(draft) === null}
+          onClick={send}
+        >
           <ArrowUp size={14} aria-hidden="true" />
+          {busy ? <span className="inspector-vclaw__send-busy">Running…</span> : null}
         </button>
       </div>
+      {disabledReason ? <p className="inspector-vclaw__hint">{disabledReason}</p> : null}
     </section>
   )
 }
