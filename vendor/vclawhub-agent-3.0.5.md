@@ -1,12 +1,13 @@
 # vclawhub-agent 3.0.5
 
-The `@vclawhub/agent` CLI + extension bundle (agent-sdk @ `81a9ad5` — "feat(arc): add the
-a2ui room frame class"). Vendored from the `npm pack` tarball built on this workstation
+The `@vclawhub/agent` CLI + extension bundle (agent-sdk @ `84fdc03` — vizmaster.2; the
+original 3.0.5 gift build was `81a9ad5` — "feat(arc): add the a2ui room frame class").
+Vendored from the `npm pack` tarball built on this workstation
 from the estate source tree at the pinned revision; main is the latest build channel for
 this SDK (see the 2.5.0 note for the settled operator rulings on prepackage vs. installer
 vs. JSR).
 
-- Build tree state: agent-sdk checked out clean at `81a9ad5` in `src`, `scripts`, `bin`,
+- Build tree state (vizmaster.1; vizmaster.2 is rebuilt at `84fdc03` — see below): agent-sdk checked out clean at `81a9ad5` in `src`, `scripts`, `bin`,
   `skills`, configs; `npm run verify:pack` PASSED at the pack revision — "OK — 520 files,
   38 verbs … both bundles present, no tests shipped, allowlist clean" (the 2.5.0-era
   warning about npm output-shape drift did not reproduce). NOTE: the repo's *tracked dist
@@ -18,9 +19,10 @@ vs. JSR).
   `npm run build` (tsc) → `npm run build:extensions` (pi-extension + ext-synadia + arc)
   → `npm pack`. `node_modules` was already present from `bun install` at the pinned
   revision; no dependency changes were made.
-- Tarball SHA-256: `82f2e66f184823db4c5af69b31cdb00baead77501887d808d2f859b6e01f9206`
-  (1,249,937 B, post-rename; tarball name carries the `vizmaster.1` patch suffix). As packed by `npm pack` the manifest name is
-  `vclaw-sdk` (version already `3.0.5`).
+- Tarball SHA-256: `b2dc5619bcf0988a4c5fbcba67afc8d61533529b70f1b553bfa11bbe64967ec3`
+  (1,252,905 B, post-rename; tarball name carries the `vizmaster.2` patch suffix; the
+  superseded vizmaster.1 build was `82f2e66f…`, 1,249,937 B). As packed by `npm pack`
+  the manifest name is `vclaw-sdk` (version already `3.0.5`).
 - **Manifest rename (vendored, documented):** `package/package.json` inside the archive
   was edited `name: "vclaw-sdk"` → `name: "@vclawhub/agent"` (version `3.0.5` unchanged)
   and the archive repacked, so VizApp's existing dependency alias
@@ -71,10 +73,43 @@ Rebuilt via the clean-dist chain (`npm run build` → `npm run build:extensions`
   through to the control subject on the default bucket. That cast is removed with this
   pin.
 
-## Pinned contents
+## Pinned contents (vizmaster.2)
 
 | file | bytes | SHA-256 |
-| `dist/pi-extension/index.bundled.js` → shipped as `assets/extensions/vclaw-agent.js` | 1,571,880 | `f3f97ddc31d2f72751d4855e142f0fac117e1b9d8efff76f0a70fb154dbd701a` — member == shipped (rename only, never rebuilt); v3.0.5 + vizmaster.1 receiver-bound UI, background signin, HTML callback |
-| `dist/ext-synadia/index.bundled.js` | 364,336 | `18b74246350154dfa73d0a9075d1d3536a89c8dac4cae837b1b3f117c03ace23` — the local site-fabric sibling extension |
+| `dist/pi-extension/index.bundled.js` → shipped as `assets/extensions/vclaw-agent.js` | 1,577,475 | `ed6c0bb40c158e66dda3487cc97d679ad00d2025cfdc602cc018a7a9631395d1` — member == shipped (rename only, never rebuilt); v3.0.5 + vizmaster.2 /vclaw output as a durable transcript row |
+| `dist/ext-synadia/index.bundled.js` | 366,165 | `9fd26393eec142d093e12974262a99125efa21cab0e6c636f7e099b4231f8131` — the local site-fabric sibling extension (rebuilt at agent-sdk 84fdc03: session nonce + local kill control) |
 | `dist/cli.js` | 13,647 | `3a3f0174127a975a95518fdeb3d5161a565f1886465860322737f3ba48ef3d8b` — the CLI entry covered by the vendor-pin parser contract |
 | `dist/arc/index.js` | 206,979 | `4896555bf8e6638a15d5c9c7e1dcebe12a96dace571776a78108b5f7fbb6018e` — the ARC client (destination PEP), a2ui routing included |
+
+## Patched 2026-12-07 (vizmaster.2)
+
+Source change (agent-sdk, same 3.0.5 version):
+
+- `src/extension/types.ts`, `src/extension/pi-adapter.ts`, `src/extension/host.ts`:
+  the seam exposes the host's `pi.sendMessage` as `HostSurface.sendMessage` /
+  `FeatureApi.sendMessage` (durable custom row, `triggerTurn` never implied).
+  Absent on hosts that cannot persist custom rows — the feature degrades to the
+  existing notify-only path.
+- `src/pi-extension/features/vclaw-lifecycle.ts`: after the final `/vclaw` text
+  is computed, `finish()` appends a `vclaw_cmd` `custom_message` with
+  `display: true` and `excludeFromContext: true`, text bounded to 64 KiB on a
+  UTF-8 char boundary, and `{ verb, ok }` in `details` (the exit code never
+  enters the visible text). The existing `ui.notify` call is unchanged, so the
+  transient toast still appears.
+
+Build/provenance:
+
+- Source tree: agent-sdk `84fdc03` plus the uncommitted vizmaster.1 patches and
+  the change above; clean-dist chain `rm -rf dist` → `npm run build` →
+  `npm run build:extensions` → `npm pack` (520 files).
+- Tarball SHA-256: `b2dc5619bcf0988a4c5fbcba67afc8d61533529b70f1b553bfa11bbe64967ec3`
+  (1,252,905 B, post-rename). The manifest inside the archive reads
+  `@vclawhub/agent` at version `3.0.5`; `package/package.json` is the only
+  member changed by the rename.
+- The `ext-synadia` bundle is rebuilt at `84fdc03`, so it now includes that
+  revision's local-A2A session-nonce/kill-control changes in addition to the
+  vizmaster.1 patch set. `dist/cli.js` and `dist/arc/index.js` are
+  byte-identical to the vizmaster.1 archive.
+- `dist/pi-extension/index.bundled.js` is copied rename-only into
+  `assets/extensions/vclaw-agent.js`; the vendor gate pins both digests and
+  extracts the archive member to prove they are the same bytes.

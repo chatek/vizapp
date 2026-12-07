@@ -37,6 +37,10 @@ interface FakeOmpOptions {
   queuedMessageCount?: number
   /** Optional model payload served when the same fake is probed as an OMP catalog CLI. */
   catalogModels?: unknown[]
+  /** Emulate an older build: answer the probe with the default-arm unknown-command error. */
+  unknownSessionCommand?: boolean
+  /** Answer the session_command probe with this non-unknown error. */
+  sessionCommandError?: string
 }
 
 function fakeOmpAgent(options: FakeOmpOptions = {}): { cwd: string; executable: string } {
@@ -56,6 +60,7 @@ send({ type: 'available_commands_update', commands: [{ name: 'help' }] })
 send({ type: 'fake_argv', argv: process.argv.slice(2) })
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const command = JSON.parse(line)
+  const sessionCommandError = ${JSON.stringify(options.sessionCommandError ?? null)}
   if (command.type === 'negotiate_protocol') {
     if (command.protocolVersion === 2 && ${options.acceptNegotiate === false ? 'false' : 'true'}) {
       negotiated = true
@@ -88,7 +93,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     send({ id: command.id, type: 'response', command: 'set_fast_mode', success: true })
   } else if (command.type === 'set_service_tier') {
     send({ id: command.id, type: 'response', command: 'set_service_tier', success: false, error: 'Unknown command set_service_tier' })
+  } else if (command.type === 'session_command') {
+    if (${options.unknownSessionCommand ? 'true' : 'false'}) {
+      send({ id: command.id, type: 'response', command: 'session_command', success: false, error: 'Unknown command: session_command' })
+    } else if (sessionCommandError !== null) {
+      send({ id: command.id, type: 'response', command: 'session_command', success: false, error: sessionCommandError })
+    } else {
+      send({ id: command.id, type: 'response', command: 'session_command', success: true, data: { ran: true, name: command.name } })
+    }
   } else if (command.type === 'prompt') {
+    send({ type: 'fake_prompt', message: command.message })
     send({ id: command.id, type: 'response', command: 'prompt', success: true, data: { agentInvoked: true } })
     ${options.promptScript ?? ''}
   } else if (command.type === 'steer' || command.type === 'follow_up') {
@@ -219,7 +233,7 @@ describe('OMP RPC adapter argv', () => {
 
   it('passes the model as a single provider/id selector without --provider', () => {
     const args = OMP_RPC_ADAPTER.buildStartArgs({ ...baseInput, providerId: 'openai-codex', modelId: 'gpt-5.6-luna' })
-    expect(args).toEqual(['--mode', 'rpc', '--cwd', '/work/project', '--model', 'openai-codex/gpt-5.6-luna'])
+    expect(args).toEqual(['--mode', 'rpc', '--cwd', '/work/project', '--model', 'openai-codex/gpt-5.6-luna', '--no-extensions'])
   })
 
   it('passes an unresolved model string as-is and rejects unsafe values', () => {
@@ -232,7 +246,7 @@ describe('OMP RPC adapter argv', () => {
   it('includes --approval-mode only for validated overrides', () => {
     expect(OMP_RPC_ADAPTER.buildStartArgs(baseInput)).not.toContain('--approval-mode')
     const args = OMP_RPC_ADAPTER.buildStartArgs({ ...baseInput, approvalMode: 'yolo' })
-    expect(args.slice(-2)).toEqual(['--approval-mode', 'yolo'])
+    expect(args).toEqual(['--mode', 'rpc', '--cwd', '/work/project', '--approval-mode', 'yolo', '--no-extensions'])
     expect(() => OMP_RPC_ADAPTER.buildStartArgs({ ...baseInput, approvalMode: 'sometimes' })).toThrow('Invalid approval mode')
   })
 
@@ -249,7 +263,10 @@ describe('OMP RPC adapter argv', () => {
     const args = OMP_RPC_ADAPTER.buildStartArgs({ ...baseInput, environment })
     expect(args).not.toContain('--skill')
     expect(args).toContain('--append-system-prompt')
-    expect(args.slice(-8)).toEqual([
+    expect(args).toEqual([
+      '--mode', 'rpc', '--cwd', '/work/project',
+      '--append-system-prompt', '/skills/computer-use.md',
+      '--no-extensions',
       '--extension', '/extensions/schedules.ts',
       '--extension', '/extensions/browser.ts',
       '--extension', '/extensions/ask-user.ts',
@@ -394,6 +411,57 @@ describe('OMP RPC command translation', () => {
     const omittedRuntime = await omittedManager.start({ cwd: omittedFake.cwd })
     const omitted = await omittedManager.command(omittedRuntime.runtimeId, { type: 'steer', message: 'redirect' })
     expect(omitted).not.toHaveProperty('sessionActions')
+  })
+
+  it('maps the fork active session_command snapshot onto the queue-shaped action state', async () => {
+    const fake = fakeOmpAgent({
+      sessionActions: { active: { kind: 'session_command', phase: 'running', label: 'vclaw' } },
+    })
+    const manager = ompManager(fake.executable)
+    await manager.start({ cwd: fake.cwd })
+
+    expect(manager.list()[0]?.sessionActions).toEqual({
+      queuedCount: 0,
+      steering: [],
+      followUps: [],
+      active: { kind: 'session_command', phase: 'running', label: 'vclaw' },
+    })
+  })
+
+  it('probes session_command and falls back to the prompt lane on the default-arm error', async () => {
+    const events: Array<Record<string, unknown>> = []
+    const unsupported = fakeOmpAgent({ unknownSessionCommand: true })
+    const unsupportedManager = ompManager(unsupported.executable)
+    unsupportedManager.setEventSink(({ event }) => events.push(event))
+    const unsupportedRuntime = await unsupportedManager.start({ cwd: unsupported.cwd })
+
+    await unsupportedManager.command(unsupportedRuntime.runtimeId, {
+      type: 'session_command',
+      name: 'vclaw',
+      args: 'status',
+    })
+    expect(events.find((event) => event.type === 'fake_prompt')).toEqual({
+      type: 'fake_prompt',
+      message: '/vclaw status',
+    })
+
+    events.length = 0
+    const failing = fakeOmpAgent({ sessionCommandError: 'session command vclaw failed' })
+    const failingManager = ompManager(failing.executable)
+    failingManager.setEventSink(({ event }) => events.push(event))
+    const failingRuntime = await failingManager.start({ cwd: failing.cwd })
+    await expect(failingManager.command(failingRuntime.runtimeId, { type: 'session_command', name: 'vclaw', args: 'status' }))
+      .rejects.toThrow('session command vclaw failed')
+    expect(events.some((event) => event.type === 'fake_prompt')).toBe(false)
+
+    events.length = 0
+    const supported = fakeOmpAgent()
+    const supportedManager = ompManager(supported.executable)
+    supportedManager.setEventSink(({ event }) => events.push(event))
+    const supportedRuntime = await supportedManager.start({ cwd: supported.cwd })
+    await expect(supportedManager.command(supportedRuntime.runtimeId, { type: 'session_command', name: 'vclaw' }))
+      .resolves.toMatchObject({ success: true, data: { ran: true, name: 'vclaw' } })
+    expect(events.some((event) => event.type === 'fake_prompt')).toBe(false)
   })
 
   it('normalizes OMP queuedMessageCount and returns it after follow-up admission', async () => {

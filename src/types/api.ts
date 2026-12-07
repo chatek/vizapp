@@ -496,7 +496,7 @@ export interface TranscriptMessage {
   /** Renderer-local steering lifecycle. Persisted transcripts remain harness-owned. */
   steerState?: 'accepted' | 'read'
   /** Lightweight renderer-only boundary showing where an accepted steer was consumed. */
-  kind?: 'steer-read-marker' | 'vclaw_room'
+  kind?: 'steer-read-marker' | 'vclaw_room' | 'vclaw_cmd'
   /** Display-only room-stream row metadata (`vclaw_room` entries, never a prompt). */
   room?: {
     roomId?: string
@@ -515,6 +515,11 @@ export interface TranscriptMessage {
       outputRef?: string
       hasSig2: boolean
     }
+  }
+  /** Present only on `vclaw_cmd` rows: the `/vclaw` verb and its exit verdict. */
+  command?: {
+    verb: string
+    ok?: boolean
   }
   timestamp?: string | number
   agentName?: string

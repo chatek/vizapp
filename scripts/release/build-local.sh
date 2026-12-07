@@ -23,7 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # The omp release set follows the build.extraResources pin in package.json
 # (single source of truth). A hard-coded version went stale when the pin
-# bumped to v19.2.1-vclaw.1 and the packaged-binary assertion then compared
+# bumped to v19.2.1-vclaw.2 and the packaged-binary assertion then compared
 # the new omp against the old release set's digest and failed the build.
 OMPS_RELEASE_SET="$(sed -n 's/.*releases\/\([^/"]*\)\/.*/\1/p' "$REPO_ROOT/package.json" | head -1)"
 if [ -z "$OMPS_RELEASE_SET" ]; then

@@ -10,6 +10,13 @@ import { RpcRuntime } from './runtime'
 import type { RpcObject } from './types'
 import type { WorkspaceUseLease, WorkspaceUseOwner } from '../repository-use-gate'
 
+/** The default RPC arm answers an unhandled discriminant with exactly this error. */
+const UNKNOWN_SESSION_COMMAND = /^Unknown command:\s*session_command\s*$/
+
+function isUnknownSessionCommandError(error: unknown): boolean {
+  return error instanceof Error && UNKNOWN_SESSION_COMMAND.test(error.message.trim())
+}
+
 /**
  * Structural slice of the provider catalog the manager needs; PrimeProviderService
  * satisfies it today and a future OMP model catalog can be injected in its place.
@@ -226,6 +233,22 @@ export class AgentRpcManager {
     // it. set_service_tier passes through untranslated because the fast-mode
     // interception below routes it via runtime.setServiceTier instead.
     const translated = this.adapter.translateCommand(command)
+    // Capability probe for the local-command verb. There is no startup
+    // advertisement, so the first send is the probe: the fork answers normally;
+    // an older child falls into its default arm with the exact unknown-command
+    // error above, which sends the same invocation through the prompt lane
+    // (`/name args`) so existing extensions keep working.
+    if (command.type === 'session_command') {
+      try {
+        return await runtime.command(translated)
+      } catch (error) {
+        if (!isUnknownSessionCommandError(error)) throw error
+        const args = typeof command.args === 'string' && command.args.length > 0 ? ` ${command.args}` : ''
+        return runtime.command(
+          this.adapter.translateCommand({ type: 'prompt', message: `/${String(command.name)}${args}` }),
+        )
+      }
+    }
     if (command.type === 'set_model' && this.providers) {
       await this.providers.requireAvailableModel(`${String(command.provider)}/${String(command.modelId)}`, this.disabledProviders(), this.disabledModels())
     }
