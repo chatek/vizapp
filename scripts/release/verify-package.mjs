@@ -287,7 +287,8 @@ async function verifyApp({ app, artifact, mode, expectedTeam }) {
   const executable = join(app, 'Contents', 'MacOS', productName)
   const asar = join(resources, 'app.asar')
   const looseApp = join(resources, 'app')
-  assertPackagedExtensions(resources)
+  // Operator policy: viz-fintech is QA/private-only; public packages must not contain it.
+  assertPackagedExtensions(resources, mode === 'public' ? ['viz-fintech.js'] : [])
   assertPackagedExtensionContent(resources, readShippedAgentPin())
   if (!existsSync(asar)) throw new Error(`${basename(artifact)} application must contain Resources/app.asar`)
   if (existsSync(looseApp)) throw new Error(`${basename(artifact)} contains forbidden loose Resources/app`)

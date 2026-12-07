@@ -2,11 +2,24 @@ import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, protocol, 
 import type { BrowserWindowConstructorOptions, Input, WebContents } from 'electron'
 import { isPaneSignInUrl, isVizmasterAppUrl, withEmbedHint } from '../../src/lib/pane-urls'
 import { extname, isAbsolute, join, relative, resolve, win32 as win32Path } from 'node:path'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { assertNoMcpAuthenticationCommand } from '../../src/lib/mcp-policy'
-import { BROWSER_PARTITION, HARNESS_IDS, type ApplicationMenuName, type AppMeta, type AppUpdateState, type HarnessId, type PrimeEventEnvelope, type ProviderAuthEvent, type RuntimeInfo, type ThemeMode, type TitleBarTheme } from '../../src/types/api'
+import {
+  BROWSER_PARTITION,
+  HARNESS_IDS,
+  type ApplicationMenuName,
+  type AppMeta,
+  type AppUpdateState,
+  type HarnessId,
+  type PrimeEventEnvelope,
+  type ProviderAuthEvent,
+  type RuntimeInfo,
+  type ThemeMode,
+  type TitleBarTheme,
+} from '../../src/types/api'
 import { AgentRpcManager, OMP_RPC_ADAPTER, PI_RPC_ADAPTER } from './agent-rpc'
 import { installApplicationMenu } from './application-menu'
 import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment, setA2uiEmissionHandler } from './people/open-ui'
@@ -107,7 +120,11 @@ const keepTestWindowsHidden = process.env.PRIME_WORK_E2E_HIDE_WINDOWS === '1'
 
 installCrashGuards({
   logPath: () => {
-    try { return join(app.getPath('userData'), 'crash.log') } catch { return null }
+    try {
+      return join(app.getPath('userData'), 'crash.log')
+    } catch {
+      return null
+    }
   },
   cleanup: async () => {
     agents?.beginShutdown()
@@ -124,12 +141,20 @@ function appIconPath(): string {
 
 // One policy for every surface that serves renderer content: the app protocol
 // response headers and the packaged browser-session header rewrite.
-const RENDERER_CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+const RENDERER_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 const rendererContentTypes: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
-  '.woff': 'font/woff', '.woff2': 'font/woff2', '.map': 'application/json; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
 }
 
 function registerRendererProtocol(): void {
@@ -143,12 +168,16 @@ function registerRendererProtocol(): void {
       const candidate = resolveRendererAssetPath(rendererRoot, decoded)
       if (!candidate) return new Response('Not found', { status: 404 })
       const body = await readFile(candidate)
-      return new Response(body, { headers: {
-        'Content-Type': rendererContentTypes[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
-        'Content-Security-Policy': RENDERER_CONTENT_SECURITY_POLICY,
-        'X-Content-Type-Options': 'nosniff',
-      } })
-    } catch { return new Response('Not found', { status: 404 }) }
+      return new Response(body, {
+        headers: {
+          'Content-Type': rendererContentTypes[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
+          'Content-Security-Policy': RENDERER_CONTENT_SECURITY_POLICY,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      })
+    } catch {
+      return new Response('Not found', { status: 404 })
+    }
   })
 }
 
@@ -174,7 +203,12 @@ function resolveRendererUrl(): string {
 
 function isAllowedBrowserUrl(raw: string): boolean {
   if (raw === 'about:blank') return true
-  try { const url = new URL(raw); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password } catch { return false }
+  try {
+    const url = new URL(raw)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -188,13 +222,19 @@ let signInChild: BrowserWindow | null = null
 let signInWatch: NodeJS.Timeout | null = null
 
 function closeSignInChild(): void {
-  if (signInWatch !== null) { clearInterval(signInWatch); signInWatch = null }
+  if (signInWatch !== null) {
+    clearInterval(signInWatch)
+    signInWatch = null
+  }
   if (signInChild !== null && !signInChild.isDestroyed()) signInChild.close()
   signInChild = null
 }
 
 function stopSignInWatch(): void {
-  if (signInWatch !== null) { clearInterval(signInWatch); signInWatch = null }
+  if (signInWatch !== null) {
+    clearInterval(signInWatch)
+    signInWatch = null
+  }
 }
 
 function openSignInChild(url: string, owner?: WebContents): void {
@@ -216,7 +256,10 @@ function openSignInChild(url: string, owner?: WebContents): void {
     },
   })
   signInChild.on('closed', () => {
-    if (signInWatch !== null) { clearInterval(signInWatch); signInWatch = null }
+    if (signInWatch !== null) {
+      clearInterval(signInWatch)
+      signInWatch = null
+    }
     signInChild = null
   })
   void signInChild.loadURL(url)
@@ -244,10 +287,14 @@ export function hardenRenderer(window: BrowserWindow, trustedUrl: () => string =
   window.webContents.on('context-menu', (_event, params) => {
     if (params.mediaType !== 'image' || !params.hasImageContents) return
     const contents = window.webContents
-    Menu.buildFromTemplate([{
-      label: 'Copy Image',
-      click: () => { if (!window.isDestroyed() && !contents.isDestroyed()) contents.copyImageAt(params.x, params.y) },
-    }]).popup({ window })
+    Menu.buildFromTemplate([
+      {
+        label: 'Copy Image',
+        click: () => {
+          if (!window.isDestroyed() && !contents.isDestroyed()) contents.copyImageAt(params.x, params.y)
+        },
+      },
+    ]).popup({ window })
   })
   window.webContents.on('will-attach-webview', (event, preferences, params) => {
     delete preferences.preload
@@ -280,8 +327,12 @@ export function hardenRenderer(window: BrowserWindow, trustedUrl: () => string =
       }
       if (!isAllowedBrowserUrl(target)) event.preventDefault()
     })
-    contents.on('will-redirect', (event) => { if (!isAllowedBrowserUrl(event.url)) event.preventDefault() })
-    contents.on('will-frame-navigate', (event) => { if (!isAllowedBrowserUrl(event.url)) event.preventDefault() })
+    contents.on('will-redirect', (event) => {
+      if (!isAllowedBrowserUrl(event.url)) event.preventDefault()
+    })
+    contents.on('will-frame-navigate', (event) => {
+      if (!isAllowedBrowserUrl(event.url)) event.preventDefault()
+    })
     contents.once('destroyed', () => {
       downloads?.cancelOwner(contents.id)
       stopSignInWatch()
@@ -331,10 +382,7 @@ export interface ShutdownPrompt {
 }
 
 export function activeShutdownWork(runtimes: readonly RuntimeInfo[], hasActiveSchedules: boolean): ActiveShutdownWork {
-  const running = runtimes.filter((runtime) => runtime.isStreaming
-    || runtime.isCompacting === true
-    || runtime.sessionActions?.active !== undefined
-    || (runtime.sessionActions?.queuedCount ?? 0) > 0)
+  const running = runtimes.filter((runtime) => runtime.isStreaming || runtime.isCompacting === true || runtime.sessionActions?.active !== undefined || (runtime.sessionActions?.queuedCount ?? 0) > 0)
   return { runningAgents: running.length, activeSchedules: hasActiveSchedules }
 }
 
@@ -342,9 +390,7 @@ export function activeShutdownWork(runtimes: readonly RuntimeInfo[], hasActiveSc
 export function shutdownPrompt(work: ActiveShutdownWork): ShutdownPrompt | null {
   const details: string[] = []
   if (work.runningAgents > 0) {
-    details.push(work.runningAgents === 1
-      ? 'An agent run is still in progress and will be stopped.'
-      : `${work.runningAgents} agent runs are still in progress and will be stopped.`)
+    details.push(work.runningAgents === 1 ? 'An agent run is still in progress and will be stopped.' : `${work.runningAgents} agent runs are still in progress and will be stopped.`)
   }
   if (work.activeSchedules) details.push('Scheduled automations will not run while VizMaster is closed.')
   if (details.length === 0) return null
@@ -364,9 +410,7 @@ export async function confirmAppClose(window: BrowserWindow | null, prompt: Shut
     title: 'VizMaster',
     ...prompt,
   }
-  const { response } = window && !window.isDestroyed()
-    ? await dialog.showMessageBox(window, options)
-    : await dialog.showMessageBox(options)
+  const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
   return response === 1
 }
 
@@ -382,13 +426,18 @@ function pendingShutdownPrompt(): ShutdownPrompt | null {
  */
 function requestShutdown(window: BrowserWindow | null, prompt: ShutdownPrompt): void {
   confirmingShutdown = true
-  void confirmAppClose(window, prompt).then((approved) => {
-    if (!approved) return
-    shutdownApproved = true
-    app.quit()
-  }).catch((error: unknown) => {
-    console.error(`VizMaster close confirmation failed: ${boundedErrorMessage(error)}`)
-  }).finally(() => { confirmingShutdown = false })
+  void confirmAppClose(window, prompt)
+    .then((approved) => {
+      if (!approved) return
+      shutdownApproved = true
+      app.quit()
+    })
+    .catch((error: unknown) => {
+      console.error(`VizMaster close confirmation failed: ${boundedErrorMessage(error)}`)
+    })
+    .finally(() => {
+      confirmingShutdown = false
+    })
 }
 
 export function interfaceZoomFactor(): number {
@@ -411,9 +460,7 @@ function applyInterfaceZoom(scale: number): void {
 type ResolvedTheme = TitleBarTheme
 
 function windowsTitleBarOverlay(theme: ResolvedTheme): { color: string; symbolColor: string; height: number } {
-  return theme === 'dark'
-    ? { color: '#171716', symbolColor: '#f1f1ee', height: 32 }
-    : { color: '#ffffff', symbolColor: '#20201e', height: 32 }
+  return theme === 'dark' ? { color: '#171716', symbolColor: '#f1f1ee', height: 32 } : { color: '#ffffff', symbolColor: '#20201e', height: 32 }
 }
 
 function resolvedWindowTheme(theme: ThemeMode | undefined): ResolvedTheme {
@@ -425,38 +472,32 @@ function resolvedWindowTheme(theme: ThemeMode | undefined): ResolvedTheme {
 }
 
 export function mainWindowChromeOptions(platform: NodeJS.Platform = process.platform, theme: ResolvedTheme = 'light'): BrowserWindowConstructorOptions {
-  if (platform === 'darwin') return {
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
-    vibrancy: 'sidebar',
-    visualEffectState: 'active',
-  }
-  if (platform === 'win32') return {
-    // The native caption controls share a dedicated menu row. VClaw's own
-    // 52px toolbar remains a separate application surface below it.
-    titleBarStyle: 'hidden',
-    titleBarOverlay: windowsTitleBarOverlay(theme),
-    autoHideMenuBar: true,
-  }
-  if (platform === 'linux') return {
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { height: 52 },
-    autoHideMenuBar: true,
-  }
+  if (platform === 'darwin')
+    return {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 18, y: 18 },
+      vibrancy: 'sidebar',
+      visualEffectState: 'active',
+    }
+  if (platform === 'win32')
+    return {
+      // The native caption controls share a dedicated menu row. VClaw's own
+      // 52px toolbar remains a separate application surface below it.
+      titleBarStyle: 'hidden',
+      titleBarOverlay: windowsTitleBarOverlay(theme),
+      autoHideMenuBar: true,
+    }
+  if (platform === 'linux')
+    return {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { height: 52 },
+      autoHideMenuBar: true,
+    }
   return { titleBarStyle: 'default' }
 }
 
-export function isMacWindowCloseShortcut(
-  input: Pick<Input, 'type' | 'key' | 'shift' | 'control' | 'alt' | 'meta'>,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  return platform === 'darwin'
-    && input.type === 'keyDown'
-    && input.key.toLowerCase() === 'q'
-    && input.meta
-    && !input.shift
-    && !input.control
-    && !input.alt
+export function isMacWindowCloseShortcut(input: Pick<Input, 'type' | 'key' | 'shift' | 'control' | 'alt' | 'meta'>, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'darwin' && input.type === 'keyDown' && input.key.toLowerCase() === 'q' && input.meta && !input.shift && !input.control && !input.alt
 }
 
 export function popupApplicationMenu(sender: WebContents, menuName: ApplicationMenuName, x: number, y: number): boolean {
@@ -556,10 +597,13 @@ async function createWindow(): Promise<BrowserWindow | null> {
     }
     // The window is still hidden here, so the generic build's overlay copy can be
     // removed outright — no fade, no flash — before its historical show gate opens.
-    void renderer.executeJavaScript(SPLASH_OVERLAY_REMOVE_SCRIPT).catch(() => {}).then(() => {
-      overlayCleared = true
-      presentWhenAllowed()
-    })
+    void renderer
+      .executeJavaScript(SPLASH_OVERLAY_REMOVE_SCRIPT)
+      .catch(() => {})
+      .then(() => {
+        overlayCleared = true
+        presentWhenAllowed()
+      })
   })
   window.on('close', (event) => {
     if (shutdownStarted || shutdownApproved) return
@@ -600,7 +644,9 @@ function ensureWindow(): Promise<BrowserWindow | null> {
   if (windowCreation) return windowCreation
   const creation = createWindow()
   windowCreation = creation
-  const clearCreation = () => { if (windowCreation === creation) windowCreation = null }
+  const clearCreation = () => {
+    if (windowCreation === creation) windowCreation = null
+  }
   void creation.then(clearCreation, clearCreation)
   return creation
 }
@@ -637,7 +683,8 @@ export interface CapabilityExtensionPaths {
   browser: string
   askUser: string
   vclaw: string
-  fintech: string
+  /** Present only in QA/private builds; public packages exclude the bundle file. */
+  fintech?: string
   /** Composer extension; injected only while `VIZMASTER_A2UI=1`. */
   a2ui?: string
 }
@@ -684,9 +731,7 @@ export function extensionRuntimeEnvironment(
 
     // A2UI composer extension (S2): registered only while the flag is the
     // literal `1`; a flag-off desktop sets no path and gets no `vclaw_a2ui_emit`.
-    ...(isA2uiEnabled() && extensionPaths.a2ui !== undefined
-      ? { VIZMASTER_A2UI_EXTENSION_PATH: extensionPaths.a2ui }
-      : {}),
+    ...(isA2uiEnabled() && extensionPaths.a2ui !== undefined ? { VIZMASTER_A2UI_EXTENSION_PATH: extensionPaths.a2ui } : {}),
 
     // The desktop keeps the whole bind dance in-pane (D5 amendment 2): the
     // bundle's /vclaw signup auto-open is gated on this variable (vclaw-agent.js
@@ -703,10 +748,7 @@ export function extensionRuntimeEnvironment(
   }
 }
 
-export async function settleShutdown(
-  steps: ReadonlyArray<PromiseLike<unknown>>,
-  options: { watchdogMs?: number; log?: (message: string) => void } = {},
-): Promise<void> {
+export async function settleShutdown(steps: ReadonlyArray<PromiseLike<unknown>>, options: { watchdogMs?: number; log?: (message: string) => void } = {}): Promise<void> {
   const log = options.log ?? ((message: string) => console.error(message))
   const watchdogMs = options.watchdogMs ?? 10_000
   const settled = Promise.allSettled(steps).then((results) => {
@@ -730,17 +772,19 @@ export async function settleShutdown(
 }
 
 function requestWindow(reason: 'activation' | 'second instance' | 'menu bar' | 'settings', afterOpen?: (window: BrowserWindow) => void): void {
-  void ensureWindow().then((window) => {
-    if (!window || shutdownStarted || window.isDestroyed()) return
-    if (!keepTestWindowsHidden) {
-      if (window.isMinimized()) window.restore()
-      window.show()
-      window.focus()
-    }
-    afterOpen?.(window)
-  }).catch((error: unknown) => {
-    if (!shutdownStarted) console.error(`VizMaster failed to open a window after ${reason}: ${boundedErrorMessage(error)}`)
-  })
+  void ensureWindow()
+    .then((window) => {
+      if (!window || shutdownStarted || window.isDestroyed()) return
+      if (!keepTestWindowsHidden) {
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+      }
+      afterOpen?.(window)
+    })
+    .catch((error: unknown) => {
+      if (!shutdownStarted) console.error(`VizMaster failed to open a window after ${reason}: ${boundedErrorMessage(error)}`)
+    })
 }
 
 function revealApplication(reason: 'activation' | 'second instance'): void {
@@ -748,11 +792,7 @@ function revealApplication(reason: 'activation' | 'second instance'): void {
   else requestWindow(reason)
 }
 
-export function routeAllWindowsClosed(
-  shutdownInProgress: boolean,
-  background: Pick<MacBackgroundController, 'handleAllWindowsClosed'> | null,
-  quit: () => void,
-): void {
+export function routeAllWindowsClosed(shutdownInProgress: boolean, background: Pick<MacBackgroundController, 'handleAllWindowsClosed'> | null, quit: () => void): void {
   if (shutdownInProgress) return
   if (!background?.handleAllWindowsClosed()) quit()
 }
@@ -792,10 +832,12 @@ async function bootstrap(): Promise<void> {
   // the host's ~/.omp, ~/.pi, ~/.vclaw, ~/.config or Documents. This must be
   // decided right after the profile load and before the first harness spawns;
   // dev and generic builds stay off.
-  setOsSandboxEnabled(shouldEnableOsSandbox({
-    isPackaged: app.isPackaged,
-    stateDirectory: ompStateDirectory(),
-  }))
+  setOsSandboxEnabled(
+    shouldEnableOsSandbox({
+      isPackaged: app.isPackaged,
+      stateDirectory: ompStateDirectory(),
+    }),
+  )
   // Product-scoped agent-sdk root: a member product's spool and credentials live
   // under ~/.<profile-id> (read here, and written by the child via VCLAW_HOME).
   setVclawSdkRootDirectory(productProfile.id)
@@ -847,9 +889,10 @@ async function bootstrap(): Promise<void> {
     iconPath: appIconPath(),
     getSettings: () => stateStore.getSettings(),
     onOpen: () => requestWindow('menu bar'),
-    onSettings: () => requestWindow('settings', (window) => {
-      if (!window.webContents.isDestroyed()) window.webContents.send('app:open-settings')
-    }),
+    onSettings: () =>
+      requestWindow('settings', (window) => {
+        if (!window.webContents.isDestroyed()) window.webContents.send('app:open-settings')
+      }),
     onQuit: () => app.quit(),
     startInBackground,
   })
@@ -902,25 +945,43 @@ async function bootstrap(): Promise<void> {
   // when any harness's own grants authorize it. Prime is consulted first so
   // Prime-only setups keep their exact behavior and error text.
   const authorizeEitherCwd = async (cwd: string): Promise<string> => {
-    try { return await projects.authorizeCwd(cwd) } catch (error) {
+    try {
+      return await projects.authorizeCwd(cwd)
+    } catch (error) {
       for (const fallback of [ompProjects, piProjects]) {
-        try { return await fallback.authorizeCwd(cwd) } catch { /* try the next harness; the Prime error is rethrown */ }
+        try {
+          return await fallback.authorizeCwd(cwd)
+        } catch {
+          /* try the next harness; the Prime error is rethrown */
+        }
       }
       throw error
     }
   }
   const authorizeEitherReadOnlyCwd = async (cwd: string): Promise<string> => {
-    try { return await projects.authorizeReadOnlyCwd(cwd) } catch (error) {
+    try {
+      return await projects.authorizeReadOnlyCwd(cwd)
+    } catch (error) {
       for (const fallback of [ompProjects, piProjects]) {
-        try { return await fallback.authorizeReadOnlyCwd(cwd) } catch { /* try the next harness; the Prime error is rethrown */ }
+        try {
+          return await fallback.authorizeReadOnlyCwd(cwd)
+        } catch {
+          /* try the next harness; the Prime error is rethrown */
+        }
       }
       throw error
     }
   }
   const requireEitherSessionPath = async (path: string): Promise<string> => {
-    try { return await sessions.requireSessionPath(path) } catch (error) {
+    try {
+      return await sessions.requireSessionPath(path)
+    } catch (error) {
       for (const fallback of [ompSessions, piSessions]) {
-        try { return await fallback.requireSessionPath(path) } catch { /* try the next harness; the Prime error is rethrown */ }
+        try {
+          return await fallback.requireSessionPath(path)
+        } catch {
+          /* try the next harness; the Prime error is rethrown */
+        }
       }
       throw error
     }
@@ -930,7 +991,9 @@ async function bootstrap(): Promise<void> {
   const listCatalogSessions = (): ReturnType<SessionService['list']> => sessions.list(undefined, true)
 
   const providers = new PrimeProviderService({
-    openExternal: async (url) => { await shell.openExternal(url, { activate: true }) },
+    openExternal: async (url) => {
+      await shell.openExternal(url, { activate: true })
+    },
   })
   providerService = providers
   const disabledProviders = () => new Set(stateStore.getSettings().disabledProviders)
@@ -947,11 +1010,14 @@ async function bootstrap(): Promise<void> {
   // First run seeds the default catalogue (operator choice 2026-11-19: door inline +
   // the top global families) so Settings → Providers is never empty; an existing
   // models.yml is never touched. Failures are loud but never block startup.
-  void providerSetup?.seedDefaultCatalog().then((outcome) => {
-    if (outcome === 'created') console.log('providers: seeded the default catalogue into models.yml')
-  }).catch((error: unknown) => {
-    console.error(`providers: default-catalogue seed failed: ${boundedErrorMessage(error)}`)
-  })
+  void providerSetup
+    ?.seedDefaultCatalog()
+    .then((outcome) => {
+      if (outcome === 'created') console.log('providers: seeded the default catalogue into models.yml')
+    })
+    .catch((error: unknown) => {
+      console.error(`providers: default-catalogue seed failed: ${boundedErrorMessage(error)}`)
+    })
   const ompCatalog = new OmpModelCatalogService(ompExecutable)
   const piCatalog = new PiModelCatalogService(piExecutable)
   agents = new AgentRpcManager(
@@ -998,19 +1064,25 @@ async function bootstrap(): Promise<void> {
   sessions.bindRuntimeHooks({
     get: (path) => agents?.getForSession(path),
     all: () => agents?.list() ?? [],
-    stop: async (path) => { await agents?.stopForSession(path) },
+    stop: async (path) => {
+      await agents?.stopForSession(path)
+    },
     rename: async (path, title) => agents?.renameForSession(path, title) ?? false,
   })
   ompSessions.bindRuntimeHooks({
     get: (path) => ompAgents?.getForSession(path),
     all: () => ompAgents?.list() ?? [],
-    stop: async (path) => { await ompAgents?.stopForSession(path) },
+    stop: async (path) => {
+      await ompAgents?.stopForSession(path)
+    },
     rename: async (path, title) => ompAgents?.renameForSession(path, title) ?? false,
   })
   piSessions.bindRuntimeHooks({
     get: (path) => piAgents?.getForSession(path),
     all: () => piAgents?.list() ?? [],
-    stop: async (path) => { await piAgents?.stopForSession(path) },
+    stop: async (path) => {
+      await piAgents?.stopForSession(path)
+    },
     rename: async (path, title) => piAgents?.renameForSession(path, title) ?? false,
   })
   terminals = new TerminalService(
@@ -1058,8 +1130,7 @@ async function bootstrap(): Promise<void> {
   // claim reflects what the product actually presents after binding.
   if (productProfile.defaultProject && smokeProjectEvidence !== undefined) {
     const productHarness = productProfile.harnesses[0]
-    const productProjectsService =
-      productHarness === 'prime' ? projects : productHarness === 'pi' ? piProjects : ompProjects
+    const productProjectsService = productHarness === 'prime' ? projects : productHarness === 'pi' ? piProjects : ompProjects
     const postBind = await productProjectsService.list()
     smokeProjectEvidence = { count: postBind.length, ...(postBind[0] ? { active: postBind[0].name } : {}) }
   }
@@ -1085,11 +1156,7 @@ async function bootstrap(): Promise<void> {
   const voice = new VoiceService({
     secretPath: join(app.getPath('userData'), 'voice-secrets.json'),
     secretCodec: {
-      status: () => voiceSecretStorageStatus(
-        process.platform,
-        safeStorage.isEncryptionAvailable(),
-        process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined,
-      ),
+      status: () => voiceSecretStorageStatus(process.platform, safeStorage.isEncryptionAvailable(), process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : undefined),
       encrypt: (value) => safeStorage.encryptString(value),
       decrypt: (value) => safeStorage.decryptString(value),
     },
@@ -1105,22 +1172,15 @@ async function bootstrap(): Promise<void> {
   })
   const browserProfile = session.fromPartition(BROWSER_PARTITION)
   browserProfile.on('will-download', (event, item, owner) => downloads?.handle(event, item, owner, settings.get().browserAskForDownloads))
-  const scheduleSkillPath = app.isPackaged
-    ? join(process.resourcesPath, 'skills', 'prime-work-schedules')
-    : join(app.getAppPath(), 'assets', 'skills', 'prime-work-schedules')
-  const browserSkillPath = app.isPackaged
-    ? join(process.resourcesPath, 'skills', 'prime-work-browser')
-    : join(app.getAppPath(), 'assets', 'skills', 'prime-work-browser')
-  const computerUseSkillPath = app.isPackaged
-    ? join(process.resourcesPath, 'skills', 'vclaw-computer-use', 'SKILL.md')
-    : join(app.getAppPath(), 'assets', 'skills', 'vclaw-computer-use', 'SKILL.md')
+  const scheduleSkillPath = app.isPackaged ? join(process.resourcesPath, 'skills', 'prime-work-schedules') : join(app.getAppPath(), 'assets', 'skills', 'prime-work-schedules')
+  const browserSkillPath = app.isPackaged ? join(process.resourcesPath, 'skills', 'prime-work-browser') : join(app.getAppPath(), 'assets', 'skills', 'prime-work-browser')
+  const computerUseSkillPath = app.isPackaged ? join(process.resourcesPath, 'skills', 'vclaw-computer-use', 'SKILL.md') : join(app.getAppPath(), 'assets', 'skills', 'vclaw-computer-use', 'SKILL.md')
   const extensionPathContext = {
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
     resourcesPath: process.resourcesPath,
   }
-  const extensionPathFor = (harness: HarnessId, capability: ExtensionCapability): string =>
-    resolveExtensionPath(extensionInjection(harness, capability).filename, extensionPathContext)
+  const extensionPathFor = (harness: HarnessId, capability: ExtensionCapability): string => resolveExtensionPath(extensionInjection(harness, capability).filename, extensionPathContext)
   const primeBrowserExtensionPath = extensionPathFor('prime', 'browser')
   const ompBrowserExtensionPath = extensionPathFor('omp', 'browser')
   const ompScheduleExtensionPath = extensionPathFor('omp', 'schedule')
@@ -1128,67 +1188,125 @@ async function bootstrap(): Promise<void> {
   const collaborationExtensionPath = extensionPathFor('omp', 'collaboration')
   const piFastModeExtensionPath = extensionPathFor('pi', 'piFastMode')
   const vclawAgentExtensionPath = extensionPathFor('omp', 'vclaw')
-  const fintechExtensionPath = extensionPathFor('omp', 'fintech')
+  // Operator policy: viz-fintech ships only in QA/private builds — public packages
+  // exclude the bundle file, so the injection must not fire there.
+  const fintechBundlePath = extensionPathFor('omp', 'fintech')
+  const fintechExtensionPath = existsSync(fintechBundlePath) ? fintechBundlePath : undefined
   // omp-only composer extension (S2); the env var is gated on VIZMASTER_A2UI.
   const a2uiAgentExtensionPath = extensionPathFor('omp', 'a2ui')
   const computerUseSkill = async () => {
     const status = await cuaDriver.status()
     return {
-      id: 'vclaw-computer-use', name: 'Computer Use | TryCUA',
+      id: 'vclaw-computer-use',
+      name: 'Computer Use | TryCUA',
       description: 'Drive native apps through a separately installed TryCUA driver. Install the driver before enabling.',
-      kind: 'extension' as const, location: 'system' as const, path: computerUseSkillPath,
+      kind: 'extension' as const,
+      location: 'system' as const,
+      path: computerUseSkillPath,
       enabled: stateStore.getSettings().computerUseEnabled,
       availability: { available: status.available, detail: status.detail, actionUrl: status.available ? undefined : status.installUrl },
     }
   }
   const plugins = new PluginService(primeExecutable, (path) => projects.authorizeProjectRoot(path), {
-    builtInSkills: async () => [{
-      id: 'prime-work-schedules', name: 'Scheduled tasks',
-      description: 'Create and manage durable project and thread schedules from an agent.',
-      kind: 'skill', location: 'system', path: scheduleSkillPath, enabled: true,
-    }, {
-      id: 'vclaw-ask-user', name: 'Ask user',
-      description: 'Ask focused multiple-choice questions in the VizMaster app across Prime, OMP, and Pi.',
-      kind: 'extension', location: 'system', path: ompAskUserExtensionPath, enabled: stateStore.getSettings().askUserEnabled,
-    }, {
-      id: 'prime-work-browser', name: 'Browser',
-      description: 'Drive the in-app browser for this thread: tabs, navigation, clicks, typing, and screenshots.',
-      kind: 'skill', location: 'system', path: browserSkillPath, enabled: stateStore.getSettings().browserEnabled,
-    }, await computerUseSkill(), ...providers.mcpCapabilities()],
+    builtInSkills: async () => [
+      {
+        id: 'prime-work-schedules',
+        name: 'Scheduled tasks',
+        description: 'Create and manage durable project and thread schedules from an agent.',
+        kind: 'skill',
+        location: 'system',
+        path: scheduleSkillPath,
+        enabled: true,
+      },
+      {
+        id: 'vclaw-ask-user',
+        name: 'Ask user',
+        description: 'Ask focused multiple-choice questions in the VizMaster app across Prime, OMP, and Pi.',
+        kind: 'extension',
+        location: 'system',
+        path: ompAskUserExtensionPath,
+        enabled: stateStore.getSettings().askUserEnabled,
+      },
+      {
+        id: 'prime-work-browser',
+        name: 'Browser',
+        description: 'Drive the in-app browser for this thread: tabs, navigation, clicks, typing, and screenshots.',
+        kind: 'skill',
+        location: 'system',
+        path: browserSkillPath,
+        enabled: stateStore.getSettings().browserEnabled,
+      },
+      await computerUseSkill(),
+      ...providers.mcpCapabilities(),
+    ],
   })
   const ompPlugins = new PluginService(ompExecutable, (path) => ompProjects.authorizeProjectRoot(path), {
     harness: 'omp',
-    builtInSkills: async () => [{
-      id: 'omp-work-schedules', name: 'Scheduled tasks',
-      description: 'OMP extension for durable project and thread schedules managed by VizMaster.',
-      kind: 'extension', location: 'system', path: ompScheduleExtensionPath, enabled: true,
-    }, {
-      id: 'omp-work-browser', name: 'Browser',
-      description: 'OMP extension for driving this thread\'s in-app browser.',
-      kind: 'extension', location: 'system', path: ompBrowserExtensionPath, enabled: stateStore.getSettings().browserEnabled,
-    }, {
-      id: 'vclaw-ask-user', name: 'Ask user',
-      description: 'OMP extension for asking focused multiple-choice questions in the VizMaster app.',
-      kind: 'extension', location: 'system', path: ompAskUserExtensionPath, enabled: stateStore.getSettings().askUserEnabled,
-    }, await computerUseSkill()],
+    builtInSkills: async () => [
+      {
+        id: 'omp-work-schedules',
+        name: 'Scheduled tasks',
+        description: 'OMP extension for durable project and thread schedules managed by VizMaster.',
+        kind: 'extension',
+        location: 'system',
+        path: ompScheduleExtensionPath,
+        enabled: true,
+      },
+      {
+        id: 'omp-work-browser',
+        name: 'Browser',
+        description: "OMP extension for driving this thread's in-app browser.",
+        kind: 'extension',
+        location: 'system',
+        path: ompBrowserExtensionPath,
+        enabled: stateStore.getSettings().browserEnabled,
+      },
+      {
+        id: 'vclaw-ask-user',
+        name: 'Ask user',
+        description: 'OMP extension for asking focused multiple-choice questions in the VizMaster app.',
+        kind: 'extension',
+        location: 'system',
+        path: ompAskUserExtensionPath,
+        enabled: stateStore.getSettings().askUserEnabled,
+      },
+      await computerUseSkill(),
+    ],
   })
   // Pi's extension API is the ancestor of OMP's, so pi runtimes inject the
   // same omp-work-* extension files (accepted naming drift; never forked).
   const piPlugins = new PluginService(piExecutable, (path) => piProjects.authorizeProjectRoot(path), {
     harness: 'pi',
-    builtInSkills: async () => [{
-      id: 'omp-work-schedules', name: 'Scheduled tasks',
-      description: 'Pi extension for durable project and thread schedules managed by VizMaster.',
-      kind: 'extension', location: 'system', path: ompScheduleExtensionPath, enabled: true,
-    }, {
-      id: 'omp-work-browser', name: 'Browser',
-      description: 'Pi extension for driving this thread\'s in-app browser.',
-      kind: 'extension', location: 'system', path: ompBrowserExtensionPath, enabled: stateStore.getSettings().browserEnabled,
-    }, {
-      id: 'vclaw-ask-user', name: 'Ask user',
-      description: 'Pi extension for asking focused multiple-choice questions in the VizMaster app.',
-      kind: 'extension', location: 'system', path: ompAskUserExtensionPath, enabled: stateStore.getSettings().askUserEnabled,
-    }, await computerUseSkill()],
+    builtInSkills: async () => [
+      {
+        id: 'omp-work-schedules',
+        name: 'Scheduled tasks',
+        description: 'Pi extension for durable project and thread schedules managed by VizMaster.',
+        kind: 'extension',
+        location: 'system',
+        path: ompScheduleExtensionPath,
+        enabled: true,
+      },
+      {
+        id: 'omp-work-browser',
+        name: 'Browser',
+        description: "Pi extension for driving this thread's in-app browser.",
+        kind: 'extension',
+        location: 'system',
+        path: ompBrowserExtensionPath,
+        enabled: stateStore.getSettings().browserEnabled,
+      },
+      {
+        id: 'vclaw-ask-user',
+        name: 'Ask user',
+        description: 'Pi extension for asking focused multiple-choice questions in the VizMaster app.',
+        kind: 'extension',
+        location: 'system',
+        path: ompAskUserExtensionPath,
+        enabled: stateStore.getSettings().askUserEnabled,
+      },
+      await computerUseSkill(),
+    ],
   })
   const heartbeats = new HeartbeatService(agents, primeExecutable)
   const primeScheduledRuns = new ScheduledRunExecutor(
@@ -1231,10 +1349,14 @@ async function bootstrap(): Promise<void> {
     resolveScope: async ({ cwd, sessionPath }) => {
       const catalog = await projects.list()
       const canonicalCwd = resolve(cwd)
-      const project = catalog.find((candidate) => !candidate.inferred && candidate.folders.some((folder) => {
-        const root = resolve(folder)
-        return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
-      }))
+      const project = catalog.find(
+        (candidate) =>
+          !candidate.inferred &&
+          candidate.folders.some((folder) => {
+            const root = resolve(folder)
+            return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
+          }),
+      )
       if (!project) throw new Error('The agent is not running in an explicitly granted Prime Work project')
       if (!sessionPath) return { projectId: project.id }
       const scheduledSession = (await sessions.list(undefined, true)).find((candidate) => resolve(candidate.filePath) === resolve(sessionPath))
@@ -1248,10 +1370,14 @@ async function bootstrap(): Promise<void> {
     resolveScope: async ({ cwd, sessionPath }) => {
       const catalog = await ompProjects.list()
       const canonicalCwd = resolve(cwd)
-      const project = catalog.find((candidate) => !candidate.inferred && candidate.folders.some((folder) => {
-        const root = resolve(folder)
-        return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
-      }))
+      const project = catalog.find(
+        (candidate) =>
+          !candidate.inferred &&
+          candidate.folders.some((folder) => {
+            const root = resolve(folder)
+            return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
+          }),
+      )
       if (!project) throw new Error('The agent is not running in an explicitly granted OMP Work project')
       if (!sessionPath) return { projectId: project.id }
       const scheduledSession = (await ompSessions.list(undefined, true)).find((candidate) => resolve(candidate.filePath) === resolve(sessionPath))
@@ -1265,10 +1391,14 @@ async function bootstrap(): Promise<void> {
     resolveScope: async ({ cwd, sessionPath }) => {
       const catalog = await piProjects.list()
       const canonicalCwd = resolve(cwd)
-      const project = catalog.find((candidate) => !candidate.inferred && candidate.folders.some((folder) => {
-        const root = resolve(folder)
-        return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
-      }))
+      const project = catalog.find(
+        (candidate) =>
+          !candidate.inferred &&
+          candidate.folders.some((folder) => {
+            const root = resolve(folder)
+            return canonicalCwd === root || canonicalCwd.startsWith(`${root}${process.platform === 'win32' ? '\\' : '/'}`)
+          }),
+      )
       if (!project) throw new Error('The agent is not running in an explicitly granted Pi Work project')
       if (!sessionPath) return { projectId: project.id }
       const scheduledSession = (await piSessions.list(undefined, true)).find((candidate) => resolve(candidate.filePath) === resolve(sessionPath))
@@ -1291,13 +1421,7 @@ async function bootstrap(): Promise<void> {
     disabledProviders: { prime: disabledProviders, omp: ompDisabledProviders, pi: piDisabledProviders },
     disabledModels: { prime: disabledModels, omp: ompDisabledModels, pi: piDisabledModels },
   })
-  await Promise.all([
-    scheduleBridge.start(),
-    ompScheduleBridge.start(),
-    piScheduleBridge.start(),
-    browserBridge.start(),
-    collaborationBridge.start(),
-  ])
+  await Promise.all([scheduleBridge.start(), ompScheduleBridge.start(), piScheduleBridge.start(), browserBridge.start(), collaborationBridge.start()])
   agentScheduleBridges = [scheduleBridge, ompScheduleBridge, piScheduleBridge]
   agentBrowserBridge = browserBridge
   agentCollaborationBridge = collaborationBridge
@@ -1308,7 +1432,9 @@ async function bootstrap(): Promise<void> {
       ['collaboration', collaborationBridge, environment.VCLAW_COLLABORATION_TOKEN],
     ]
     for (const [name, bridge, token] of claims) {
-      try { bridge.revoke(token) } catch (error) {
+      try {
+        bridge.revoke(token)
+      } catch (error) {
         console.error(`VizMaster failed to revoke ${name} runtime capability: ${boundedErrorMessage(error)}`)
       }
     }
@@ -1328,7 +1454,7 @@ async function bootstrap(): Promise<void> {
     VCLAW_MANAGES_OPEN_URL: '1',
     // Same VizShow-build runtime advertisement as extensionRuntimeEnvironment.
     VIZMASTER_NODE: process.execPath,
-    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? cuaDriver.executable() ?? undefined : undefined,
+    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? (cuaDriver.executable() ?? undefined) : undefined,
     VCLAW_COMPUTER_USE_SKILL_PATH: stateStore.getSettings().computerUseEnabled && cuaDriver.executable() ? computerUseSkillPath : undefined,
   }))
   agents.setRuntimeStartListener((environment, info) => {
@@ -1348,9 +1474,16 @@ async function bootstrap(): Promise<void> {
     a2ui: a2uiAgentExtensionPath,
   }
   ompManager.setRuntimeEnvironmentProvider((scope) => ({
-    ...extensionRuntimeEnvironment(ompScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled, peopleFocusEnvironment()),
+    ...extensionRuntimeEnvironment(
+      ompScheduleBridge.environmentFor(scope),
+      () => browserBridge.environmentFor(scope),
+      capabilityExtensionPaths,
+      stateStore.getSettings().askUserEnabled && scope.interactive,
+      stateStore.getSettings().browserEnabled,
+      peopleFocusEnvironment(),
+    ),
     ...collaborationBridge.environmentFor({ ...scope, harness: 'omp' }),
-    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? cuaDriver.executable() ?? undefined : undefined,
+    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? (cuaDriver.executable() ?? undefined) : undefined,
     VCLAW_COMPUTER_USE_SKILL_PATH: stateStore.getSettings().computerUseEnabled && cuaDriver.executable() ? computerUseSkillPath : undefined,
   }))
   ompManager.setRuntimeStartListener((environment, info) => {
@@ -1361,10 +1494,16 @@ async function bootstrap(): Promise<void> {
   // Pi runtimes receive the identical capability surface: pi's extension API
   // is the ancestor of OMP's, so the omp-work-* files are shared by design.
   piManager.setRuntimeEnvironmentProvider((scope) => ({
-    ...extensionRuntimeEnvironment(piScheduleBridge.environmentFor(scope), () => browserBridge.environmentFor(scope), capabilityExtensionPaths, stateStore.getSettings().askUserEnabled && scope.interactive, stateStore.getSettings().browserEnabled),
+    ...extensionRuntimeEnvironment(
+      piScheduleBridge.environmentFor(scope),
+      () => browserBridge.environmentFor(scope),
+      capabilityExtensionPaths,
+      stateStore.getSettings().askUserEnabled && scope.interactive,
+      stateStore.getSettings().browserEnabled,
+    ),
     ...collaborationBridge.environmentFor({ ...scope, harness: 'pi' }),
     VCLAW_PI_FAST_MODE_EXTENSION_PATH: piFastModeExtensionPath,
-    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? cuaDriver.executable() ?? undefined : undefined,
+    VCLAW_CUA_DRIVER_PATH: stateStore.getSettings().computerUseEnabled ? (cuaDriver.executable() ?? undefined) : undefined,
     VCLAW_COMPUTER_USE_SKILL_PATH: stateStore.getSettings().computerUseEnabled && cuaDriver.executable() ? computerUseSkillPath : undefined,
   }))
   piManager.setRuntimeStartListener((environment, info) => {
@@ -1422,8 +1561,7 @@ async function bootstrap(): Promise<void> {
   }
   // One predicate for both vclaw services: LIVE spool vocabulary and room polling
   // are gated on the same harness-session fact.
-  const isHarnessSessionOpen = (): boolean =>
-    (agents?.list().length ?? 0) > 0 || ompManager.list().length > 0 || piManager.list().length > 0
+  const isHarnessSessionOpen = (): boolean => (agents?.list().length ?? 0) > 0 || ompManager.list().length > 0 || piManager.list().length > 0
   const inboxService = new VclawInboxService({
     isSessionOpen: isHarnessSessionOpen,
   })
@@ -1473,26 +1611,43 @@ async function bootstrap(): Promise<void> {
   // Compose the publication service into the focus bridge: the composer's
   // `vclaw_a2ui_emit` tool publishes through it. Flag-off (or a reset) keeps the
   // handler absent, so every emission answers `a2ui_disabled` — fail closed.
-  setA2uiEmissionHandler(
-    a2uiService === undefined
-      ? undefined
-      : (message) => a2uiService!.publishSurface(message),
+  setA2uiEmissionHandler(a2uiService === undefined ? undefined : (message) => a2uiService!.publishSurface(message))
+  ipc = registerIpc(
+    {
+      providerSetup,
+      meta,
+      refreshHarnesses,
+      projects,
+      checkouts,
+      sessions,
+      agents,
+      terminals,
+      git,
+      plugins,
+      providers,
+      settings,
+      updates,
+      cuaDriver,
+      heartbeats,
+      schedules,
+      browser: browserService,
+      voice,
+      pets,
+      popupApplicationMenu,
+      setTitleBarTheme,
+      inbox: inboxService,
+      roster: rosterService,
+      a2ui: a2uiService ?? undefined,
+      vizshow,
+      shows,
+      registry: registrySync,
+      suggestions: suggestionsService ?? undefined,
+      omp: { projects: ompProjects, sessions: ompSessions, agents: ompManager, catalog: ompCatalog, plugins: ompPlugins },
+      pi: { projects: piProjects, sessions: piSessions, agents: piManager, catalog: piCatalog, plugins: piPlugins },
+      applyInterfaceZoom,
+    },
+    trustedRendererUrl,
   )
-  ipc = registerIpc({
-    providerSetup,
-    meta, refreshHarnesses, projects, checkouts, sessions, agents, terminals, git, plugins, providers, settings, updates, cuaDriver, heartbeats, schedules, browser: browserService, voice, pets,
-    popupApplicationMenu, setTitleBarTheme,
-    inbox: inboxService,
-    roster: rosterService,
-    a2ui: a2uiService ?? undefined,
-    vizshow,
-    shows,
-    registry: registrySync,
-    suggestions: suggestionsService ?? undefined,
-    omp: { projects: ompProjects, sessions: ompSessions, agents: ompManager, catalog: ompCatalog, plugins: ompPlugins },
-    pi: { projects: piProjects, sessions: piSessions, agents: piManager, catalog: piCatalog, plugins: piPlugins },
-    applyInterfaceZoom,
-  }, trustedRendererUrl)
   inboxService.start()
   // Flag-off resolves immediately; flag-on performs the first gated poll.
   void rosterService.start()
@@ -1508,9 +1663,7 @@ async function bootstrap(): Promise<void> {
   // runtimeId and RuntimeInfo carries the harness, so the renderer can route.
   const forwardAgentEvent = (envelope: PrimeEventEnvelope): void => {
     const renderer = mainWindow?.webContents
-    if (!shutdownStarted && renderer && !renderer.isDestroyed()
-      && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl)
-      && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
+    if (!shutdownStarted && renderer && !renderer.isDestroyed() && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl) && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
       renderer.send('agent:event', envelope)
     }
   }
@@ -1519,17 +1672,13 @@ async function bootstrap(): Promise<void> {
   piManager.setEventSink(forwardAgentEvent)
   providers.setEventSink((event: ProviderAuthEvent) => {
     const renderer = mainWindow?.webContents
-    if (!shutdownStarted && renderer && !renderer.isDestroyed()
-      && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl)
-      && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
+    if (!shutdownStarted && renderer && !renderer.isDestroyed() && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl) && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
       renderer.send('providers:auth-event', event)
     }
   })
   updates.setEventSink((state: AppUpdateState) => {
     const renderer = mainWindow?.webContents
-    if (!shutdownStarted && renderer && !renderer.isDestroyed()
-      && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl)
-      && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
+    if (!shutdownStarted && renderer && !renderer.isDestroyed() && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl) && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
       renderer.send('updates:changed', state)
     }
   })
@@ -1544,14 +1693,17 @@ async function bootstrap(): Promise<void> {
       if (!window || window.isDestroyed()) app.quit()
       else window.close()
     },
-    checkForUpdates: createManualUpdateCheck(() => updates.check(), async (notification) => {
-      await dialog.showMessageBox({
-        type: notification.type,
-        title: 'VizMaster',
-        message: notification.message,
-        detail: notification.detail,
-      })
-    }),
+    checkForUpdates: createManualUpdateCheck(
+      () => updates.check(),
+      async (notification) => {
+        await dialog.showMessageBox({
+          type: notification.type,
+          title: 'VizMaster',
+          message: notification.message,
+          detail: notification.detail,
+        })
+      },
+    ),
   })
   backgroundMode.start()
   const window = await ensureWindow()
@@ -1568,12 +1720,9 @@ async function bootstrap(): Promise<void> {
     // and the generic build never loads it at all. splash.holdMs is the SAME value
     // the scene swap waits, so the piece is timed to end with the logo set; the
     // player's own watchdog fades it out early if the overlay leaves sooner.
-    void window.webContents.executeJavaScript(
-      `import('/vclaw-splash-chime.js')` +
-        `.then(() => (window.__vclawSplashChime ? window.__vclawSplashChime(${splash.holdMs}) : false))` +
-        `.catch(() => false)`,
-      true,
-    ).catch(() => {})
+    void window.webContents
+      .executeJavaScript(`import('/vclaw-splash-chime.js')` + `.then(() => (window.__vclawSplashChime ? window.__vclawSplashChime(${splash.holdMs}) : false))` + `.catch(() => false)`, true)
+      .catch(() => {})
   }
   if (packagedSmokeMarkerFile) {
     await runPackagedSmoke(window, packagedSmokeMarkerFile)
@@ -1600,57 +1749,71 @@ async function runPackagedSmoke(window: BrowserWindow | null, markerPath: string
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) app.quit()
-else void app.whenReady().then(async () => {
-  // Parsed from the first instance's own argv only: a second-instance command
-  // line must never be able to make a running application write a marker and quit.
-  const requestedSmokeMarker = packagedSmokeMarkerPath(process.argv)
-  if (requestedSmokeMarker) {
-    if (!app.isPackaged) throw new Error('Packaged smoke mode is only available in packaged builds')
-    packagedSmokeMarkerFile = requestedSmokeMarker
-  }
-  registerRendererProtocol()
-  let wasOpenedAtLogin = false
-  if (process.platform === 'darwin' && app.isPackaged) {
-    try { wasOpenedAtLogin = app.getLoginItemSettings().wasOpenedAtLogin } catch { /* The explicit flag remains available if the OS lookup fails. */ }
-  }
-  startInBackground = shouldStartInBackground(process.argv, wasOpenedAtLogin)
-  if (process.platform === 'darwin') {
-    app.setActivationPolicy(startInBackground ? 'accessory' : 'regular')
-    if (!startInBackground) app.dock?.setIcon(appIconPath())
-  }
-  const browserSession = session.defaultSession
-  browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    const mediaTypes = permission === 'media' && 'mediaTypes' in details ? details.mediaTypes : undefined
-    callback(permission === 'media' && isAllowedRendererAudioPermission(contents.getURL(), contents.mainFrame.url, trustedRendererUrl, mediaTypes))
-  })
-  browserSession.setPermissionCheckHandler((contents, permission, _origin, details) => Boolean(contents && permission === 'media' && details.isMainFrame
-    && isAllowedRendererAudioPermission(contents.getURL(), contents.mainFrame.url, trustedRendererUrl, details.mediaType ? [details.mediaType] : undefined)))
-  const browserProfile = session.fromPartition(BROWSER_PARTITION)
-  browserProfile.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
-  browserProfile.setPermissionCheckHandler(() => false)
-  if (app.isPackaged) {
-    browserSession.webRequest.onHeadersReceived((details, callback) => {
-      callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          'Content-Security-Policy': [RENDERER_CONTENT_SECURITY_POLICY],
-        },
+else
+  void app
+    .whenReady()
+    .then(async () => {
+      // Parsed from the first instance's own argv only: a second-instance command
+      // line must never be able to make a running application write a marker and quit.
+      const requestedSmokeMarker = packagedSmokeMarkerPath(process.argv)
+      if (requestedSmokeMarker) {
+        if (!app.isPackaged) throw new Error('Packaged smoke mode is only available in packaged builds')
+        packagedSmokeMarkerFile = requestedSmokeMarker
+      }
+      registerRendererProtocol()
+      let wasOpenedAtLogin = false
+      if (process.platform === 'darwin' && app.isPackaged) {
+        try {
+          wasOpenedAtLogin = app.getLoginItemSettings().wasOpenedAtLogin
+        } catch {
+          /* The explicit flag remains available if the OS lookup fails. */
+        }
+      }
+      startInBackground = shouldStartInBackground(process.argv, wasOpenedAtLogin)
+      if (process.platform === 'darwin') {
+        app.setActivationPolicy(startInBackground ? 'accessory' : 'regular')
+        if (!startInBackground) app.dock?.setIcon(appIconPath())
+      }
+      const browserSession = session.defaultSession
+      browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+        const mediaTypes = permission === 'media' && 'mediaTypes' in details ? details.mediaTypes : undefined
+        callback(permission === 'media' && isAllowedRendererAudioPermission(contents.getURL(), contents.mainFrame.url, trustedRendererUrl, mediaTypes))
+      })
+      browserSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+        Boolean(
+          contents &&
+            permission === 'media' &&
+            details.isMainFrame &&
+            isAllowedRendererAudioPermission(contents.getURL(), contents.mainFrame.url, trustedRendererUrl, details.mediaType ? [details.mediaType] : undefined),
+        ),
+      )
+      const browserProfile = session.fromPartition(BROWSER_PARTITION)
+      browserProfile.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+      browserProfile.setPermissionCheckHandler(() => false)
+      if (app.isPackaged) {
+        browserSession.webRequest.onHeadersReceived((details, callback) => {
+          callback({
+            responseHeaders: {
+              ...details.responseHeaders,
+              'Content-Security-Policy': [RENDERER_CONTENT_SECURITY_POLICY],
+            },
+          })
+        })
+      }
+      await bootstrap()
+      app.on('second-instance', () => {
+        if (!shutdownStarted) revealApplication('second instance')
+      })
+      app.on('activate', () => {
+        if (!shutdownStarted && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) revealApplication('activation')
       })
     })
-  }
-  await bootstrap()
-  app.on('second-instance', () => {
-    if (!shutdownStarted) revealApplication('second instance')
-  })
-  app.on('activate', () => {
-    if (!shutdownStarted && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) revealApplication('activation')
-  })
-}).catch((error: unknown) => {
-  const failureDialog = startupFailureDialog(error)
-  if (failureDialog) dialog.showErrorBox(failureDialog.title, failureDialog.detail)
-  if (!shutdownStarted) console.error(`VizMaster failed to start: ${boundedErrorMessage(error)}`)
-  app.quit()
-})
+    .catch((error: unknown) => {
+      const failureDialog = startupFailureDialog(error)
+      if (failureDialog) dialog.showErrorBox(failureDialog.title, failureDialog.detail)
+      if (!shutdownStarted) console.error(`VizMaster failed to start: ${boundedErrorMessage(error)}`)
+      app.quit()
+    })
 
 app.on('window-all-closed', () => {
   routeAllWindowsClosed(shutdownStarted, backgroundMode, () => app.quit())
@@ -1699,13 +1862,19 @@ app.on('before-quit', (event) => {
     ompAgents?.stopAll() ?? Promise.resolve(),
     piAgents?.stopAll() ?? Promise.resolve(),
     stopChildProcesses(),
-  ]).then(async () => {
-    // Await the drain so the final persist lands before the process exits.
-    try { await store?.beginShutdown() } catch (error) { console.error(`VizMaster store shutdown failed: ${boundedErrorMessage(error)}`) }
-  }).finally(() => {
-    // The graceful work above has completed (children stopped, store drained).
-    // The native quit path can stall after will-quit in packaged builds, so
-    // terminate deterministically; before-quit/will-quit already ran.
-    app.exit(0)
-  })
+  ])
+    .then(async () => {
+      // Await the drain so the final persist lands before the process exits.
+      try {
+        await store?.beginShutdown()
+      } catch (error) {
+        console.error(`VizMaster store shutdown failed: ${boundedErrorMessage(error)}`)
+      }
+    })
+    .finally(() => {
+      // The graceful work above has completed (children stopped, store drained).
+      // The native quit path can stall after will-quit in packaged builds, so
+      // terminate deterministically; before-quit/will-quit already ran.
+      app.exit(0)
+    })
 })
