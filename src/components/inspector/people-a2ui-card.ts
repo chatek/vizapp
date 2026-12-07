@@ -26,6 +26,9 @@ export interface PeerDetailInput {
   kind: 'human' | 'agent'
   presenceLabel: string
   consentLabel: string
+  /** Binary presence for the card dot; omitted when the peer is not online, so
+   * no availability claim is fabricated (freshness lives in presenceLabel). */
+  presence?: 'online'
   lastSeen?: string
 }
 
@@ -67,7 +70,7 @@ export function buildPeerDetailBatch(peer: PeerDetailInput, surfaceId: string, c
       surfaceId,
       updateComponents: [
         { id: 'root', component: 'Column', children: ['person', 'callout'] },
-        { id: 'person', component: 'PersonCard', name: peerDisplayName(peer.handle), handle: peer.handle },
+        { id: 'person', component: 'PersonCard', name: peerDisplayName(peer.handle), handle: peer.handle, ...(peer.presence === undefined ? {} : { presence: peer.presence }) },
         { id: 'callout', component: 'Callout', title: 'Read-only detail', body: summary, tone: 'info' },
       ],
     },

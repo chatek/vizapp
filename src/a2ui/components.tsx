@@ -72,7 +72,7 @@ export const VizShowCard = createComponentImplementation(
 export const PersonCard = createComponentImplementation(
   PersonCardApi,
   ({ props }) => {
-    const presence = props.presence ?? 'offline'
+    const presence = props.presence
     return (
       <div className="vz-person">
         <div className="vz-person__avatar" aria-hidden="true">
@@ -81,9 +81,11 @@ export const PersonCard = createComponentImplementation(
         <div className="vz-person__body">
           <div className="vz-person__name">
             {props.name}
-            <span className="vz-presence" data-presence={presence}>
-              <span className="vz-sr-only">{presence}</span>
-            </span>
+            {presence ? (
+              <span className="vz-presence" data-presence={presence}>
+                <span className="vz-sr-only">{presence}</span>
+              </span>
+            ) : null}
           </div>
           <div className="vz-person__handle">{props.handle}</div>
           {props.role ? <div className="vz-person__role">{props.role}</div> : null}

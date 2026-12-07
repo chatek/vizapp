@@ -128,6 +128,16 @@ describe('people tab A2UI detail card (selection)', () => {
     expect(pressed!.getAttribute('aria-pressed')).toBe('true')
   }, 20_000)
 
+  it('an offline peer detail is freshness, never availability', async () => {
+    await renderPeople([entry({ online: false, lastSeenMs: Date.now() - 2 * 60 * 60 * 1000 })])
+    clickRow('alice')
+    await settle()
+    const section = container.querySelector('.people-a2ui-detail')
+    expect(section).not.toBeNull()
+    expect(section!.textContent).toContain('last seen')
+    expect(section!.textContent?.toLowerCase()).not.toContain('offline')
+  }, 20_000)
+
   it('deselect clears the detail', async () => {
     await renderPeople([entry()])
     clickRow('alice')

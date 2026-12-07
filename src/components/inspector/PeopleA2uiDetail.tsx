@@ -41,9 +41,9 @@ export function PeopleA2uiDetail({ peer }: PeopleA2uiDetailProps) {
       {
         handle,
         kind: peer.kind,
-        presenceLabel: peer.online ? (peer.currentActivity ?? peer.activeSegment ?? 'online') : 'offline',
+        presenceLabel: peer.online ? (peer.currentActivity ?? peer.activeSegment ?? 'online') : `last seen ${relativeLastSeen(peer.lastSeenMs)}`,
         consentLabel: CONSENT_DETAIL_COPY[peer.consent],
-        ...(peer.online ? {} : { lastSeen: relativeLastSeen(peer.lastSeenMs) }),
+        ...(peer.online ? { presence: 'online' as const } : {}),
       },
       surfaceId,
       PEOPLE_DETAIL_CATALOG_ID,
