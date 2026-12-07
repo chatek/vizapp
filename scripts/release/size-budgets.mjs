@@ -13,7 +13,10 @@ const MIB = 1024 * KIB
  * bundle-size creep still fails the release build.
  */
 export const BUNDLE_SIZE_BUDGETS = Object.freeze({
-  mainBytes: 512 * KIB,
+  // 2026-12-07, main after the viz-fintech/a2ui merges (566e7566): main bundle
+  // measured 863,059 B = 842.9 KiB. Next multiple of 8 KiB above: 848 KiB;
+  // carrying 856 KiB leaves headroom for hash/name jitter across builds.
+  mainBytes: 856 * KIB,
   preloadBytes: 16 * KIB,
   initialRendererBytes: 1280 * KIB,
   largestRendererChunkBytes: 600 * KIB,

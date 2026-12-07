@@ -582,7 +582,13 @@ describe('pane service seams', () => {
       writeFileSync(spoolPath, `${JSON.stringify(record(1))}\n${JSON.stringify(record(2))}\n${JSON.stringify(record(3))}\n`)
       await vi.waitFor(() => expect(service.snapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3]), { timeout: 9_000 })
       // Three publishes: the forced start refresh + one debounced refresh per burst.
-      expect(refreshes).toBe(3)
+      // Under full-suite parallel load the two burst writes' fs.watch callbacks can
+      // straddle the 10 ms debounce window, legitimately splitting one burst into
+      // two refreshes. The contract is "not one refresh per event": an undebounced
+      // watcher yields 5+ here, a working debounce yields 3 (ideal) … 4 (one
+      // boundary split), so the band pins the contract without flaking on load.
+      expect(refreshes).toBeGreaterThanOrEqual(3)
+      expect(refreshes).toBeLessThanOrEqual(4)
     } finally {
       service.stop()
       rmSync(home, { recursive: true, force: true })

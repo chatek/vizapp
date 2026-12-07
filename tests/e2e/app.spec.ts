@@ -8,10 +8,11 @@ import { CURRENT_DESKTOP_STATE_FILENAME, LEGACY_DESKTOP_STATE_FILENAME } from '.
 /**
  * VizMaster desktop smoke — the SHIPPED posture (product/profile.json):
  * OMP-only harness, a single machine default project seeded at ~/.vizmaster/default,
- * the sidebar folded by default, and the 23-group preload bridge.
+ * the sidebar folded by default, and the 24-group preload bridge.
  */
 
 const EXPECTED_BRIDGE_GROUPS = [
+  'a2ui',
   'agent',
   'app',
   'browser',
@@ -291,7 +292,7 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     expect(project.path).toBe(currentFixture!.defaultProjectPath())
   })
 
-  test('exposes the sandboxed preload bridge with the shipped 23-group surface', async () => {
+  test('exposes the sandboxed preload bridge with the shipped 24-group surface', async () => {
     const bridge = await page.evaluate(() => {
       const prime = (window as { prime?: unknown }).prime
       const voice = prime && typeof prime === 'object' && 'voice' in prime ? prime.voice : undefined

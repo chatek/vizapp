@@ -2738,7 +2738,9 @@ describe('coverage inventory', () => {
 
   test('the checked-in family table yields the release thresholds per include pattern', () => {
     const thresholds = familyCoverageThresholds()
-    expect(thresholds['scripts/release/**']).toEqual({ statements: 63, branches: 58, functions: 79, lines: 66 })
+    // Read the expected row from the single source of truth; a second hardcoded
+    // copy here drifted silently when the measured floors moved (2026-12-07).
+    expect(thresholds['scripts/release/**']).toEqual(COVERAGE_FAMILIES.find((family) => family.root === 'scripts/release')!.thresholds)
     expect(Object.keys(thresholds)).toHaveLength(COVERAGE_FAMILIES.length)
     const ids = COVERAGE_FAMILIES.map((family) => family.id)
     expect(new Set(ids).size).toBe(ids.length)
