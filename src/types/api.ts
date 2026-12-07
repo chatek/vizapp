@@ -545,6 +545,25 @@ export interface SessionUsage {
   tokens?: SessionUsageTokens
 }
 
+/** Where a live slash command came from; only the agent-backed sources reach the command lane. */
+export type AvailableCommandSource = 'builtin' | 'skill' | 'extension' | 'custom' | 'mcp_prompt' | 'file'
+
+export interface AvailableCommandSubcommand {
+  name: string
+  description?: string
+  usage?: string
+}
+
+/** One entry of the runtime's live command catalog (`get_available_commands`). */
+export interface AvailableCommand {
+  name: string
+  aliases?: string[]
+  description?: string
+  input?: { hint: string }
+  subcommands?: AvailableCommandSubcommand[]
+  source: AvailableCommandSource
+}
+
 export interface RuntimeInfo {
   runtimeId: string
   harness: HarnessId

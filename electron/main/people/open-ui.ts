@@ -71,6 +71,29 @@ export interface PeopleUiWindowDeps {
   isSessionOpen?: () => boolean
 }
 
+/** Boot deep links handed to the pane as query params (the menu caller passes none). */
+export interface PeopleUiOpenOptions {
+  room?: string
+  peer?: string
+  show?: string
+}
+
+/**
+ * The pane boot URL with deep-link params. The one-time token lives in the
+ * fragment, so `URL` keeps the params before it; with no params the server's
+ * boot URL is returned untouched.
+ */
+export function peopleUiBootUrl(bootUrl: string, options: PeopleUiOpenOptions = {}): string {
+  const params = new URLSearchParams()
+  if (options.room !== undefined) params.set('room', options.room)
+  if (options.peer !== undefined) params.set('peer', options.peer)
+  if (options.show !== undefined) params.set('show', options.show)
+  if (params.toString() === '') return bootUrl
+  const url = new URL(bootUrl)
+  for (const [key, value] of params) url.searchParams.set(key, value)
+  return url.toString()
+}
+
 export interface OpenPeopleUiResult {
   /** `true` when an already-open window was focused instead of a new one. */
   alreadyOpen: boolean
@@ -402,7 +425,7 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
   })
 }
 
-async function openOnce(deps: PeopleUiWindowDeps): Promise<PeopleUiWindow> {
+async function openOnce(deps: PeopleUiWindowDeps, options: PeopleUiOpenOptions): Promise<PeopleUiWindow> {
   const server = await ensureServer(deps)
   const create = deps.createWindow as
     | ((options: PeopleUiWindowOptions) => PeopleUiWindow | Promise<PeopleUiWindow>)
@@ -414,23 +437,31 @@ async function openOnce(deps: PeopleUiWindowDeps): Promise<PeopleUiWindow> {
     windowMemo = undefined
   })
   openWindow = win
-  await win.loadURL(server.bootUrl)
+  await win.loadURL(peopleUiBootUrl(server.bootUrl, options))
   return win
 }
 
 /**
  * Opens the pane, or focuses the existing one. Idempotent across concurrent
- * calls: the in-flight open is shared, not duplicated.
+ * calls: the in-flight open is shared, not duplicated. Deep-link options
+ * navigate an already-open pane too, so a room/peer link always lands.
  */
-export async function openPeopleUiWindow(deps: PeopleUiWindowDeps = {}): Promise<OpenPeopleUiResult> {
+export async function openPeopleUiWindow(
+  deps: PeopleUiWindowDeps = {},
+  options: PeopleUiOpenOptions = {}
+): Promise<OpenPeopleUiResult> {
   if (windowMemo !== undefined) {
     const win = await windowMemo
     if (win.isMinimized?.() === true) win.restore?.()
+    if (options.room !== undefined || options.peer !== undefined || options.show !== undefined) {
+      const server = await ensureServer(deps)
+      await win.loadURL(peopleUiBootUrl(server.bootUrl, options))
+    }
     win.focus()
     return { alreadyOpen: true }
   }
 
-  const opening = openOnce(deps)
+  const opening = openOnce(deps, options)
   windowMemo = opening
   try {
     await opening

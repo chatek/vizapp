@@ -12,6 +12,8 @@
 
 import type {
   PeerView,
+  RoomLineView,
+  RoomReplayResult,
   RoomSendRequest,
   RoomSnapshot,
   RosterSnapshot,
@@ -98,6 +100,10 @@ interface State {
   preview: PreviewState | null
   /** Show id being shared (query `?show=`); sharing requires one. */
   showId: string | null
+  /** Loaded older stream window for one room (UI-only; `/replay` is the source). */
+  replay: { roomId: string; lines: RoomLineView[]; truncated: boolean; exhausted: boolean } | null
+  /** True while one `/replay` read is in flight. */
+  replayBusy: boolean
   sending: boolean
   notice: string | null
   /** Local read overlay for spool rows (renderer-only; never persisted). */
@@ -118,6 +124,8 @@ const ROUTE = {
   inbox: '/api/inbox',
   join: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/join`,
   send: (roomId: string): string => `/api/room/${encodeURIComponent(roomId)}/send`,
+  replay: (roomId: string, sinceSeq: number): string =>
+    `/api/room/${encodeURIComponent(roomId)}/replay?sinceSeq=${sinceSeq}`,
   focus: PEOPLE_FOCUS_ROUTE,
 }
 
@@ -370,6 +378,53 @@ function roomLabel(roomId: string): string {
   return roomId.startsWith('#') ? roomId : `#${roomId}`
 }
 
+/** The boot deep links share the `?show=` charset; peers may carry `@` and `/`. */
+const BOOT_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+const BOOT_PEER_PATTERN = /^[A-Za-z0-9._@/-]{1,128}$/
+
+function readBootParam(name: string, pattern: RegExp): string | null {
+  try {
+    const raw = new URLSearchParams(location.search).get(name)
+    return raw !== null && pattern.test(raw) ? raw : null
+  } catch {
+    return null
+  }
+}
+
+/** Dedupe by `seq` and order ascending: replay and snapshot windows overlap. */
+function mergeRoomLines(groups: RoomLineView[][]): RoomLineView[] {
+  const bySeq = new Map<number, RoomLineView>()
+  for (const group of groups) {
+    for (const line of group) bySeq.set(line.seq, line)
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+}
+
+function isRoomLine(value: unknown): value is RoomLineView {
+  const record = asRecord(value)
+  return (
+    record !== null &&
+    typeof record.seq === 'number' &&
+    typeof record.roomId === 'string' &&
+    typeof record.from === 'string' &&
+    typeof record.text === 'string' &&
+    typeof record.ts === 'string'
+  )
+}
+
+/** `{ result: { roomId, sinceSeq, lines, truncated? } }`; anything else is not a replay. */
+function asReplayResult(value: unknown): RoomReplayResult | null {
+  const result = asRecord(asRecord(value)?.result)
+  if (result === null || !Array.isArray(result.lines)) return null
+  if (typeof result.roomId !== 'string' || typeof result.sinceSeq !== 'number') return null
+  return {
+    roomId: result.roomId,
+    sinceSeq: result.sinceSeq,
+    lines: result.lines.filter(isRoomLine),
+    ...(result.truncated === true ? { truncated: true } : {}),
+  }
+}
+
 function ctaFor(peer: UiPeer): PeerCta {
   const consent: ConsentState = peer.consent ?? 'none'
   switch (consent) {
@@ -409,6 +464,8 @@ export function createPeopleUi(
   root: HTMLElement,
   deps: PeopleUiDeps
 ): { refresh(): Promise<void>; destroy(): void } {
+  const bootRoom = readBootParam('room', BOOT_ID_PATTERN)
+  const bootPeer = readBootParam('peer', BOOT_PEER_PATTERN)
   const state: State = {
     rooms: null,
     roster: null,
@@ -422,18 +479,17 @@ export function createPeopleUi(
     loading: false,
     kind: 'all',
     query: '',
-    selectedHandle: null,
-    scope: null,
+    selectedHandle: bootPeer,
+    scope: bootPeer !== null
+      ? { kind: 'sender', value: bootPeer }
+      : bootRoom !== null
+        ? { kind: 'room', value: bootRoom }
+        : null,
     collapsed: new Set<string>(),
     preview: null,
-    showId: (() => {
-      try {
-        const raw = new URLSearchParams(location.search).get('show')
-        return raw !== null && /^[A-Za-z0-9._-]{1,64}$/.test(raw) ? raw : null
-      } catch {
-        return null
-      }
-    })(),
+    showId: readBootParam('show', BOOT_ID_PATTERN),
+    replay: null,
+    replayBusy: false,
     sending: false,
     notice: null,
     spoolRead: new Set<number>(),
@@ -561,6 +617,61 @@ export function createPeopleUi(
         return 'CACHED'
       default:
         return 'UNAVAILABLE'
+    }
+  }
+
+  /** Snapshot lines for one room, ascending and undecorated. */
+  const roomLines = (roomId: string): RoomLineView[] =>
+    (state.rooms?.lines[roomId] ?? []).slice().sort((a, b) => a.seq - b.seq)
+
+  /** The default view is the latest five; a replay window prepends older lines. */
+  const roomVisibleLines = (roomId: string): RoomLineView[] => {
+    const latest = roomLines(roomId).slice(-5)
+    const older = state.replay?.roomId === roomId ? state.replay.lines : []
+    return mergeRoomLines([older, latest])
+  }
+
+  const roomHasOlder = (roomId: string): boolean => {
+    const replay = state.replay?.roomId === roomId ? state.replay : null
+    if (replay !== null) return replay.lines.length > 0 && !replay.exhausted
+    return roomLines(roomId).length > 5
+  }
+
+  /**
+   * Prepend one bounded replay window (≤50 lines) before the visible stream.
+   * `truncated` is the seam's honest retention report, never inferred here.
+   */
+  const loadOlder = async (roomId: string): Promise<void> => {
+    if (state.replayBusy) return
+    const oldest = roomVisibleLines(roomId)[0]
+    if (oldest === undefined) return
+    state.replayBusy = true
+    render()
+    try {
+      const result = asReplayResult(
+        await deps.fetchJson(ROUTE.replay(roomId, Math.max(0, oldest.seq - 1)))
+      )
+      if (destroyed) return
+      if (result === null) {
+        state.notice = 'older history unavailable'
+        return
+      }
+      const prior = state.replay?.roomId === roomId ? state.replay : null
+      const older = result.lines
+        .filter((line) => line.seq < oldest.seq)
+        .sort((a, b) => a.seq - b.seq)
+        .slice(-50)
+      state.replay = {
+        roomId,
+        lines: mergeRoomLines([prior?.lines ?? [], older]),
+        truncated: prior?.truncated === true || result.truncated === true,
+        exhausted: older.length === 0,
+      }
+    } catch {
+      state.notice = 'older history unavailable'
+    } finally {
+      state.replayBusy = false
+      if (!destroyed) render()
     }
   }
 
@@ -877,6 +988,11 @@ export function createPeopleUi(
       if (roomId !== undefined) void joinRoom(roomId)
       return
     }
+    if (act === 'older') {
+      const roomId = actionEl.dataset.room
+      if (roomId !== undefined) void loadOlder(roomId)
+      return
+    }
     if (act === 'chip') {
       const filter = actionEl.dataset.filter
       if (filter === 'all' || filter === 'humans' || filter === 'agents' || filter === 'h+a') {
@@ -1038,14 +1154,25 @@ export function createPeopleUi(
         : ''
     // Room lines render HERE only; the spool below is the VClaw inbox, never room frames.
     const selectedRoomId = state.scope?.kind === 'room' ? state.scope.value : null
-    const streamLines = selectedRoomId === null ? [] : (state.rooms?.lines[selectedRoomId] ?? []).slice(-5)
+    const streamLines = selectedRoomId === null ? [] : roomVisibleLines(selectedRoomId)
+    const replay = selectedRoomId !== null && state.replay?.roomId === selectedRoomId ? state.replay : null
+    const olderControl =
+      selectedRoomId === null || !roomHasOlder(selectedRoomId)
+        ? ''
+        : `<button class="load-older" type="button" data-act="older" data-room="${esc(selectedRoomId)}"${
+            state.replayBusy ? ' disabled' : ''
+          }>${state.replayBusy ? 'loading older…' : 'load older'}</button>`
+    const truncatedNote =
+      replay?.truncated === true
+        ? '<p class="room-truncated" role="note">older history truncated · retention dropped earlier lines</p>'
+        : ''
     const roomStream = selectedRoomId === null
       ? ''
       : `<div class="room-stream" aria-label="Room stream ${esc(roomLabel(selectedRoomId))}">${
           state.focusRoomId === selectedRoomId
             ? `<p class="room-focus-notice">now streaming ${esc(roomLabel(selectedRoomId))} · frames are shown above, never sent to the model</p>`
             : ''
-        }${
+        }${truncatedNote}${olderControl}${
           streamLines.length === 0
             ? '<p class="spool-empty">No room lines in this stream.</p>'
             : streamLines

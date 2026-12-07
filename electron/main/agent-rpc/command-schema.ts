@@ -7,7 +7,7 @@ const SIMPLE_COMMANDS = new Set([
   'abort', 'new_session', 'get_state', 'cycle_model', 'get_available_models', 'cycle_thinking_level',
   'abort_retry', 'get_session_stats', 'clone', 'get_fork_messages', 'get_last_assistant_text',
   'get_messages', 'agent_messages_status', 'agent_messages_pause', 'agent_messages_resume',
-  'agent_messages_clear', 'list_heartbeats', 'get_heartbeat', 'get_commands',
+  'agent_messages_clear', 'list_heartbeats', 'get_heartbeat', 'get_commands', 'get_available_commands',
 ])
 const THINKING_LEVELS: ReadonlySet<string> = new Set(PRIME_THINKING_LEVELS)
 

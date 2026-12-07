@@ -1,19 +1,24 @@
 import { Bell, CalendarClock, Folder, LayoutPanelLeft, MessageCirclePlus, NotebookPen, PackageOpen, Search, Settings, Terminal, } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { WorkspaceView } from '@/types/api'
+import { vclawVerbsFromCommands } from '@/lib/available-commands'
+import type { AvailableCommand, WorkspaceView } from '@/types/api'
 import { shortcutLabel } from '@/lib/platform-shortcuts'
 import { BrowserGlobe, useAppShellOverlay, useFocusTrap } from './ui'
 
 interface Command { id:string; label:string; detail:string; shortcut?:string; icon:ReactNode; run():void }
 
-export function CommandPalette({ open, onClose, onNavigate, onNewSession, onToggleSidebar, onToggleTerminal, onOpenBrowser, platform = 'darwin', onVclawCommand }: { open:boolean; onClose():void; onNavigate(view:WorkspaceView):void; onNewSession():void; onToggleSidebar():void; onToggleTerminal():void; onOpenBrowser():void; platform?:NodeJS.Platform; onVclawCommand?(command:string):void }) {
-  const vclawVerbs: Array<{ verb: string; detail: string }> = [
-    { verb: 'follow', detail: 'Follow an account — sends /vclaw follow in the active thread (ARC R4)' },
-    { verb: 'approve', detail: 'Approve a pending follow — sends /vclaw approve (ARC R4)' },
-    { verb: 'revoke', detail: 'Revoke a consent edge — sends /vclaw revoke (ARC R4)' },
-    { verb: 'share', detail: 'Share the current viz — sends /vclaw share (ARC R4)' },
-  ]
+const DEFAULT_VCLAW_VERBS = [
+  { verb: 'follow', detail: 'Follow an account — sends /vclaw follow in the active thread (ARC R4)' },
+  { verb: 'approve', detail: 'Approve a pending follow — sends /vclaw approve (ARC R4)' },
+  { verb: 'revoke', detail: 'Revoke a consent edge — sends /vclaw revoke (ARC R4)' },
+  { verb: 'share', detail: 'Share the current viz — sends /vclaw share (ARC R4)' },
+]
+
+export function CommandPalette({ open, onClose, onNavigate, onNewSession, onToggleSidebar, onToggleTerminal, onOpenBrowser, platform = 'darwin', onVclawCommand, availableCommands }: { open:boolean; onClose():void; onNavigate(view:WorkspaceView):void; onNewSession():void; onToggleSidebar():void; onToggleTerminal():void; onOpenBrowser():void; platform?:NodeJS.Platform; onVclawCommand?(command:string):void; availableCommands?: readonly AvailableCommand[] | null }) {
+  // The live `/vclaw` subcommands win; without a catalog the palette keeps the
+  // built-in verb list.
+  const vclawVerbs: Array<{ verb: string; detail: string }> = vclawVerbsFromCommands(availableCommands) ?? DEFAULT_VCLAW_VERBS
   const [query,setQuery]=useState('')
   const [active,setActive]=useState(0)
   const inputRef=useRef<HTMLInputElement>(null)
