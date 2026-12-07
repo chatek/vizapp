@@ -2518,6 +2518,14 @@ describe('packaged extension resources', () => {
       expect(() => assertPackagedExtensions(extra.resources)).toThrow(/extra:/)
       mkdirSync(join(nonFile.extensions, 'nested'))
       expect(() => assertPackagedExtensions(nonFile.resources)).toThrow(/non-file:/)
+      // Public releases exclude the private coach/tutor bundle by name.
+      const { extraResourcesForMode, PRIVATE_ONLY_EXTENSION_FILENAMES } = await import('../scripts/release/lib.mjs')
+      const base = [{ from: 'assets/extensions', to: 'extensions' }, { from: 'assets/skills', to: 'skills' }]
+      expect(extraResourcesForMode(base, false)).toEqual(base)
+      const publicExtensionsEntry = extraResourcesForMode(base, true)[0]
+      expect(publicExtensionsEntry.filter).toEqual(['**/*', ...PRIVATE_ONLY_EXTENSION_FILENAMES.map((name) => `!${name}`)])
+      expect(extraResourcesForMode(base, true)[1]).toEqual(base[1])
+      expect(() => assertPackagedExtensions(exact.resources, ['viz-fintech.js'])).not.toThrow()
     } finally {
       for (const fixture of [exact, missing, extra, nonFile]) rmSync(fixture.directory, { recursive: true, force: true })
     }

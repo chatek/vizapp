@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { assertSupportedToolchain, productArtifactPrefix, renderStagedProfile, runCommand, validateReleaseCredentials, validateWindowsReleaseCredentials, withoutReleaseCredentials } from './lib.mjs'
+import { extraResourcesForMode } from './lib.mjs'
 import { verifyVizshareSurface } from './verify-vizshare-surface.mjs'
 
 const args = new Set(process.argv.slice(2))
@@ -195,6 +196,14 @@ try {
   builderArgs.push(`--config.${platform}.artifactName=${artifactName}`)
   // Identity travels with the profile: a member build that inherited appId com.vclaw.desktop
   // would share the generic product's userData directory and updater channel.
+  // Operator policy (2026-12-07): viz-fintech ships ONLY in QA/private builds. Public
+  // releases filter the bundle out of the extensions extraResource; verify-package
+  // asserts its absence in public mode and its presence in QA mode.
+  if (isPublic) {
+    const baseExtraResources = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).build.extraResources
+    builderArgs.push(`--config.extraResources=${JSON.stringify(extraResourcesForMode(baseExtraResources, true))}`)
+  }
+
   // Offline / airgapped builds: this host resolves github.com to a fake-ip, so electron-builder's
   // ELECTRON download dies with EADDRNOTAVAIL *after* the .app is packaged. Pointing it at the
   // Electron that npm already unpacked removes the fetch entirely.

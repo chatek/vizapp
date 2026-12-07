@@ -310,7 +310,20 @@ export function assertAsarLayout(entries) {
   if (forbidden) throw new Error(`Renderer-only dependency was duplicated into the ASAR: ${forbidden}`)
 }
 
-export function assertPackagedExtensions(resourcesDirectory) {
+/** Extension bundles that ship ONLY in QA/private builds — never in a public release. */
+export const PRIVATE_ONLY_EXTENSION_FILENAMES = ['viz-fintech.js']
+
+/**
+ * Public releases must never carry the private coach/tutor bundles. Electron-builder
+ * copies assets/extensions as ONE extraResource entry, so exclusion is expressed as a
+ * filter on that entry; QA builds keep the base config untouched.
+ */
+export function extraResourcesForMode(baseExtraResources, isPublic) {
+  if (!isPublic) return baseExtraResources
+  return baseExtraResources.map((entry) => (entry.from === 'assets/extensions' ? { ...entry, filter: ['**/*', ...PRIVATE_ONLY_EXTENSION_FILENAMES.map((name) => `!${name}`)] } : entry))
+}
+
+export function assertPackagedExtensions(resourcesDirectory, excludedFilenames = []) {
   const extensionsDirectory = join(resourcesDirectory, 'extensions')
   if (!existsSync(extensionsDirectory) || !lstatSync(extensionsDirectory).isDirectory()) {
     throw new Error(`Packaged application must contain a resources/extensions directory: ${extensionsDirectory}`)
@@ -324,7 +337,7 @@ export function assertPackagedExtensions(resourcesDirectory) {
     .filter((entry) => !entry.isFile())
     .map((entry) => entry.name)
     .sort()
-  const expected = [...SHIPPED_EXTENSION_FILENAMES].sort()
+  const expected = [...SHIPPED_EXTENSION_FILENAMES].filter((name) => !excludedFilenames.includes(name)).sort()
   const missing = expected.filter((name) => !files.includes(name))
   const extra = files.filter((name) => !expected.includes(name))
   if (missing.length || extra.length || nonFiles.length) {
