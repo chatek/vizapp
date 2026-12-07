@@ -5,7 +5,7 @@ live in the procedure pages, not here.
 
 | flow | use it for | procedure |
 |---|---|---|
-| **local release builds (macOS, operator ruling 2026-11-30)** | macOS release builds are now cut on the workstation (mac-m4-zhou retired); QA framing below still applies to smoke builds | [ruling](docs/lanes/2026-11-30-operator-ruling-local-release-builds.md) · [BUILD_LOCAL.md](BUILD_LOCAL.md) |
+| **local release builds (macOS, operator ruling 2026-11-30)** | macOS release builds are now cut on the workstation (mac-m4-zhou retired); QA framing below still applies to smoke builds | [ruling](lanes/2026-11-30-operator-ruling-local-release-builds.md) · [BUILD_LOCAL.md](BUILD_LOCAL.md) |
 | **local packaging (macOS)** | smoke-testing an installer on the machine that built it; verifying the tree still packages and the bundled `omp` (when the checkout declares `harness/bin` in `build.mac.extraResources`) verifies | [BUILD_LOCAL.md](BUILD_LOCAL.md) |
 | **fast local QA rebuild (macOS)** | re-running the packaged QA app after a source change; checks the hot-patch prerequisites, rebuilds, and opens the fresh `release/` app | [BUILD_LOCAL.md](BUILD_LOCAL.md#fast-local-qa-rebuild) |
 | **local packaging (Linux / Windows)** | the same QA purpose on their native hosts (`package:linux:local-qa`, `package:win:local-qa`) | [FORK.md](../FORK.md) |

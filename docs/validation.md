@@ -38,6 +38,7 @@ gh api repos/<owner>/<repo>/branches/main/protection \
 | Pull-request, `main`, and manual CI | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) |
 | Tagged release publication | Not automated. Releases are cut manually by the maintainer; [`.github/workflows/release.yml`](../.github/workflows/release.yml) documents the intended publish workflow but no pipeline runs it today. |
 | Scheduled production-dependency audit | [`.github/workflows/audit.yml`](../.github/workflows/audit.yml) |
+| Documentation link and path checks | [`.github/workflows/docs.yml`](../.github/workflows/docs.yml) and [`check-docs.mjs`](../scripts/release/check-docs.mjs) |
 | Aggregate commands and toolchain policy | [`package.json`](../package.json) and [`.nvmrc`](../.nvmrc) |
 | Resolved dependency graph | [`package-lock.json`](../package-lock.json) |
 | Dependency-install lifecycle | [`package.json`](../package.json) and [`install-app-deps.mjs`](../scripts/release/install-app-deps.mjs) |
@@ -107,6 +108,7 @@ Use focused tests while developing, then choose the aggregate that matches the c
 | `npm run release:verify` | The package-verification aggregate above plus the hermetic Electron E2E suite. |
 | `npm run test:e2e` | Builds the application, then runs the hermetic Electron E2E suite. |
 | `npm run audit:production` | Fetches npm's production audit report and applies the repository's high/critical advisory and exception policy. Network access is required. |
+| `npm run check:docs` | Checks that local relative links in root and `docs/` Markdown files resolve, and that repository-path and `npm run` script tokens in `AGENTS.md` exist. |
 | `npm run package:mac:local-qa` | On macOS, runs the relevant verification aggregate, creates unsigned/unnotarized DMG and ZIP artifacts, and applies macOS post-package checks in QA mode. |
 | `npm run package:linux:local-qa` | On Linux, runs the package-verification aggregate, creates the configured Linux artifacts, and verifies their runtime layout in QA mode. |
 | `npm run package:win:local-qa` | On Windows, runs the package-verification aggregate, creates the configured Windows artifacts, and verifies their runtime layout in QA mode. |
