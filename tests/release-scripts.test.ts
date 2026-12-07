@@ -2505,7 +2505,7 @@ describe('packaged extension resources', () => {
     return { directory, resources, extensions }
   }
 
-  test('accepts exactly the manifest extension files and rejects missing, extra, and non-file entries', () => {
+  test('accepts exactly the manifest extension files and rejects missing, extra, and non-file entries', async () => {
     const exact = createFixture()
     const missing = createFixture()
     const extra = createFixture()
