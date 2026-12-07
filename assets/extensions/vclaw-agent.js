@@ -19252,6 +19252,9 @@ var ExtensionHost = class {
         },
         ...this.surface.sendUserMessage ? {
           sendUserMessage: (message) => this.surface.sendUserMessage(message)
+        } : {},
+        ...this.surface.sendMessage ? {
+          sendMessage: (message, options) => this.surface.sendMessage(message, options)
         } : {}
       };
       try {
@@ -19402,6 +19405,7 @@ function piSurface(pi) {
   const registerTool = pi.registerTool;
   const registerCommand = pi.registerCommand;
   const send = pi.sendUserMessage;
+  const sendCustom = pi.sendMessage;
   const warnMissing = createWarnMissing();
   return {
     on(event, handler) {
@@ -19434,6 +19438,13 @@ function piSurface(pi) {
         return void 0;
       }
       return send.call(pi, message);
+    },
+    sendMessage(message, options) {
+      if (!sendCustom) {
+        warnMissing("sendMessage", "durable custom rows cannot be appended");
+        return void 0;
+      }
+      return sendCustom.call(pi, message, options);
     }
   };
 }
@@ -40094,8 +40105,14 @@ var OnlineGate = class {
 
 // src/agent/runtime.ts
 var sessionNonceCache;
+function publishSessionNonce(nonce) {
+  if (!process.env.SYNADIA_SESSION) process.env.SYNADIA_SESSION = nonce;
+}
 function sessionNonce() {
-  if (sessionNonceCache !== void 0) return sessionNonceCache;
+  if (sessionNonceCache !== void 0) {
+    publishSessionNonce(sessionNonceCache);
+    return sessionNonceCache;
+  }
   let configured;
   try {
     configured = loadConfig().identity["session-nonce"];
@@ -40103,8 +40120,10 @@ function sessionNonce() {
     configured = void 0;
   }
   const explicit = env("SESSION_NONCE") || configured || process.env.SYNADIA_SESSION?.trim();
-  sessionNonceCache = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID8().replaceAll("-", "").slice(0, 6);
-  return sessionNonceCache;
+  const nonce = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID8().replaceAll("-", "").slice(0, 6);
+  sessionNonceCache = nonce;
+  publishSessionNonce(nonce);
+  return nonce;
 }
 function deriveSessionNonce(hostSessionId) {
   const raw = String(hostSessionId ?? "").trim();
@@ -40255,20 +40274,27 @@ async function startAgentRuntime(opts) {
 
 // src/agent/instance-name.ts
 function instanceLabel() {
+  let label;
   const fromEnv = env("PI_AGENT_ID")?.trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const configured = loadConfig().identity.name?.trim();
-    if (configured) return configured;
-  } catch {
+  if (fromEnv) {
+    label = fromEnv;
+  } else {
+    try {
+      label = loadConfig().identity.name?.trim() || "vclaw";
+    } catch {
+      label = "vclaw";
+    }
   }
-  return "vclaw";
+  if (!process.env.VCLAW_PI_AGENT_ID) process.env.VCLAW_PI_AGENT_ID = label;
+  return label;
 }
 function segment(value) {
   return value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "vclaw";
 }
 function instanceName() {
-  return `${segment(instanceLabel())}-${segment(sessionNonce())}`;
+  const name = `${segment(instanceLabel())}-${segment(sessionNonce())}`;
+  if (!process.env.VCLAW_INSTANCE_NAME) process.env.VCLAW_INSTANCE_NAME = name;
+  return name;
 }
 
 // src/agent/subjects.ts
@@ -40740,11 +40766,87 @@ async function v1RequestStatus(nc, target, opts) {
     );
     const parsed = decodeV1Json(response.data);
     if (typeof parsed?.error === "string") return { error: parsed.error };
-    if (typeof parsed?.status !== "string") return { error: "status payload missing 'status'" };
-    return { status: parsed.status };
+    if (typeof parsed?.status === "string") return { status: parsed.status };
+    if (typeof parsed?.agent === "string" && (parsed.instance_id !== void 0 || parsed.interval_s !== void 0)) {
+      return { status: "online" };
+    }
+    return { error: "status payload missing 'status'" };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+// src/net/v1/discovery.ts
+var V1_DISCOVERY_MAX_WAIT_MS = 2e3;
+var V1_DISCOVERY_MAX_MESSAGES = 100;
+function stringField(meta, key) {
+  const value = meta?.[key];
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+async function v1DiscoverAgents(nc) {
+  const agents = [];
+  try {
+    const { Svcm } = await Promise.resolve().then(() => __toESM(require_mod7(), 1));
+    const svcm = new Svcm(nc);
+    const client = svcm.client({
+      strategy: "stall",
+      maxWait: V1_DISCOVERY_MAX_WAIT_MS,
+      maxMessages: V1_DISCOVERY_MAX_MESSAGES
+    });
+    const iter = await client.info("agents");
+    for await (const si of iter) {
+      const meta = si.metadata;
+      const promptEndpoint = si.endpoints?.find((ep) => ep.name === "prompt");
+      const name = (promptEndpoint?.subject?.split(".").pop() ?? "?").split("/").pop() ?? "?";
+      agents.push({
+        owner: stringField(meta, "owner") ?? "?",
+        name,
+        fabric: stringField(meta, "fabric"),
+        nkey: stringField(meta, "nkey")
+      });
+    }
+  } catch {
+    return [];
+  }
+  return agents;
+}
+function asString(value) {
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function asCount(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+async function v1RosterSnapshot(nc, opts) {
+  const entries = [];
+  try {
+    const kv3 = await openRosterKV(nc);
+    const keys = await kv3.list(rosterPrefix(opts.ns, opts.fabric));
+    for (const key of keys) {
+      try {
+        const raw = await kv3.get(key);
+        if (raw === null) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+        const row = parsed;
+        const tokens = key.split(".");
+        const name = asString(row.name) ?? tokens[tokens.length - 1];
+        const owner = asString(row.owner) ?? tokens[tokens.length - 2];
+        if (!name || !owner) continue;
+        entries.push({
+          owner,
+          name,
+          status: asString(row.status),
+          lm: asString(row.lm),
+          lmCount: asCount(row.lmCount),
+          lastSeen: asString(row.lastSeen)
+        });
+      } catch {
+      }
+    }
+  } catch {
+    return { entries: [] };
+  }
+  return { entries };
 }
 
 // src/pi-extension/features/a2a-tools.ts
@@ -40784,6 +40886,29 @@ function canonicalRef(target) {
 function formatTarget(target) {
   return `${target.owner}/${target.name}`;
 }
+function killSubject(target) {
+  return `agents.kill.${target.ns}.${target.owner}.${target.name}`;
+}
+var killDecoder = new TextDecoder();
+function parseKillAck(data) {
+  const raw = killDecoder.decode(data).trim();
+  if (raw.length === 0) return { ok: false, detail: "empty kill ack" };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, detail: `malformed kill ack: ${raw.slice(0, 200)}` };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, detail: `malformed kill ack: ${raw.slice(0, 200)}` };
+  }
+  const ack = parsed;
+  if (ack.ok !== true) {
+    const reason = typeof ack.error === "string" ? ack.error : typeof ack.detail === "string" ? ack.detail : typeof ack.message === "string" ? ack.message : "peer did not ack";
+    return { ok: false, detail: reason };
+  }
+  return { ok: true };
+}
 function ok(text, details) {
   return { content: [{ type: "text", text }], ...details === void 0 ? {} : { details } };
 }
@@ -40792,6 +40917,14 @@ function fail2(text, details) {
 }
 function errorText(e) {
   return e instanceof Error ? e.message : String(e);
+}
+function killErrorText(e, timeoutMs) {
+  const name = e instanceof Error ? e.name : "";
+  const message = errorText(e);
+  if (name === "TimeoutError" || /timeout/i.test(message)) {
+    return `timed out after ${timeoutMs} ms waiting for a kill ack`;
+  }
+  return message;
 }
 function timeoutOf(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) return void 0;
@@ -40946,6 +41079,35 @@ async function runWorkflow(steps, mode, opts, coords, send) {
   const request = requesterFor(coords, send);
   return mode === "parallel" ? executeParallel(steps, self2, request, opts) : executeChain(steps, self2, request, opts);
 }
+function microEntry(agent, now) {
+  return {
+    nkey: agent.nkey ?? `${agent.owner}.${agent.name}`,
+    segment: agent.fabric ?? "local",
+    name: agent.name,
+    capabilities: [],
+    online: true,
+    model: "",
+    sdk_version: "",
+    ts: new Date(now).toISOString(),
+    tsMs: now,
+    receivedMs: now,
+    v: 1
+  };
+}
+function mergeWhoEntries(micro, signed, now) {
+  const byName = /* @__PURE__ */ new Map();
+  const order = [];
+  for (const entry of signed) {
+    if (!byName.has(entry.name)) order.push(entry.name);
+    byName.set(entry.name, entry);
+  }
+  for (const agent of micro) {
+    const prev = byName.get(agent.name);
+    if (prev === void 0) order.push(agent.name);
+    byName.set(agent.name, prev === void 0 ? microEntry(agent, now) : { ...prev, online: true });
+  }
+  return order.map((name) => byName.get(name));
+}
 function createDefaultBackend(env2 = process.env) {
   const coords = resolveCoords(env2);
   const send = async (target, text, opts = {}) => withConnection(async (nc) => {
@@ -40961,6 +41123,17 @@ function createDefaultBackend(env2 = process.env) {
     async status(target, opts = {}) {
       const timeoutMs = opts.timeoutMs ?? Math.round((loadConfig().timeouts["rpc-s"] ?? 5) * 1e3);
       return withConnection((nc) => v1RequestStatus(nc, target, { timeoutMs }));
+    },
+    async kill(target, opts = {}) {
+      const timeoutMs = opts.timeoutMs ?? Math.round((loadConfig().timeouts["rpc-s"] ?? 5) * 1e3);
+      return withConnection(async (nc) => {
+        try {
+          const msg = await nc.request(killSubject(target), new Uint8Array(0), { timeout: timeoutMs });
+          return parseKillAck(msg.data);
+        } catch (e) {
+          return { ok: false, detail: killErrorText(e, timeoutMs) };
+        }
+      });
     },
     workflow(steps, mode, opts = {}) {
       return withConnection(async (nc) => {
@@ -41009,16 +41182,19 @@ function createDefaultBackend(env2 = process.env) {
       const seg = env2.SYNADIA_SEGMENT?.trim() || env2.VCLAW_SEGMENT?.trim() || env2.VCHAT_SEGMENT?.trim() || FALLBACK_SEGMENT;
       return withConnection(async (nc) => {
         const handle = watchDirectory(nc, seg);
+        const micro = v1DiscoverAgents(nc).catch(() => []);
         try {
           const { promise, resolve: resolve3 } = Promise.withResolvers();
           const timer = setTimeout(resolve3, windowMs);
           timer.unref?.();
           await promise;
-          let entries = handle.directory.snapshot();
+          const signed = handle.directory.snapshot();
+          let live = signed;
           if (opts.capability !== void 0) {
-            entries = entries.filter((e) => e.capabilities.includes(opts.capability));
+            live = live.filter((e) => e.capabilities.includes(opts.capability));
           }
-          return entries.filter((e) => e.name !== coords.name);
+          const discovered = opts.capability === void 0 ? await micro : [];
+          return mergeWhoEntries(discovered, live, Date.now()).filter((e) => e.name !== coords.name);
         } finally {
           handle.stop();
         }
@@ -41217,6 +41393,30 @@ ${res.text ?? "(no reply text)"}`, res);
 status: ${status}`, res);
     }
   );
+  const kill = defineTool(
+    "a2a_kill",
+    "A2A Kill",
+    "Kill a local agent's process via its `agents.kill` endpoint. Local-only control; success requires an explicit ok ack from the peer.",
+    Type.Object({
+      agent: Type.String({ description: "Target agent (name, owner/name, or ns/owner/name)" }),
+      timeoutMs: Type.Optional(Type.Number({ description: "Ack timeout in milliseconds (default 5000, max 300000)" }))
+    }),
+    async (p) => {
+      const target = parseAgentRef(p.agent, coords);
+      const timeoutMs = timeoutOf(p.timeoutMs);
+      let res;
+      try {
+        res = await backend.kill(target, timeoutMs === void 0 ? {} : { timeoutMs });
+      } catch (e) {
+        return fail2(`A2A kill ${canonicalRef(target)} -> failed: ${errorText(e)}`);
+      }
+      if (!res.ok) {
+        const detail = res.detail === void 0 || res.detail.length === 0 ? "no ack" : res.detail;
+        return fail2(`A2A kill ${canonicalRef(target)} -> failed: ${detail}`, res);
+      }
+      return ok(`A2A kill ${canonicalRef(target)} -> ok`, res);
+    }
+  );
   const purge = defineTool(
     "a2a_purge",
     "A2A Purge",
@@ -41301,7 +41501,7 @@ status: ${status}`, res);
       return ok(`Removed ${formatTarget(target)} from the local roster`);
     }
   );
-  return [sync, inbox, ping, purge, registry, who, add, remove];
+  return [sync, inbox, ping, kill, purge, registry, who, add, remove];
 }
 var a2aToolsFeature = {
   name: "a2a-tools",
@@ -41311,6 +41511,14 @@ var a2aToolsFeature = {
 };
 
 // src/pi-extension/features/vclaw-lifecycle.ts
+var VCLAW_CMD_ROW_MAX_BYTES = 64 * 1024;
+function boundCommandText(input) {
+  const bytes = Buffer.from(input, "utf8");
+  if (bytes.byteLength <= VCLAW_CMD_ROW_MAX_BYTES) return input;
+  let end = VCLAW_CMD_ROW_MAX_BYTES;
+  while (end > 0 && (bytes[end] & 192) === 128) end -= 1;
+  return bytes.subarray(0, end).toString("utf8");
+}
 var DEV_MODE = env("DEV") === "1" || env("DEV") === "true";
 var dbg = (m) => {
   try {
@@ -41972,6 +42180,22 @@ ${text2}
 `, { mode: 384 });
           } catch {
           }
+          const rowText = boundCommandText(text2);
+          if (rowText.trim().length > 0 && api.sendMessage) {
+            try {
+              api.sendMessage(
+                {
+                  customType: "vclaw_cmd",
+                  content: [{ type: "text", text: rowText }],
+                  display: true,
+                  excludeFromContext: true,
+                  details: { verb: argv[0] ?? "vclaw", ok: exit2 === 0 }
+                },
+                { triggerTurn: false }
+              );
+            } catch {
+            }
+          }
           const claimUrl = result2.data?.claimUrl;
           const hostManagesOpen = process.env.VCLAW_MANAGES_OPEN_URL === "1";
           if (claimUrl && argv[0] === "signup" && !hostManagesOpen && ctx.hasUI !== false) {
@@ -42150,79 +42374,6 @@ ${text2}
     });
   }
 };
-
-// src/net/v1/discovery.ts
-var V1_DISCOVERY_MAX_WAIT_MS = 2e3;
-var V1_DISCOVERY_MAX_MESSAGES = 100;
-function stringField(meta, key) {
-  const value = meta?.[key];
-  return typeof value === "string" && value.length > 0 ? value : void 0;
-}
-async function v1DiscoverAgents(nc) {
-  const agents = [];
-  try {
-    const { Svcm } = await Promise.resolve().then(() => __toESM(require_mod7(), 1));
-    const svcm = new Svcm(nc);
-    const client = svcm.client({
-      strategy: "stall",
-      maxWait: V1_DISCOVERY_MAX_WAIT_MS,
-      maxMessages: V1_DISCOVERY_MAX_MESSAGES
-    });
-    const iter = await client.info("agents");
-    for await (const si of iter) {
-      const meta = si.metadata;
-      const promptEndpoint = si.endpoints?.find((ep) => ep.name === "prompt");
-      const name = (promptEndpoint?.subject?.split(".").pop() ?? "?").split("/").pop() ?? "?";
-      agents.push({
-        owner: stringField(meta, "owner") ?? "?",
-        name,
-        fabric: stringField(meta, "fabric"),
-        nkey: stringField(meta, "nkey")
-      });
-    }
-  } catch {
-    return [];
-  }
-  return agents;
-}
-function asString(value) {
-  return typeof value === "string" && value.length > 0 ? value : void 0;
-}
-function asCount(value) {
-  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
-}
-async function v1RosterSnapshot(nc, opts) {
-  const entries = [];
-  try {
-    const kv3 = await openRosterKV(nc);
-    const keys = await kv3.list(rosterPrefix(opts.ns, opts.fabric));
-    for (const key of keys) {
-      try {
-        const raw = await kv3.get(key);
-        if (raw === null) continue;
-        const parsed = JSON.parse(raw);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        const row = parsed;
-        const tokens = key.split(".");
-        const name = asString(row.name) ?? tokens[tokens.length - 1];
-        const owner = asString(row.owner) ?? tokens[tokens.length - 2];
-        if (!name || !owner) continue;
-        entries.push({
-          owner,
-          name,
-          status: asString(row.status),
-          lm: asString(row.lm),
-          lmCount: asCount(row.lmCount),
-          lastSeen: asString(row.lastSeen)
-        });
-      } catch {
-      }
-    }
-  } catch {
-    return { entries: [] };
-  }
-  return { entries };
-}
 
 // src/net/v1/footer.ts
 function formatA2aFooter(c) {
