@@ -1,16 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  MACOS_SANDBOX_EXEC,
-  OS_SANDBOX_ENV,
-  isOsSandboxEnabled,
-  setOsSandboxEnabled,
-  shouldEnableOsSandbox,
-  wrapHarnessInvocation,
-} from '../../electron/main/os-sandbox'
+import { isOsSandboxEnabled, MACOS_SANDBOX_EXEC, OS_SANDBOX_ENV, setOsSandboxEnabled, shouldEnableOsSandbox, wrapHarnessInvocation } from '../../electron/main/os-sandbox'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -75,15 +68,36 @@ describe('wrapHarnessInvocation', () => {
     expect(profile).toContain('(allow default)')
     expect(profile).toContain(`(deny file-read* file-write* (subpath "${home}"))`)
     expect(profile).toContain(`(allow file-read* (subpath "${join(home, '.vizmaster')}"))`)
-    for (const name of ['default', 'agent', 'config', 'vizshow', 'run']) {
+    for (const name of ['default', 'agent', 'config', 'vizshow', 'run', 'natives']) {
       expect(profile).toContain(`(allow file-read* file-write* (subpath "${join(home, '.vizmaster', name)}"))`)
+    }
+    for (const cache of [join(home, '.omp', 'agent', 'cache'), join(home, '.omp', 'natives')]) {
+      expect(profile).toContain(`(allow file-read* file-write* (subpath "${cache}"))`)
     }
     expect(profile).toContain('(allow file-write* (subpath "/private/tmp"))')
     expect(profile).toContain('(allow file-write* (subpath "/private/var/folders"))')
     expect(profile).toContain('(allow file-write* (literal "/dev/null"))')
     expect(profile).toContain('(allow file-write* (literal "/dev/tty"))')
     expect(profile).toContain(`(allow file-read-metadata (literal "${home}"))`)
-    expect(profile).toContain(`(allow file-read* (literal "${realpathSync(executable)}"))`)
+    expect(profile).toContain(`(allow file-read* (subpath "${dirname(realpathSync(executable))}"))`)
+  })
+
+  it('allows reads of the enclosing .app bundle for packaged extensions', () => {
+    setOsSandboxEnabled(true)
+    const root = tempRoot()
+    const app = join(root, 'VizMaster.app')
+    const executableDirectory = join(app, 'Contents', 'Resources', 'harness', 'bin')
+    mkdirSync(executableDirectory, { recursive: true })
+    const sandboxExec = join(root, 'sandbox-exec')
+    writeFileSync(sandboxExec, '#!/bin/sh\n')
+    const executable = join(executableDirectory, 'omp')
+    writeFileSync(executable, '#!/bin/sh\n')
+    const home = join(root, 'home')
+    mkdirSync(home)
+
+    const invocation = wrapHarnessInvocation(executable, [], {}, { platform: 'darwin', home, sandboxExecPath: sandboxExec })
+    const profile = invocation.args[1]
+    expect(profile).toContain(`(allow file-read* (subpath "${realpathSync(app)}"))`)
   })
 
   it.skipIf(process.platform !== 'darwin')('uses /usr/bin/sandbox-exec by default on macOS', () => {
@@ -131,8 +145,7 @@ describe('wrapHarnessInvocation', () => {
     const home = join(root, 'home')
     mkdirSync(home)
 
-    expect(() => wrapHarnessInvocation(join(root, 'missing', 'omp'), [], {}, { platform: 'darwin', home, sandboxExecPath: sandboxExec }))
-      .toThrow(/executable directory does not exist/)
+    expect(() => wrapHarnessInvocation(join(root, 'missing', 'omp'), [], {}, { platform: 'darwin', home, sandboxExecPath: sandboxExec })).toThrow(/executable directory does not exist/)
   })
 
   it('fails closed when sandbox-exec is absent', () => {
@@ -140,8 +153,7 @@ describe('wrapHarnessInvocation', () => {
     const root = tempRoot()
     const { executable } = fakeHarnessLayout(root)
 
-    expect(() => wrapHarnessInvocation(executable, [], {}, { platform: 'darwin', home: root, sandboxExecPath: join(root, 'missing-sandbox-exec') }))
-      .toThrow(/sandbox binary is missing/)
+    expect(() => wrapHarnessInvocation(executable, [], {}, { platform: 'darwin', home: root, sandboxExecPath: join(root, 'missing-sandbox-exec') })).toThrow(/sandbox binary is missing/)
   })
 
   it.skipIf(process.platform !== 'darwin')('enforces the profile with a real sandbox-exec child', () => {
@@ -180,7 +192,6 @@ describe('wrapHarnessInvocation', () => {
     const root = tempRoot()
     const { sandboxExec, executable } = fakeHarnessLayout(root)
 
-    expect(() => wrapHarnessInvocation(executable, [], {}, { platform: 'linux', home: root, sandboxExecPath: sandboxExec }))
-      .toThrow(/only wrap harness processes on macOS/)
+    expect(() => wrapHarnessInvocation(executable, [], {}, { platform: 'linux', home: root, sandboxExecPath: sandboxExec })).toThrow(/only wrap harness processes on macOS/)
   })
 })
