@@ -16,9 +16,14 @@ import type { VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roste
  * over the existing in-process verb runner. Construction is inert; `start()` is
  * the only thing that can poll or publish.
  *
- * Flag-off by default (`VIZMASTER_ROSTER=1` opt-in): with the flag off the
- * service publishes nothing at all, opens no connection, and never polls, so
- * the renderer stays fail-closed exactly as it does with no publisher.
+ * Flag resolution (`VIZMASTER_ROSTER`), member profile DEFAULT-ON:
+ *   - explicit '1' enables the service on ANY profile (`VIZMASTER_ROSTER=1`);
+ *   - explicit '0' disables it on ANY profile, the member profile included;
+ *   - unset (or any other value, e.g. 'true') enables it only when the active
+ *     product profile is `vizmaster`.
+ * With the service disabled it publishes nothing at all, opens no connection,
+ * and never polls, so the renderer stays fail-closed exactly as it does with
+ * no publisher. Publisher/resolver/consent stay opt-in on their own flags.
  *
  * NO DEFAULT ROOM (ruling 2): VizApp must never silently join or poll
  * `#vcc-viz`. The bundle at 2.5.0 exposes membership only PER ROOM
@@ -49,15 +54,18 @@ export interface PresenceVerdict {
   lastSeenMs: number | null
 }
 
-export function rosterEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[ROSTER_FLAG] === '1'
+export function rosterEnabled(env: NodeJS.ProcessEnv = process.env, profileId?: string): boolean {
+  const flag = env[ROSTER_FLAG]
+  if (flag === '1') return true
+  if (flag === '0') return false
+  return profileId === 'vizmaster'
 }
 
 export function disabledRosterSnapshot(nowMs: number = Date.now()): VclawRosterSnapshot {
   return {
     source: 'room-roster-kv',
     observedAt: new Date(nowMs).toISOString(),
-    degraded: `roster disabled — set ${ROSTER_FLAG}=1 to enable`,
+    degraded: `roster disabled — set ${ROSTER_FLAG}=1 to enable on any profile, ${ROSTER_FLAG}=0 to force it off; unset enables only the vizmaster profile`,
     peers: [],
   }
 }
@@ -214,7 +222,11 @@ export interface VclawRosterRunResult {
 export type VclawRosterRunner = (argv: string[]) => Promise<VclawRosterRunResult>
 
 export interface VclawRosterServiceOptions {
-  /** `VIZMASTER_ROSTER === '1'`; off means no polling, no connection, no publication. */
+  /**
+   * Resolved by `rosterEnabled`: explicit `VIZMASTER_ROSTER=1` on any profile,
+   * explicit `0` off on any profile, unset only for the `vizmaster` profile.
+   * Off means no polling, no connection, no publication.
+   */
   enabled: boolean
   /** Explicit room — deliberately NO default (ruling 2). */
   room?: string

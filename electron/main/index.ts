@@ -1565,7 +1565,9 @@ async function bootstrap(): Promise<void> {
   const inboxService = new VclawInboxService({
     isSessionOpen: isHarnessSessionOpen,
   })
-  // Roster is flag-off by default (VIZMASTER_ROSTER=1 opt-in). Construction is
+  // Roster is DEFAULT-ON for the member profile: an unset flag enables only
+  // `vizmaster`, explicit VIZMASTER_ROSTER=1 enables any profile, and explicit
+  // 0 disables even the member profile. Construction is
   // inert; with the flag off `start()` returns before polling or publishing.
   // The room is EXPLICIT (ruling 2: no default room) because the installed vclaw
   // CLI exposes no machine-readable joined-room report — see roster-service.ts.
@@ -1576,7 +1578,7 @@ async function bootstrap(): Promise<void> {
   // Construction is inert; with either flag off nothing connects or publishes.
   rosterPresencePublisher = new RosterPresencePublisher({
     publishEnabled: publishEnabled(),
-    rosterEnabled: rosterEnabled(),
+    rosterEnabled: rosterEnabled(process.env, productProfile.id),
     sdkRoot: vclawSdkRootDirectory(),
     onBeat: () => rosterService.refreshFromPresence?.(),
   })
@@ -1601,7 +1603,7 @@ async function bootstrap(): Promise<void> {
     ...(consentReader !== undefined ? { consentReader } : {}),
   })
   const rosterService = new VclawRosterService({
-    enabled: rosterEnabled(),
+    enabled: rosterEnabled(process.env, productProfile.id),
     room: process.env[ROSTER_ROOM_ENV],
     isSessionOpen: isHarnessSessionOpen,
     inboxSnapshot: () => inboxService.snapshot(),

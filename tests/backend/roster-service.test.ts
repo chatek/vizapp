@@ -82,11 +82,28 @@ afterEach(() => {
 })
 
 describe('roster flag matrix', () => {
-  it('only the literal 1 opts in', () => {
+  it('explicit 1 enables on any profile', () => {
+    expect(rosterEnabled({ VIZMASTER_ROSTER: '1' }, 'vizmaster')).toBe(true)
+    expect(rosterEnabled({ VIZMASTER_ROSTER: '1' }, 'vclaw')).toBe(true)
     expect(rosterEnabled({ VIZMASTER_ROSTER: '1' })).toBe(true)
-    expect(rosterEnabled({})).toBe(false)
-    expect(rosterEnabled({ VIZMASTER_ROSTER: 'true' })).toBe(false)
+  })
+
+  it('explicit 0 disables even the member profile', () => {
+    expect(rosterEnabled({ VIZMASTER_ROSTER: '0' }, 'vizmaster')).toBe(false)
+    expect(rosterEnabled({ VIZMASTER_ROSTER: '0' }, 'vclaw')).toBe(false)
     expect(rosterEnabled({ VIZMASTER_ROSTER: '0' })).toBe(false)
+  })
+
+  it('unset follows the member-profile default', () => {
+    expect(rosterEnabled({}, 'vizmaster')).toBe(true)
+    expect(rosterEnabled({}, 'vclaw')).toBe(false)
+    expect(rosterEnabled({})).toBe(false)
+  })
+
+  it('any other value is treated as unset', () => {
+    expect(rosterEnabled({ VIZMASTER_ROSTER: 'true' }, 'vizmaster')).toBe(true)
+    expect(rosterEnabled({ VIZMASTER_ROSTER: 'true' }, 'vclaw')).toBe(false)
+    expect(rosterEnabled({ VIZMASTER_ROSTER: 'true' })).toBe(false)
   })
 
   it('flag off: no poll, no connection, no publication', async () => {
