@@ -29,6 +29,10 @@
 .message--room-stream__meta { flex: 0 0 auto; color: var(--text-tertiary); font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10.5px; }
 .message--room-stream__who { color: var(--text-secondary); }
 .message--room-stream__text { min-width: 0; overflow-wrap: anywhere; }
+/* `/vclaw` output rows (S2): same projection line, stacked label + preserved text. */
+.message--vclaw-cmd { display: block; }
+.message--vclaw-cmd .message--room-stream__meta { display: block; }
+.message--vclaw-cmd__text { display: block; white-space: pre-wrap; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; }
 /* Bubbles keep the reading measure they had before the column grew, so a wide
    pane widens assistant prose without stretching user messages. */
 .user-bubble { max-width: min(88%, 668.8px); padding: 9px 13px; border-radius: 15px; border-bottom-right-radius: 5px; background: var(--surface-subtle); color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }

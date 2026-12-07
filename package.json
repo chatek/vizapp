@@ -64,7 +64,7 @@
     "@noble/ed25519": "^3.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "tweetnacl": "^1.0.3",
-    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5-vizmaster.1.tgz",
+    "@vclawhub/agent": "file:vendor/vclawhub-agent-3.0.5-vizmaster.2.tgz",
     "@vizmaster/viz-shell-contract": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz",
     "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
     "electron-updater": "^6.8.9",
@@ -141,7 +141,7 @@
       "category": "public.app-category.developer-tools",
       "extraResources": [
         {
-          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.1/omp-darwin-${arch}",
+          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.2/omp-darwin-${arch}",
           "to": "harness/bin/omp"
         }
       ],
@@ -221,7 +221,7 @@
       "icon": "assets/icon.png",
       "extraResources": [
         {
-          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.1/omp-windows-${arch}.exe",
+          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.2/omp-windows-${arch}.exe",
           "to": "harness/bin/omp.exe"
         }
       ],

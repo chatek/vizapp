@@ -173,6 +173,20 @@ describe('validateRpcCommand heartbeat commands', () => {
   })
 })
 
+describe('validateRpcCommand session commands', () => {
+  it('accepts a trimmed name with optional args and rejects extra keys', async () => {
+    await expect(validate({ type: 'session_command', name: '  vclaw  ', args: 'status --json' })).resolves.toEqual({
+      type: 'session_command',
+      name: 'vclaw',
+      args: 'status --json',
+    })
+    await expect(validate({ type: 'session_command', name: 'vclaw' })).resolves.toEqual({ type: 'session_command', name: 'vclaw' })
+    await expect(validate({ type: 'session_command', name: '' })).rejects.toThrow('name is too short')
+    await expect(validate({ type: 'session_command', name: 'vclaw', args: 1 })).rejects.toThrow('args must be a string')
+    await expect(validate({ type: 'session_command', name: 'vclaw', extra: true })).rejects.toThrow('command.extra is not supported')
+  })
+})
+
 describe('validateRpcCommand extension UI responses', () => {
   it('accepts cancellations, confirmations, and values as mutually exclusive shapes', async () => {
     await expect(validate({ type: 'extension_ui_response', id: 'ui-1', cancelled: true })).resolves.toEqual({ type: 'extension_ui_response', id: 'ui-1', cancelled: true })

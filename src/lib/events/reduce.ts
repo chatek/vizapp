@@ -206,6 +206,51 @@ export function replayPrimeEvents(
     return { id: `user-${id}`, role: 'user', steerState: state, timestamp, parts }
   }
 
+  const customContentText = (content: unknown): string => {
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .map((item) => { const block = record(item); return block?.type === 'text' && typeof block.text === 'string' ? block.text : '' })
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  /**
+   * Appends a `/vclaw` output row from a live `message_end` (omp emits custom
+   * messages as message_start/message_end) or a Prime `custom_message` frame.
+   * Rows are the same display-only contract as the disk projection: both flags
+   * required, exit code only in details. Duplicate live+disk rows are dropped
+   * by (verb, text) because the harness message id (`msg-N`) never equals the
+   * persisted session-entry id.
+   */
+  const appendVclawCmdRow = (source: Record<string, unknown>, message: Record<string, unknown>): boolean => {
+    if ((message.role !== undefined && message.role !== 'custom') || message.customType !== 'vclaw_cmd') return false
+    if (message.display !== true || message.excludeFromContext !== true) return false
+    const details = record(message.details)
+    const verb = string(details?.verb) || 'vclaw'
+    const ok = typeof details?.ok === 'boolean' ? details.ok : undefined
+    const text = customContentText(message.content)
+    if (!text.trim()) return false
+    const duplicate = next.some((candidate) => candidate.kind === 'vclaw_cmd'
+      && (candidate.command?.verb ?? 'vclaw') === verb
+      && candidate.parts.some((part) => part.type === 'text' && part.text === text))
+    if (duplicate) return true
+    const sourceId = string(source.messageId) ?? string(source.id) ?? string(message.timestamp)
+    const timestamp = typeof message.timestamp === 'number' && Number.isFinite(message.timestamp) ? message.timestamp : Date.now()
+    copyTranscript()
+    next.push({
+      id: sourceId ? `vclaw-cmd-${sourceId}` : nextTranscriptId('vclaw-cmd'),
+      role: 'system',
+      kind: 'vclaw_cmd',
+      timestamp,
+      startedAt: timestamp,
+      completedAt: timestamp,
+      command: { verb, ...(ok !== undefined ? { ok } : {}) },
+      parts: [withPartId({ type: 'text', text })],
+    })
+    return true
+  }
+
   for (const raw of events) {
     if (stats) stats.eventScans += 1
     const type = string(raw.type) ?? string(raw.event)
@@ -320,7 +365,13 @@ export function replayPrimeEvents(
       }
       continue
     }
+    if (type === 'message_end') {
+      const message = record(raw.message)
+      if (message) appendVclawCmdRow(raw, message)
+      continue
+    }
     if (type === 'custom_message') {
+      if (appendVclawCmdRow(raw, raw)) continue
       const part = agentMessagePart(raw)
       if (part) appendNode(draftParts(assistantIndex()), withPartId(part))
       continue

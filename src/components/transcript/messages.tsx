@@ -274,6 +274,19 @@ export const SteerReadMarker = memo(function SteerReadMarker({ message }: { mess
   return <div className="message message--steer-read" role="status"><span>{messageText(message)}</span></div>
 })
 
+/** Display-only `/vclaw` output row (S2): verb label + raw text, no markdown/actions. */
+export const CommandOutputRow = memo(function CommandOutputRow({ message }: { message: TranscriptMessage }) {
+  const verb = message.command?.verb ?? 'vclaw'
+  const ok = message.command?.ok
+  const verdict = ok === undefined ? '' : ok ? ' · ok' : ' · failed'
+  return (
+    <div className="message message--room-stream message--vclaw-cmd" role="note" aria-label={`/vclaw ${verb} output`}>
+      <span className="message--room-stream__meta">/vclaw {verb}{verdict}</span>
+      <span className="message--room-stream__text message--vclaw-cmd__text">{messageText(message)}</span>
+    </div>
+  )
+})
+
 /** Display-only room-stream row (People & Rooms S3/S4): never a prompt, never sent. */
 export const RoomStreamRow = memo(function RoomStreamRow({
   message,

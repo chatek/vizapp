@@ -371,6 +371,27 @@ async function readTranscriptWithDialect(dialect: TranscriptDialect, filePath: s
         activeAssistant = undefined
         continue
       }
+      // `/vclaw` output rows (S2): same display-only contract as vclaw_room —
+      // shown, persisted, never context. The exit code lives in details only.
+      if (customType === 'vclaw_cmd' && entry.display === true && entry.excludeFromContext === true) {
+        const verb = typeof details?.verb === 'string' && details.verb.length > 0
+          ? boundedString(details.verb, 80)
+          : 'vclaw'
+        const ok = typeof details?.ok === 'boolean' ? details.ok : undefined
+        const commandTimestamp = typeof entry.timestamp === 'string' ? boundedString(entry.timestamp, 128) : undefined
+        transcript.push({
+          id: safeId,
+          role: 'system',
+          kind: 'vclaw_cmd',
+          timestamp: commandTimestamp,
+          startedAt: commandTimestamp,
+          completedAt: commandTimestamp,
+          command: { verb, ...(ok !== undefined ? { ok } : {}) },
+          parts: [{ type: 'text', text: boundedString(textFromContent(entry.content), MAX_PART_TEXT_CHARS) }],
+        })
+        activeAssistant = undefined
+        continue
+      }
       if (customType === 'compaction_outcome') {
         const outcome = details?.outcome === 'cancelled' ? 'cancelled' : details?.outcome === 'skipped' ? 'skipped' : 'failed'
         const reason = details?.reason === 'manual' || details?.reason === 'threshold' || details?.reason === 'overflow' || details?.reason === 'requested'

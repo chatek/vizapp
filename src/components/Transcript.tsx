@@ -6,7 +6,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { MarkdownText } from './MarkdownText'
 import { HARNESS_SHORT_NAMES } from '@/lib/harness'
 import { OmpMark, PiMark, PrimeMark } from './ui'
-import { ActivityMessage, AgentMessage, AssistantMessage, GoalMessage, RoomStreamRow, SteerReadMarker, UserMessage } from './transcript/messages'
+import { ActivityMessage, AgentMessage, AssistantMessage, CommandOutputRow, GoalMessage, RoomStreamRow, SteerReadMarker, UserMessage } from './transcript/messages'
 import { useTranscriptScroll } from './transcript/scroll'
 import { LiveElapsed, ThinkingDots, WorkDisclosure } from './transcript/timeline'
 import { A2uiSurfaceHost } from '@/a2ui/SurfaceHost'
@@ -112,6 +112,7 @@ export function Transcript({ messages, git, harness = 'prime', loading, active =
         {visibleMessages.map((message) => <ErrorBoundary key={message.id} fallback={<div className="message message--render-failure" role="note">This message could not be displayed.</div>}>
           {message.kind === 'steer-read-marker' ? <SteerReadMarker message={message} />
             : message.kind === 'vclaw_room' ? <RoomStreamRow message={message} />
+            : message.kind === 'vclaw_cmd' ? <CommandOutputRow message={message} />
             : message.role === 'user' ? <UserMessage message={message} onOpenSessionReference={onOpenSessionReference} />
             : message.role === 'assistant' ? message.streaming || message.id === activeAssistantId
               ? <ActiveAssistantMessage message={message} harness={harness} showReasoning={showReasoning} showTools={showTools} />

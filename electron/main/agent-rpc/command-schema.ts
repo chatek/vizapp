@@ -138,5 +138,16 @@ export async function validateRpcCommand(raw: unknown, validateSessionPath: (pat
     rejectUnknownKeys(command, ['type', 'id', 'value'], 'command')
     return { type, id, value: requireString(command.value, 'value', { max: 1024 * 1024 }) }
   }
+  if (type === 'session_command') {
+    // Allowed for renderer-origin calls only behind the runtime capability probe
+    // in manager.dispatchCommand: the command is sent as-is, and only a
+    // default-arm `Unknown command: session_command` response (an older build
+    // without the verb) makes the manager retransmit it through the prompt lane
+    // as `/name args`. Validation itself stays harness-independent.
+    rejectUnknownKeys(command, ['type', 'name', 'args'], 'command')
+    const result: RpcObject = { type, name: requireString(command.name, 'name', { min: 1, max: 200, trim: true }) }
+    if (command.args !== undefined) result.args = requireString(command.args, 'args', { max: 1024 * 1024 })
+    return result
+  }
   throw new TypeError(`RPC command ${type} is not exposed to the renderer`)
 }

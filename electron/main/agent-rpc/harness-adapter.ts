@@ -1,5 +1,5 @@
 import type { HarnessId, PrimeContextUsage, SessionActionSnapshot, SessionUsage, SessionUsageTokens } from '../../../src/types/api'
-import { MAX_QUEUED_ACTIONS } from '../../../src/lib/session-actions'
+import { MAX_PREVIEW_LENGTH, MAX_QUEUED_ACTIONS } from '../../../src/lib/session-actions'
 import { extensionInjections } from '../extension-manifest'
 import { HARNESSES } from '../harness'
 import { isRecord } from '../validation'
@@ -63,6 +63,13 @@ export function parseContextUsage(raw: unknown): PrimeContextUsage | null {
   const percent = raw.percent === null ? null : typeof raw.percent === 'number' && Number.isFinite(raw.percent) && raw.percent >= 0 ? raw.percent : undefined
   if (tokens === undefined || percent === undefined) return null
   return { tokens, contextWindow: Number(raw.contextWindow), percent }
+}
+
+/** The fork's local-command phases; any other value is not mapped into the snapshot. */
+const SESSION_COMMAND_PHASES = ['preparing', 'committing', 'running'] as const
+
+function parseSessionCommandPhase(value: unknown): (typeof SESSION_COMMAND_PHASES)[number] | undefined {
+  return SESSION_COMMAND_PHASES.find((phase) => phase === value)
 }
 
 const SESSION_TOKEN_FIELDS: Array<keyof SessionUsageTokens> = ['input', 'output', 'cacheRead', 'cacheWrite', 'total']
@@ -193,11 +200,32 @@ export const OMP_RPC_ADAPTER: HarnessRpcAdapter = {
     if (typeof data.fastModeEnabled === 'boolean') reading.serviceTier = data.fastModeEnabled ? 'priority' : 'default'
     const usage = parseContextUsage(data.contextUsage)
     if (usage) reading.contextUsage = usage
-    if (Number.isSafeInteger(data.queuedMessageCount) && Number(data.queuedMessageCount) >= 0 && Number(data.queuedMessageCount) <= MAX_QUEUED_ACTIONS) {
+    // The fork reports non-turn work as `sessionActions.active` (currently only a
+    // local `session_command`). The renderer's snapshot needs the queue fields too,
+    // and `get_state` still reports those from the legacy flat counter.
+    const rawActive = isRecord(data.sessionActions) && isRecord(data.sessionActions.active)
+      ? data.sessionActions.active
+      : undefined
+    const phase = parseSessionCommandPhase(rawActive?.phase)
+    const label = rawActive?.label
+    const active = rawActive
+      && rawActive.kind === 'session_command'
+      && phase !== undefined
+      && typeof label === 'string'
+      && label.length <= MAX_PREVIEW_LENGTH
+      ? { kind: 'session_command' as const, phase, label }
+      : undefined
+    const queuedCount = Number.isSafeInteger(data.queuedMessageCount)
+      && Number(data.queuedMessageCount) >= 0
+      && Number(data.queuedMessageCount) <= MAX_QUEUED_ACTIONS
+      ? Number(data.queuedMessageCount)
+      : undefined
+    if (queuedCount !== undefined || active) {
       reading.sessionActions = {
-        queuedCount: Number(data.queuedMessageCount),
+        queuedCount: queuedCount ?? 0,
         steering: [],
         followUps: [],
+        ...(active ? { active } : {}),
       }
     }
     return reading

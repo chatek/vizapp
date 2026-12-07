@@ -166,3 +166,64 @@ describe('agent transport events', () => {
     expect(result[0].id).toBe('persisted-compaction')
   })
 })
+
+describe('vclaw_cmd live rows', () => {
+  const liveEvent = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    type: 'message_end',
+    messageId: 'msg-1',
+    message: {
+      role: 'custom',
+      customType: 'vclaw_cmd',
+      content: [{ type: 'text', text: 'vclaw status — online as chance' }],
+      display: true,
+      excludeFromContext: true,
+      details: { verb: 'status', ok: true },
+      timestamp: 1_786_000_000_000,
+    },
+    ...over,
+  })
+
+  it('renders a live command row from a message_end custom message', () => {
+    const messages = applyPrimeEvent([], liveEvent())
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      id: 'vclaw-cmd-msg-1',
+      role: 'system',
+      kind: 'vclaw_cmd',
+      command: { verb: 'status', ok: true },
+      parts: [{ type: 'text', text: 'vclaw status — online as chance' }],
+    })
+  })
+
+  it('renders a Prime-style flat custom_message frame too', () => {
+    const messages = applyPrimeEvent([], {
+      type: 'custom_message',
+      customType: 'vclaw_cmd',
+      content: 'peers: 3',
+      display: true,
+      excludeFromContext: true,
+      details: { verb: 'peers', ok: false },
+    })
+    expect(messages[0]).toMatchObject({ kind: 'vclaw_cmd', command: { verb: 'peers', ok: false }, parts: [{ type: 'text', text: 'peers: 3' }] })
+  })
+
+  it('does not double-render a persisted row when the live event replays', () => {
+    const persisted: TranscriptMessage = {
+      id: 'aa000004',
+      role: 'system',
+      kind: 'vclaw_cmd',
+      command: { verb: 'status', ok: true },
+      parts: [{ type: 'text', text: 'vclaw status — online as chance' }],
+    }
+    const messages = applyPrimeEvent([persisted], liveEvent())
+    expect(messages.filter((message) => message.kind === 'vclaw_cmd')).toHaveLength(1)
+    expect(messages[0].id).toBe('aa000004')
+  })
+
+  it('ignores a command message that is not display-only', () => {
+    const event = liveEvent()
+    const message = event.message as Record<string, unknown>
+    message.excludeFromContext = false
+    expect(applyPrimeEvent([], event)).toHaveLength(0)
+  })
+})
