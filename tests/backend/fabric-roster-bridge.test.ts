@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startFabricRosterBridge, subscribeFabricPresence, subscribeFabricRoster } from '../../src/lib/events'
+import { startFabricRosterBridge, subscribeFabricPresence, subscribeFabricRoster, type FabricRosterEntry } from '../../src/lib/events'
 import type { VclawRosterApi, VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
 
 const peer = (over: Partial<VclawRosterPeer> = {}): VclawRosterPeer => ({
@@ -148,5 +148,56 @@ describe('startFabricRosterBridge forwarded events', () => {
     expect(rostered).toHaveLength(1) // older observedAt than the applied read
     teardown()
     unsubRoster()
+  })
+})
+
+// --- Canonical roster adapter (@vizmaster/schema) ---
+
+describe('startFabricRosterBridge canonical adapter', () => {
+  /** Publish one wire peer through the real bridge and return its renderer entry. */
+  const adapt = (over: Partial<VclawRosterPeer> = {}): FabricRosterEntry => {
+    let captured: FabricRosterEntry | undefined
+    const unsub = subscribeFabricRoster((entries) => { captured = entries[0] })
+    const teardown = startFabricRosterBridge({
+      read: () => new Promise<VclawRosterSnapshot>(() => {}),
+      onChanged: (callback) => {
+        callback(snapshot({ peers: [peer(over)] }))
+        return () => undefined
+      },
+    })
+    teardown()
+    unsub()
+    return captured as FabricRosterEntry
+  }
+
+  it('maps a null verdict to unavailable and an absent verdict to none', () => {
+    expect(adapt({ consentVerdict: null }).consent).toBe('unavailable')
+    expect(adapt({ consentVerdict: undefined }).consent).toBe('none')
+  })
+
+  it('maps the allowed verdict to mutual', () => {
+    expect(adapt({ consentVerdict: 'allowed' }).consent).toBe('mutual')
+  })
+
+  it('derives online from active/recent presence and keeps stale offline', () => {
+    expect(adapt({ presence: 'recent' }).online).toBe(true)
+    expect(adapt({ presence: 'stale' }).online).toBe(false)
+  })
+
+  it('keeps an unresolved owner/name key and marks a bare key as claimed', () => {
+    expect(adapt({ key: 'owner/name', nodeId: undefined }).nodeId).toBe('owner/name')
+    expect(adapt({ key: 'bare-key', nodeId: undefined }).nodeId).toBe('bare-key/claimed')
+  })
+
+  it('carries the canonical peer fields through to the renderer entry', () => {
+    const entryOut = adapt({ key: 'claim-1', nodeId: undefined, claimedOnly: true, source: 'spool-claim' })
+    expect(entryOut.key).toBe('claim-1')
+    expect(entryOut.handle).toBe('ada')
+    expect(entryOut.displayName).toBe('Ada')
+    expect(entryOut.kind).toBe('agent')
+    expect(entryOut.presence).toBe('active')
+    expect(entryOut.lastSeenMs).toBe(1000)
+    expect(entryOut.claimedOnly).toBe(true)
+    expect(entryOut.source).toBe('spool-claim')
   })
 })

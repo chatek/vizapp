@@ -49,11 +49,11 @@ export interface PeopleUiDeps {
 
 type ConsentState =
   | 'allowed'
-  | 'pending_outgoing'
-  | 'pending_incoming'
+  | 'pending-outgoing'
+  | 'pending-incoming'
   | 'none'
   | 'blocked'
-  | 'pending_curated'
+  | 'pending-curated'
   | 'closed'
   | 'absent'
   | 'unavailable'
@@ -430,15 +430,15 @@ function ctaFor(peer: UiPeer): PeerCta {
   switch (consent) {
     case 'allowed':
       return { label: 'Share Show', disabled: false }
-    case 'pending_outgoing':
+    case 'pending-outgoing':
       return { label: 'Requested', disabled: true }
-    case 'pending_incoming':
+    case 'pending-incoming':
       return { label: 'Accept', disabled: false }
     case 'none':
       return { label: 'Connect', disabled: false }
     case 'blocked':
       return { note: 'Blocked by this peer' }
-    case 'pending_curated':
+    case 'pending-curated':
       return { label: 'Request', disabled: true, title: 'needs curator approval' }
     case 'closed':
       return { note: 'This node is not accepting requests' }

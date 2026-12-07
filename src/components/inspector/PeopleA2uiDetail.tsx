@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react'
-import type { FabricConsentState, FabricRosterEntry } from '@/lib/events'
+import type { RosterConsentState } from '@vizmaster/schema'
+import type { FabricRosterEntry } from '@/lib/events'
 import { relativeLastSeen } from '@/lib/inbox-roster'
 import type { A2uiSurfaceEvent } from '@/types/a2ui'
 import {
@@ -15,11 +16,11 @@ import {
  * seam SurfaceHost uses, fed ONE synthetic surface event per selected peer.
  */
 
-const CONSENT_DETAIL_COPY: Record<FabricConsentState, string> = {
+const CONSENT_DETAIL_COPY: Record<RosterConsentState, string> = {
   mutual: 'consent: connected',
-  pending_incoming: 'consent: request waiting on you',
-  pending_outgoing: 'consent: waiting for this peer to accept',
-  pending_curated: 'consent: needs curator approval',
+  'pending-incoming': 'consent: request waiting on you',
+  'pending-outgoing': 'consent: waiting for this peer to accept',
+  'pending-curated': 'consent: needs curator approval',
   blocked: 'consent: blocked by this peer',
   closed: 'consent: this node is not accepting requests',
   unavailable: 'consent: roster unavailable',

@@ -39,10 +39,10 @@ function line(seq: number, roomId: string, from: string, text: string, ts: strin
 const PEERS: TestPeer[] = [
   { handle: 'ada', kind: 'human', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'allowed' },
   { handle: 'omp-1', kind: 'agent', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'none', context: 'omp 2.5.0' },
-  { handle: 'bob', kind: 'human', live: false, lastSeenMs: NOW - 2 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_incoming' },
-  { handle: 'dana', kind: 'human', live: false, lastSeenMs: NOW - 24 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_outgoing' },
+  { handle: 'bob', kind: 'human', live: false, lastSeenMs: NOW - 2 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending-incoming' },
+  { handle: 'dana', kind: 'human', live: false, lastSeenMs: NOW - 24 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending-outgoing' },
   { handle: 'eve', kind: 'human', live: false, lastSeenMs: NOW - 6 * 60 * 60 * 1000, claimedOnly: false, consent: 'blocked' },
-  { handle: 'fay', kind: 'human', live: false, lastSeenMs: NOW - 3 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_curated' },
+  { handle: 'fay', kind: 'human', live: false, lastSeenMs: NOW - 3 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending-curated' },
   { handle: 'gus', kind: 'human', live: false, lastSeenMs: NOW - 48 * 60 * 60 * 1000, claimedOnly: false, consent: 'closed' },
   { handle: 'hal', kind: 'human', live: false, lastSeenMs: NOW - 5 * 60 * 60 * 1000, claimedOnly: false, consent: 'absent' },
   { handle: 'ivy', kind: 'human', live: false, lastSeenMs: NOW - 4 * 60 * 60 * 1000, claimedOnly: false, consent: 'unavailable' },
