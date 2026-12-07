@@ -8,6 +8,7 @@ import { subscribeConsentIntents, subscribeShareShowIntents, type FabricConsentS
 import { useInboxSnapshot } from '@/hooks/useInboxSnapshot'
 import { InboxPanel } from './InboxPanel'
 import { FabricPeerRow, RosterFixtureBar, SharePreview, useFabricRoster, useNow } from './FabricPeer'
+import { PeopleA2uiDetail } from './PeopleA2uiDetail'
 
 /**
  * People — the single VClaw social surface (design doc 2026-11-29 §2). One flex
@@ -32,7 +33,11 @@ export function PeoplePanel({ showId }: PeoplePanelProps) {
   const roster = useFabricRoster()
   const now = useNow()
   const [sharing, setSharing] = useState<FabricRosterEntry | null>(null)
+  // Purely visual: which peer's read-only A2UI detail card is open. Toggling
+  // never dispatches an intent.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
+  const selected = selectedKey === null ? null : roster.entries.find((entry) => entry.nodeId === selectedKey) ?? null
 
   // Consolidated signed-out: the spool says there is no local identity AND the
   // roster never published. Both sections would only repeat the same cause.
@@ -92,6 +97,8 @@ export function PeoplePanel({ showId }: PeoplePanelProps) {
                           showId={showId ?? null}
                           now={now}
                           disabled={entry.consent === 'unavailable'}
+                          selected={selectedKey === entry.nodeId}
+                          onToggleSelect={() => setSelectedKey((key) => (key === entry.nodeId ? null : entry.nodeId))}
                           onShare={() => setSharing(entry)}
                         />
                       ))}
@@ -109,6 +116,8 @@ export function PeoplePanel({ showId }: PeoplePanelProps) {
                           showId={showId ?? null}
                           now={now}
                           disabled={entry.consent === 'unavailable'}
+                          selected={selectedKey === entry.nodeId}
+                          onToggleSelect={() => setSelectedKey((key) => (key === entry.nodeId ? null : entry.nodeId))}
                           onShare={() => setSharing(entry)}
                         />
                       ))}
@@ -120,6 +129,7 @@ export function PeoplePanel({ showId }: PeoplePanelProps) {
           </div>
         )}
       </section>
+      {collapsed ? null : <PeopleA2uiDetail peer={selected}/>}
       <div className="people-split"/>
       <InboxPanel inbox={inbox}/>
       {sharing !== null ? (

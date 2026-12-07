@@ -47,6 +47,8 @@ import { extensionInjection, resolveExtensionPath, type ExtensionCapability } fr
 import { SessionService } from './sessions'
 import { VclawInboxService } from './inbox-service'
 import { rosterEnabled, ROSTER_ROOM_ENV, VclawRosterService } from './roster-service'
+import { createIdentityResolver, identityResolveGate } from './identity-resolver'
+import { consentReadGate, createConsentClient } from './consent-client'
 import { RosterPresencePublisher, publishEnabled } from './roster-presence-publisher'
 import { isA2uiEnabled } from './a2ui'
 import { createA2uiService, type A2uiService } from './people/a2ui-service'
@@ -1420,12 +1422,28 @@ async function bootstrap(): Promise<void> {
     sdkRoot: vclawSdkRootDirectory(),
     onBeat: () => rosterService.refreshFromPresence?.(),
   })
+  // R10 identity resolution (People-tab completeness): constructed ONCE, next
+  // to the roster service, on its own flag (`VIZMASTER_IDENTITY_RESOLVE=1`;
+  // vgate URL from `VIZMASTER_VGATE_URL`, default `https://api.vclawhub.com`).
+  // Flag-off construction is INERT — `resolve()` answers null without any
+  // fetch and no network module is touched at import time.
+  const identityResolver = createIdentityResolver(identityResolveGate())
+  // D-1 consent READ (People-tab completeness, wave 2): same one-shot
+  // construction rule, on its own flag (`VIZMASTER_CONSENT_READ=1`, same
+  // `VIZMASTER_VGATE_URL` / default endpoint). Flag-off construction is INERT —
+  // `read()` answers null without any fetch — and the reader is passed to the
+  // roster service ONLY when enabled, so a flag-off desktop keeps today's
+  // byte-identical snapshots (no `consentVerdict` field anywhere).
+  const consentGate = consentReadGate()
+  const consentReader = consentGate.enabled ? createConsentClient(consentGate) : undefined
   const rosterService = new VclawRosterService({
     enabled: rosterEnabled(),
     room: process.env[ROSTER_ROOM_ENV],
     isSessionOpen: isHarnessSessionOpen,
     inboxSnapshot: () => inboxService.snapshot(),
     hbLive: () => rosterPresencePublisher?.hbLive() ?? new Map(),
+    identityResolver,
+    consentReader,
   })
   // A2UI publication (S2): flag-gated like every mesh surface (VIZMASTER_A2UI=1).
   // Construction is INERT — the rooms seam is created lazily on the first publish

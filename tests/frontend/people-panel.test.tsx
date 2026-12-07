@@ -7,11 +7,13 @@ import { Inspector, type InspectorProps } from '../../src/components/Inspector'
 import { PeoplePanel } from '../../src/components/inspector/PeoplePanel'
 import {
   publishFabricRoster,
+  startFabricRosterBridge,
   subscribeConsentIntents,
   subscribeShareShowIntents,
   type FabricConsentIntent,
   type FabricRosterEntry,
 } from '../../src/lib/events'
+import type { VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
 import type { InspectorTab, VclawInboxSnapshot } from '../../src/types/api'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -218,18 +220,18 @@ describe('roster CTA parity and identity gate (ruling answer 3)', () => {
     const rowFor = (handle: string) =>
       $('.people-row').find((row) => row.textContent?.includes(`@${handle}`))!
     expect(rowFor('mutual').textContent).toContain('Share Show')
-    const requested = rowFor('out').querySelector('button')!
+    const requested = rowFor('out').querySelector<HTMLButtonElement>('.people-cta')!
     expect(requested.textContent).toBe('Requested')
     expect(requested.disabled).toBe(true)
     expect(rowFor('in').textContent).toContain('Accept')
     expect(rowFor('none').textContent).toContain('Connect')
     const blocked = rowFor('blocked')
     expect(blocked.textContent).toContain('Blocked by this peer')
-    expect(blocked.querySelector('button')).toBeNull()
+    expect(blocked.querySelector<HTMLButtonElement>('.people-cta')).toBeNull()
     const closed = rowFor('closed')
     expect(closed.textContent).toContain('This node is not accepting requests')
-    expect(closed.querySelector('button')).toBeNull()
-    const request = rowFor('curated').querySelector('button')!
+    expect(closed.querySelector<HTMLButtonElement>('.people-cta')).toBeNull()
+    const request = rowFor('curated').querySelector<HTMLButtonElement>('.people-cta')!
     expect(request.textContent).toBe('Request')
     expect(request.disabled).toBe(true)
     expect(request.title).toBe('needs curator approval')
@@ -247,14 +249,14 @@ describe('roster CTA parity and identity gate (ruling answer 3)', () => {
     )
     const rowFor = (handle: string) =>
       $('.people-row').find((row) => row.textContent?.includes(`@${handle}`))!
-    const resolvedShare = rowFor('resolved-mutual').querySelector<HTMLButtonElement>('button')!
+    const resolvedShare = rowFor('resolved-mutual').querySelector<HTMLButtonElement>('.people-cta')!
     expect(resolvedShare.disabled).toBe(false)
-    const claimShare = rowFor('claimed-mutual').querySelector<HTMLButtonElement>('button')!
+    const claimShare = rowFor('claimed-mutual').querySelector<HTMLButtonElement>('.people-cta')!
     expect(claimShare.disabled).toBe(true)
     expect(claimShare.title).toBe('waiting for identity resolution')
-    const resolvedConnect = rowFor('resolved-none').querySelector<HTMLButtonElement>('button')!
+    const resolvedConnect = rowFor('resolved-none').querySelector<HTMLButtonElement>('.people-cta')!
     expect(resolvedConnect.disabled).toBe(false)
-    const claimConnect = rowFor('claimed-none').querySelector<HTMLButtonElement>('button')!
+    const claimConnect = rowFor('claimed-none').querySelector<HTMLButtonElement>('.people-cta')!
     expect(claimConnect.disabled).toBe(true)
     expect(claimConnect.title).toBe('waiting for identity resolution')
   })
@@ -273,11 +275,11 @@ describe('roster CTA parity and identity gate (ruling answer 3)', () => {
       act(() => {
         $('.people-row')
           .find((row) => row.textContent?.includes('@conn'))!
-          .querySelector('button')!
+          .querySelector<HTMLButtonElement>('.people-cta')!
           .click()
         $('.people-row')
           .find((row) => row.textContent?.includes('@acc'))!
-          .querySelector('button')!
+          .querySelector<HTMLButtonElement>('.people-cta')!
           .click()
       })
       expect(intents).toEqual([
@@ -360,5 +362,86 @@ describe('presence decay (F10)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// --- Consent-READ bridge ruling (D-1: verdicts rule the CTA states) ---
+
+describe('consent verdict → CTA mapping (D-1)', () => {
+  const rowFor = (handle: string) =>
+    $('.people-row').find((row) => row.textContent?.includes(`@${handle}`))!
+
+  const peer = (
+    nodeId: string,
+    handle: string,
+    consentVerdict: VclawRosterPeer['consentVerdict'],
+  ): VclawRosterPeer => ({
+    key: `${handle}/${handle}-1`,
+    handle,
+    displayName: handle,
+    kind: 'agent',
+    presence: 'active',
+    lastSeenMs: Date.now(),
+    claimedOnly: false,
+    source: 'room-roster-kv',
+    nodeId,
+    consentVerdict,
+  })
+
+  /**
+   * Drives the REAL main→renderer bridge: a snapshot with verdict-carrying
+   * rows. The bridge's catch-up read publishes on a microtask after the
+   * unsubscribe, so one macrotask lands it inside the caller's act().
+   */
+  const publishSnapshot = async (peers: VclawRosterSnapshot['peers']): Promise<void> => {
+    const snapshot = {
+      source: 'room-roster-kv' as const,
+      observedAt: new Date().toISOString(),
+      peers,
+    }
+    const stopBridge = startFabricRosterBridge({
+      read: async () => snapshot,
+      onChanged: () => () => undefined,
+    })
+    stopBridge()
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0))
+  }
+
+  it('a consentVerdict: allowed row renders the mutual Share Show CTA enabled (resolved key)', async () => {
+    await renderPeople()
+    await act(async () => {
+      await publishSnapshot([peer('node:allowed', 'allowed-peer', 'allowed')])
+    })
+    const share = rowFor('allowed-peer').querySelector<HTMLButtonElement>('button.people-cta')!
+    expect(share.textContent).toContain('Share Show')
+    expect(share.disabled).toBe(false)
+  })
+
+  it('a consentVerdict: blocked row renders the no-button blocked copy', async () => {
+    await renderPeople()
+    await act(async () => {
+      await publishSnapshot([peer('node:blocked', 'blocked-peer', 'blocked')])
+    })
+    const row = rowFor('blocked-peer')
+    expect(row.textContent).toContain('Blocked by this peer')
+    expect(row.querySelector('button.people-cta')).toBeNull()
+  })
+
+  it('a failed-read row (null) renders unavailable disabled CTAs; a no-verdict row keeps none', async () => {
+    await renderPeople()
+    await act(async () => {
+      await publishSnapshot([
+        peer('node:healthy', 'healthy-peer', 'absent'),
+        // null = the read was attempted and failed — must not masquerade as a
+        // healthy 'none'. One verdict-carrying row keeps the roster out of the
+        // all-unavailable fail-close so this row stays visible.
+        peer('node:failed', 'failed-peer', null),
+      ])
+    })
+    expect($('.people-row')).toHaveLength(2)
+    const connect = rowFor('failed-peer').querySelector<HTMLButtonElement>('button.people-cta')!
+    expect(connect).not.toBeNull()
+    expect(connect.disabled).toBe(true)
+    expect(rowFor('healthy-peer').textContent).toContain('Connect')
   })
 })

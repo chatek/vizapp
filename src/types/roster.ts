@@ -25,6 +25,14 @@ export interface VclawRosterPeer {
   source: 'room-roster-kv' | 'spool-claim' | 'srv-info' | 'peer-cache'
   /** Present only when identity resolution succeeded (never a display handle). */
   nodeId?: string
+  /**
+   * Consent-READ fold (D-1): the registry verdict for this peer's edge, present
+   * only when the consent reader is wired AND the row carries a `nodeId`.
+   * `null` means the read was ATTEMPTED and FAILED — never a healthy verdict —
+   * so the UI maps it to 'unavailable'; absent field = reader off (today's
+   * forced-'none' behavior, byte-identical).
+   */
+  consentVerdict?: 'allowed' | 'blocked' | 'closed' | 'mutual-required' | 'curated-required' | 'absent' | null
 }
 
 export interface VclawRosterSnapshot {

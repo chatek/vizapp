@@ -269,3 +269,7 @@
 .people-share-preview__line code { font-size: 11px; color: var(--text); }
 .people-share-preview__note { margin: 0; color: var(--text-tertiary); font-size: 11px; line-height: 1.5; }
 .people-share-preview__actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 4px; }
+.people-a2ui-detail { flex: 0 0 auto; max-height: min(280px, 40%); overflow-y: auto; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+button.people-row__main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.people-row__main:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.people-row.is-selected { background: var(--surface-hover); }

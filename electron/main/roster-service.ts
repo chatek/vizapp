@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import type { VclawInboxMessage, VclawInboxSnapshot } from './inbox-spool'
 import { vclawSdkRootDirectory } from './vclaw-sdk-root'
 import { isRecord } from './validation'
+import type { ConsentVerdict } from './consent-client'
+import type { IdentityResolver } from './identity-resolver'
 import type { VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
 
 /**
@@ -229,6 +231,21 @@ export interface VclawRosterServiceOptions {
    * heartbeats, so ruling-1 precedence (agentCards > hb > unknown) is intact.
    */
   hbLive?: () => ReadonlyMap<string, { ts: number }>
+  /**
+   * R10 identity-resolution seam (People-tab completeness): claimed-only rows
+   * whose `owner/name` key vgate can verify gain a `nodeId` and clear
+   * `claimedOnly`; absent/disabled resolvers and null verdicts leave the row
+   * honestly `claimedOnly` (ruling 3 — no consent key is ever invented).
+   */
+  identityResolver?: IdentityResolver
+  /**
+   * Consent-READ seam (D-1, People-tab completeness): for every row WITH a
+   * `nodeId` the injected reader supplies the registry verdict, raced against a
+   * 3 s bound. Absent ⇒ no `consentVerdict` field anywhere (byte-for-byte the
+   * pre-consent behavior). A null answer is an ATTEMPTED read that failed and
+   * is carried as `consentVerdict: null` so the UI maps it to 'unavailable'.
+   */
+  consentReader?: { read(peerNodeId: string): Promise<ConsentVerdict | null> }
   /** Injected in tests; defaults to the vendored CLI's in-process runner. */
   runner?: VclawRosterRunner
   now?: () => number
@@ -370,6 +387,63 @@ export function findRosterPeer(
   return peers.find((peer) => peer.nodeId === id || peer.key === id)
 }
 
+/** A claimed-row resolution may never stall a snapshot (R10 wiring). */
+const IDENTITY_RESOLVE_TIMEOUT_MS = 2_000
+
+/** A consent read may never stall a snapshot either (D-1 wiring). */
+const CONSENT_READ_TIMEOUT_MS = 3_000
+
+/**
+ * One row's consent verdict, raced against the 3 s bound. A hanging endpoint,
+ * a throw, or the timeout all fold to null (attempted-and-failed) — compute()
+ * must always complete.
+ */
+async function readPeerConsent(
+  reader: { read(peerNodeId: string): Promise<ConsentVerdict | null> },
+  nodeId: string,
+): Promise<ConsentVerdict | null> {
+  try {
+    return await Promise.race([
+      Promise.resolve(reader.read(nodeId)),
+      new Promise<null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), CONSENT_READ_TIMEOUT_MS)
+        timer.unref?.()
+      }),
+    ])
+  } catch {
+    return null
+  }
+}
+
+/** Splits an `owner/name` intent key; bare (slash-free) sender claims are unresolvable. */
+function splitOwnerName(key: string): [string, string] | null {
+  const parts = key.split('/')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null
+  return [parts[0], parts[1]]
+}
+
+/**
+ * One claimed row → `nodeId` or null. The 2 s `Promise.race` bounds a hanging
+ * endpoint, and a throwing resolver folds to null exactly like any negative —
+ * compute() must always complete.
+ */
+async function resolveClaimedPeer(resolver: IdentityResolver, peer: VclawRosterPeer): Promise<string | null> {
+  const identity = splitOwnerName(peer.key)
+  if (identity === null) return null
+  const [owner, name] = identity
+  try {
+    return await Promise.race([
+      Promise.resolve(resolver.resolve(owner, name)),
+      new Promise<null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), IDENTITY_RESOLVE_TIMEOUT_MS)
+        timer.unref?.()
+      }),
+    ])
+  } catch {
+    return null
+  }
+}
+
 export class VclawRosterService {
   private readonly enabled: boolean
   private readonly room: string | undefined
@@ -377,6 +451,8 @@ export class VclawRosterService {
   private readonly inboxSnapshot: (() => VclawInboxSnapshot | undefined) | undefined
   private readonly agentCards: (() => ReadonlyMap<string, { ts: number }> | undefined) | undefined
   private readonly hbLive: (() => ReadonlyMap<string, { ts: number }>) | undefined
+  private readonly identityResolver: IdentityResolver | undefined
+  private readonly consentReader: { read(peerNodeId: string): Promise<ConsentVerdict | null> } | undefined
   private readonly runner: VclawRosterRunner | undefined
   private readonly now: () => number
   private readonly pollIntervalMs: number
@@ -406,6 +482,8 @@ export class VclawRosterService {
     this.inboxSnapshot = options.inboxSnapshot
     this.agentCards = options.agentCards
     this.hbLive = options.hbLive
+    this.identityResolver = options.identityResolver
+    this.consentReader = options.consentReader
     this.runner = options.runner
     this.now = options.now ?? (() => Date.now())
     this.pollIntervalMs = options.pollIntervalMs ?? ROSTER_POLL_INTERVAL_MS
@@ -468,10 +546,13 @@ export class VclawRosterService {
         : cached.kind === 'peers'
           ? { source: 'peer-cache' as const, observedAt: new Date(nowMs).toISOString(), peers: cached.peers }
           : this.spoolSnapshot(nowMs, cached.degraded)
+    // Same R10 fold as compute(): the rebuild must not un-resolve identities.
+    // Same D-1 fold: consent verdicts re-attach on the presence tick.
+    const resolved = await this.withConsentVerdicts(await this.withResolvedIdentities(next))
     // Identical rows + identical hbLive ⇒ identical content ⇒ no publish.
     // (observedAt moves every rebuild, so content — not JSON — is compared.)
-    if (this.hasPublished && this.snapshotContentMatches(next)) return
-    this.publish(next, false)
+    if (this.hasPublished && this.snapshotContentMatches(resolved)) return
+    this.publish(resolved, false)
   }
 
   /** Change detection on derived content only; `observedAt` is ignored. */
@@ -527,13 +608,73 @@ export class VclawRosterService {
   private async compute(): Promise<VclawRosterSnapshot> {
     const nowMs = this.now()
     if (!this.enabled) return disabledRosterSnapshot(nowMs)
-    if (this.room !== undefined) {
-      if (!this.isSessionOpen()) {
-        return this.spoolSnapshot(nowMs, 'no harness session is open — room roster not polled')
-      }
-      return this.pollRoom(nowMs, this.room)
+    const snapshot =
+      this.room !== undefined
+        ? this.isSessionOpen()
+          ? await this.pollRoom(nowMs, this.room)
+          : this.spoolSnapshot(nowMs, 'no harness session is open — room roster not polled')
+        : await this.peersSnapshot(nowMs)
+    // R10 fold: claimed rows resolve to nodeIds here and in the presence-tick
+    // rebuild below, so a resolved identity never flaps back to a bare claim.
+    // D-1 fold: rows with a nodeId gain their consent verdict (reader-gated).
+    return this.withConsentVerdicts(await this.withResolvedIdentities(snapshot))
+  }
+
+  /**
+   * R10 identity fold: for every claimed-only row, ask the injected resolver
+   * whether `owner/name` maps to a fabric node. A non-null verdict sets
+   * `nodeId` and clears `claimedOnly`; an absent resolver, a disabled
+   * resolver, a timeout, a throw, or a null verdict all leave the row honestly
+   * `claimedOnly`. Rows with an unresolvable key (a bare sender claim with no
+   * `owner/name` split) are skipped without a call.
+   */
+  private async withResolvedIdentities(snapshot: VclawRosterSnapshot): Promise<VclawRosterSnapshot> {
+    const resolver = this.identityResolver
+    if (resolver === undefined) return snapshot
+    const targets = snapshot.peers.filter((peer) => peer.claimedOnly)
+    if (targets.length === 0) return snapshot
+    const verdicts = await Promise.all(targets.map((peer) => resolveClaimedPeer(resolver, peer)))
+    const byKey = new Map<string, string>()
+    for (const [index, verdict] of verdicts.entries()) {
+      if (verdict !== null) byKey.set(targets[index].key, verdict)
     }
-    return this.peersSnapshot(nowMs)
+    if (byKey.size === 0) return snapshot
+    return {
+      ...snapshot,
+      peers: snapshot.peers.map((peer) => {
+        if (!peer.claimedOnly) return peer
+        const nodeId = byKey.get(peer.key)
+        return nodeId === undefined ? peer : { ...peer, claimedOnly: false, nodeId }
+      }),
+    }
+  }
+
+  /**
+   * D-1 consent fold: for every row WITH a `nodeId` (resolved or
+   * room-supplied), race the injected reader against the 3 s bound and attach
+   * `consentVerdict`. A non-null verdict is the registry state; null is an
+   * ATTEMPTED read that failed (timeout/throw/network) and is carried as
+   * `consentVerdict: null` so the bridge maps it to 'unavailable' — a failed
+   * read must never masquerade as a healthy 'none'. An absent reader returns
+   * the snapshot untouched (no field anywhere), and rows without a `nodeId`
+   * never get the field.
+   */
+  private async withConsentVerdicts(snapshot: VclawRosterSnapshot): Promise<VclawRosterSnapshot> {
+    const reader = this.consentReader
+    if (reader === undefined) return snapshot
+    const targets = snapshot.peers.filter((peer) => peer.nodeId !== undefined)
+    if (targets.length === 0) return snapshot
+    const verdicts = await Promise.all(targets.map((peer) => readPeerConsent(reader, peer.nodeId as string)))
+    const byNodeId = new Map<string, ConsentVerdict | null>()
+    for (const [index, verdict] of verdicts.entries()) byNodeId.set(targets[index].nodeId as string, verdict)
+    return {
+      ...snapshot,
+      peers: snapshot.peers.map((peer) => {
+        if (peer.nodeId === undefined) return peer
+        const verdict = byNodeId.get(peer.nodeId)
+        return verdict === undefined ? peer : { ...peer, consentVerdict: verdict }
+      }),
+    }
   }
 
   /**

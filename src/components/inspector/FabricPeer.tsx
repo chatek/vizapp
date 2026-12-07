@@ -90,12 +90,16 @@ export function FabricPeerRow({
   showId,
   now,
   disabled,
+  selected,
+  onToggleSelect,
   onShare,
 }: {
   entry: FabricRosterEntry
   showId: string | null
   now: number
   disabled: boolean
+  selected: boolean
+  onToggleSelect(): void
   onShare(): void
 }) {
   const dispatch = (action: 'connect' | 'accept' | 'request') => {
@@ -103,9 +107,16 @@ export function FabricPeerRow({
   }
   const label = entry.handle !== null ? `@${entry.handle}` : entry.nodeId.slice(0, 8)
   return (
-    <li className="people-row">
+    <li className={`people-row${selected ? ' is-selected' : ''}`}>
       <span className={`people-dot${entry.online ? ' is-live' : ''}`} aria-hidden="true"/>
-      <span className="people-row__main">
+      {/* Row body: toggles the local read-only detail card. Visual selection
+          only — this button never dispatches an intent; the CTA below does. */}
+      <button
+        type="button"
+        className="people-row__main"
+        aria-pressed={selected}
+        onClick={onToggleSelect}
+      >
         <span className="people-row__name">
           {label}
           <span className="people-kind-badge">{entry.kind === 'agent' ? <Bot size={11} strokeWidth={1.75}/> : <User size={11} strokeWidth={1.75}/>}{entry.kind === 'agent' ? 'Bot' : 'User'}</span>
@@ -113,7 +124,7 @@ export function FabricPeerRow({
         <span className="people-row__context">
           {entry.online ? entry.currentActivity ?? entry.activeSegment ?? '' : `last seen ${relativeLastSeen(entry.lastSeenMs, now)}`}
         </span>
-      </span>
+      </button>
       <span className="people-row__action">
         <FabricPeerCta entry={entry} disabled={disabled} showId={showId} onDispatch={dispatch} onShare={onShare}/>
       </span>

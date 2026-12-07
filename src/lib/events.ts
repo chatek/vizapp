@@ -235,6 +235,25 @@ export function startFabricIntentBridge(
  * Only a peer that actually carries `nodeId` maps to a resolved key.
  */
 export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onChanged'>): () => void {
+  /**
+   * Consent-READ ruling (D-1): the registry verdict rules the UI state instead
+   * of the forced 'none'. `null` on the row means the read was ATTEMPTED and
+   * FAILED — it maps to 'unavailable', never a healthy 'none'. A row with NO
+   * verdict field keeps today's forced 'none' (reader off / claimedOnly row).
+   */
+  const CONSENT_VERDICT_TO_STATE: Record<NonNullable<VclawRosterPeer['consentVerdict']>, FabricConsentState> = {
+    'allowed': 'mutual',
+    'blocked': 'blocked',
+    'closed': 'closed',
+    'mutual-required': 'pending_outgoing',
+    'curated-required': 'pending_curated',
+    'absent': 'none',
+  }
+  const consentState = (peer: VclawRosterPeer): FabricConsentState => {
+    if (peer.consentVerdict === null) return 'unavailable'
+    if (peer.consentVerdict !== undefined) return CONSENT_VERDICT_TO_STATE[peer.consentVerdict] ?? 'none'
+    return 'none'
+  }
   const toEntry = (peer: VclawRosterPeer): FabricRosterEntry => {
     const online = peer.presence === 'active' || peer.presence === 'recent'
     return {
@@ -244,7 +263,7 @@ export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onCh
       kind: peer.kind,
       online,
       lastSeenMs: peer.lastSeenMs,
-      consent: 'none',
+      consent: consentState(peer),
     }
   }
   let appliedAt = ''

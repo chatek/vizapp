@@ -27,6 +27,7 @@ import {
   type VclawRosterRunResult,
 } from '../../electron/main/roster-service'
 import { registerIpc } from '../../electron/main/ipc'
+import type { IdentityResolver } from '../../electron/main/identity-resolver'
 import type { VclawInboxMessage, VclawInboxSnapshot } from '../../electron/main/inbox-spool'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 
@@ -732,6 +733,172 @@ describe('presence tick and change detection', () => {
     unsubscribe()
     await subject.refresh(true)
     expect(received).toHaveLength(1)
+    subject.stop()
+  })
+})
+
+// --- R10 identity-resolution seam (client-side fold over claimed-only rows) ---
+
+describe('identity resolution seam (R10)', () => {
+  const roomRunner = () => vi.fn(async () => namesResult([{ owner: 'alice', name: 'alice-1', lastSeenMinute: 0 }]))
+
+  it('a claimed-only room row gains a nodeId and clears the claim', async () => {
+    const resolve = vi.fn(async () => 'node:alice')
+    const subject = service({ runner: roomRunner(), identityResolver: { resolve } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(resolve).toHaveBeenCalledWith('alice', 'alice-1')
+    expect(snapshot.peers[0]).toMatchObject({ key: 'alice/alice-1', claimedOnly: false, nodeId: 'node:alice' })
+  })
+
+  it('a null verdict keeps the row honestly claimedOnly', async () => {
+    const resolve = vi.fn(async () => null)
+    const subject = service({ runner: roomRunner(), identityResolver: { resolve } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(resolve).toHaveBeenCalledWith('alice', 'alice-1')
+    expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(snapshot.peers[0].nodeId).toBeUndefined()
+  })
+
+  it('a throwing resolver never breaks compute', async () => {
+    const resolve = vi.fn(async (): Promise<string | null> => {
+      throw new Error('boom')
+    })
+    const subject = service({ runner: roomRunner(), identityResolver: { resolve } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.source).toBe('room-roster-kv')
+    expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(snapshot.peers[0].nodeId).toBeUndefined()
+  })
+
+  it('a hanging resolver is raced against the 2 s timeout', async () => {
+    vi.useFakeTimers()
+    const resolve = vi.fn((): Promise<string | null> => new Promise(() => {}))
+    const subject = service({ runner: roomRunner(), identityResolver: { resolve } })
+    const pending = subject.refresh(true)
+    await vi.advanceTimersByTimeAsync(2_000)
+    const snapshot = await pending
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(snapshot.peers[0].nodeId).toBeUndefined()
+  })
+
+  it('no resolver: claimed rows stay exactly as the source built them', async () => {
+    const subject = service({ runner: roomRunner() })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(snapshot.peers[0].nodeId).toBeUndefined()
+  })
+
+  it('a bare sender claim (no owner/name key) is never sent to the resolver', async () => {
+    const resolve = vi.fn(async () => 'node:x')
+    const subject = service({
+      room: undefined,
+      runner: vi.fn(async () => ({ state: 'unavailable', exit: 7, data: {}, text: '' })),
+      inboxSnapshot: () => inboxSnapshot([message(1)]),
+      identityResolver: { resolve },
+    })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ key: 'UBN5HKOLCWNK', claimedOnly: true })
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('a presence-tick rebuild keeps resolved identities (no flap back to claims)', async () => {
+    const resolve = vi.fn(async () => 'node:alice')
+    const subject = service({ runner: roomRunner(), identityResolver: { resolve } })
+    await subject.start()
+    expect(subject.snapshot().peers[0]).toMatchObject({ claimedOnly: false, nodeId: 'node:alice' })
+    // The rebuild re-folds through the resolver's positive cache; the row must
+    // not un-resolve between polls.
+    subject.refreshFromPresence()
+    // The cached-source recompute resolves in microtasks; setImmediate waits
+    // for it without touching the wall clock.
+    await new Promise((resolveTick) => setImmediate(resolveTick))
+    expect(subject.snapshot().peers[0]).toMatchObject({ claimedOnly: false, nodeId: 'node:alice' })
+    subject.stop()
+  })
+})
+
+// --- Consent-READ seam (D-1: registry verdicts rule the People-tab states) ---
+
+describe('consent read seam (D-1)', () => {
+  const resolvedRunner = () =>
+    vi.fn(async () =>
+      namesResult([{ owner: 'alice', name: 'alice-1', nodeId: 'node:alice', lastSeenMinute: 0 }]),
+    )
+  const claimedRunner = () =>
+    vi.fn(async () => namesResult([{ owner: 'alice', name: 'alice-1', lastSeenMinute: 0 }]))
+
+  it('a resolved row gains its consentVerdict', async () => {
+    const read = vi.fn(async (): Promise<'allowed' | null> => 'allowed')
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(read).toHaveBeenCalledWith('node:alice')
+    expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: 'allowed' })
+  })
+
+  it('an unresolved (claimed-only) row gets no field and is never read', async () => {
+    const read = vi.fn(async () => 'allowed' as const)
+    const subject = service({ runner: claimedRunner(), consentReader: { read } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(snapshot.peers[0].consentVerdict).toBeUndefined()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('a null read is carried as consentVerdict: null (attempted-and-failed)', async () => {
+    const read = vi.fn(async () => null)
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: null })
+  })
+
+  it('a throwing reader never breaks compute and leaves the field null', async () => {
+    const read = vi.fn(async (): Promise<never> => {
+      throw new Error('boom')
+    })
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.source).toBe('room-roster-kv')
+    expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: null })
+  })
+
+  it('a hanging reader is raced against the 3 s bound (compute still completes)', async () => {
+    vi.useFakeTimers()
+    const read = vi.fn((): Promise<'allowed' | null> => new Promise(() => {}))
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    const pending = subject.refresh(true)
+    await vi.advanceTimersByTimeAsync(3_000)
+    const snapshot = await pending
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: null })
+  })
+
+  it('no reader: snapshots carry no consentVerdict field anywhere', async () => {
+    const subject = service({ runner: resolvedRunner() })
+    const snapshot = await subject.refresh(true)
+    subject.stop()
+    expect(snapshot.peers[0]).toMatchObject({ nodeId: 'node:alice' })
+    expect(snapshot.peers[0].consentVerdict).toBeUndefined()
+    expect(JSON.stringify(snapshot)).not.toContain('consentVerdict')
+  })
+
+  it('the presence-tick rebuild re-attaches the verdict without flapping', async () => {
+    const read = vi.fn(async () => 'blocked' as const)
+    const subject = service({ runner: resolvedRunner(), consentReader: { read } })
+    await subject.start()
+    expect(subject.snapshot().peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: 'blocked' })
+    subject.refreshFromPresence()
+    await new Promise((resolveTick) => setImmediate(resolveTick))
+    expect(subject.snapshot().peers[0]).toMatchObject({ nodeId: 'node:alice', consentVerdict: 'blocked' })
     subject.stop()
   })
 })
