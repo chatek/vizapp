@@ -21,9 +21,28 @@ export interface RoomView {
   sync: 'live' | 'syncing' | 'offline'
 }
 
+/**
+ * One UI consent state (G2 ruling, 2026-12-06). The pane renders exactly one
+ * CTA per row from this map; the service projects it from a consent reading
+ * and never forwards the registry's raw verdict strings.
+ */
+export type PeerConsentState =
+  | 'mutual'
+  | 'pending_incoming'
+  | 'pending_outgoing'
+  | 'none'
+  | 'blocked'
+  | 'pending_curated'
+  | 'closed'
+  | 'absent'
+  | 'unavailable'
+
 /** One peer as the UI sees it. Binary presence only (ARC is live/offline). */
 export interface PeerView {
-  /** The consent/edge key; absent until the R10 resolver lands (claimedOnly row). */
+  /**
+   * The verified consent/edge key. Filled only when the injected identity
+   * resolver verified the handle; absent on a claimed-only row.
+   */
   nodeId?: string
   /** Display-only, mutable upstream — never an edge key. */
   handle: string
@@ -31,8 +50,13 @@ export interface PeerView {
   live: boolean
   /** Epoch ms of the last observed heartbeat, when known. */
   lastSeenMs: number | null
-  /** True when the identity key is unresolved: the UI gates every consent CTA. */
+  /** True when there is no verified `nodeId`: the UI gates every consent CTA. */
   claimedOnly: boolean
+  /**
+   * The G2 consent state when a reading exists for the resolved nodeId.
+   * Omitted when no resolver/reader is wired or the handle never resolved.
+   */
+  consent?: PeerConsentState
 }
 
 /** One projected room line. Display-only unless a user explicitly asks omp. */

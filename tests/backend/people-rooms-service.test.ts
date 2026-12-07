@@ -12,9 +12,11 @@ import type {
   RoomRecord,
 } from '@vclawhub/agent/arc'
 import {
+  peerConsentState,
   startRoomsService,
   type RoomsClientFactory,
   type RoomsService,
+  type StartRoomsServiceOptions,
 } from '../../electron/main/people/rooms-service'
 import { utf8Bytes } from '../../electron/main/people/rooms-contract'
 
@@ -223,9 +225,13 @@ async function flush(): Promise<void> {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
 }
 
-async function startedService(fake: FakeArc, store: unknown = identityStore()): Promise<RoomsService> {
+async function startedService(
+  fake: FakeArc,
+  store: unknown = identityStore(),
+  options: Partial<StartRoomsServiceOptions> = {},
+): Promise<RoomsService> {
   const home = await tempHome(store)
-  return startRoomsService({ flag: '1', homeDir: home, createClient: fake.createClient })
+  return startRoomsService({ flag: '1', homeDir: home, createClient: fake.createClient, ...options })
 }
 
 function expectRefusal(run: () => unknown, code: string): void {
@@ -307,6 +313,142 @@ describe('rooms service flag and identity gates', () => {
     expect(service.snapshot()).toMatchObject({ state: 'degraded' })
     expect(service.snapshot().degraded).toContain('mesh refused')
     await expect(service.join('r1')).rejects.toMatchObject({ code: 'rooms_off' })
+    await service.stop()
+  })
+})
+
+describe('rooms service consent projection (G2)', () => {
+  it('maps every registry verdict to its one G2 UI state', () => {
+    expect(peerConsentState({ verdict: 'allowed' })).toBe('mutual')
+    expect(peerConsentState({ verdict: 'blocked' })).toBe('blocked')
+    expect(peerConsentState({ verdict: 'closed' })).toBe('closed')
+    expect(peerConsentState({ verdict: 'curated-required' })).toBe('pending_curated')
+    expect(peerConsentState({ verdict: 'absent' })).toBe('absent')
+    expect(peerConsentState({ verdict: 'mutual-required', direction: 'incoming' })).toBe('pending_incoming')
+    expect(peerConsentState({ verdict: 'mutual-required', direction: 'outgoing' })).toBe('pending_outgoing')
+    expect(peerConsentState({ verdict: 'mutual-required' })).toBe('pending_outgoing')
+    expect(peerConsentState({ verdict: 'something-new' })).toBe('unavailable')
+  })
+
+  it('resolves handles once and reads consent once per unique nodeId', async () => {
+    const fake = makeFake({
+      presence: [
+        presenceRow('personal', 'alice-h'),
+        presenceRow('personal', 'alice-h'), // duplicate handle: one resolve/read
+        presenceRow('personal', 'bob-a'),
+        presenceRow('personal', 'carol-h'),
+        presenceRow('personal', 'dave-h'),
+        presenceRow('personal', 'erin-h'),
+        presenceRow('personal', 'frank-h'),
+        presenceRow('personal', 'gina-h'),
+      ],
+    })
+    const resolve = vi.fn(async (owner: string, name: string): Promise<string | null> => {
+      if (name === 'dave-h') return null
+      return `node-${name}`
+    })
+    const read = vi.fn(async (nodeId: string): Promise<{ verdict: string; direction?: 'incoming' | 'outgoing' } | null> => {
+      switch (nodeId) {
+        case 'node-alice-h':
+          return { verdict: 'allowed' }
+        case 'node-bob-a':
+          return { verdict: 'mutual-required', direction: 'incoming' }
+        case 'node-carol-h':
+          return { verdict: 'mutual-required', direction: 'outgoing' }
+        case 'node-erin-h':
+          return null
+        case 'node-frank-h':
+          return { verdict: 'absent' }
+        case 'node-gina-h':
+          return { verdict: 'something-unexpected' }
+        default:
+          return { verdict: 'closed' }
+      }
+    })
+    const service = await startedService(fake, identityStore(), {
+      identityResolver: { resolve },
+      consentReader: { read },
+    })
+
+    const peers = service.roster().peers
+    const byHandle = (handle: string) => peers.find((peer) => peer.handle === handle)
+
+    expect(byHandle('personal/alice-h')).toMatchObject({
+      nodeId: 'node-alice-h',
+      claimedOnly: false,
+      consent: 'mutual',
+    })
+    expect(byHandle('personal/bob-a')).toMatchObject({
+      nodeId: 'node-bob-a',
+      claimedOnly: false,
+      consent: 'pending_incoming',
+    })
+    expect(byHandle('personal/carol-h')).toMatchObject({
+      nodeId: 'node-carol-h',
+      claimedOnly: false,
+      consent: 'pending_outgoing',
+    })
+    expect(byHandle('personal/erin-h')).toMatchObject({
+      nodeId: 'node-erin-h',
+      claimedOnly: false,
+      consent: 'unavailable',
+    })
+    expect(byHandle('personal/frank-h')).toMatchObject({
+      nodeId: 'node-frank-h',
+      claimedOnly: false,
+      consent: 'absent',
+    })
+    // Unknown registry verdict: fail closed, but keep the verified nodeId.
+    expect(byHandle('personal/gina-h')).toMatchObject({
+      nodeId: 'node-gina-h',
+      claimedOnly: false,
+      consent: 'unavailable',
+    })
+
+    // Unresolved row: claimed-only, and NO consent field (never a raw verdict).
+    const dave = byHandle('personal/dave-h')
+    expect(dave).toMatchObject({ claimedOnly: true })
+    expect(dave).not.toHaveProperty('nodeId')
+    expect(dave).not.toHaveProperty('consent')
+
+    expect(resolve).toHaveBeenCalledTimes(7)
+    expect(read).toHaveBeenCalledTimes(6)
+    await service.stop()
+  })
+
+  it('fills nodeId without a consent field when only the resolver is wired', async () => {
+    const fake = makeFake({ presence: [presenceRow()] })
+    const service = await startedService(fake, identityStore(), {
+      identityResolver: { resolve: async () => 'node-alice-h' },
+    })
+
+    expect(service.roster().peers[0]).toMatchObject({ nodeId: 'node-alice-h', claimedOnly: false })
+    expect(service.roster().peers[0]).not.toHaveProperty('consent')
+    await service.stop()
+  })
+
+  it('keeps today\'s claimed-only rows with no consent field when no clients are wired', async () => {
+    const fake = makeFake({ presence: [presenceRow()] })
+    const service = await startedService(fake)
+
+    const peer = service.roster().peers[0]
+    expect(peer).toMatchObject({ handle: 'personal/alice-h', claimedOnly: true })
+    expect(peer).not.toHaveProperty('nodeId')
+    expect(peer).not.toHaveProperty('consent')
+    await service.stop()
+  })
+
+  it('degrades (never blanks) the roster when an enrichment call fails', async () => {
+    const fake = makeFake({ presence: [presenceRow()] })
+    const service = await startedService(fake, identityStore(), {
+      identityResolver: { resolve: async () => { throw new Error('resolver down') } },
+    })
+
+    const roster = service.roster()
+    expect(roster.peers).toHaveLength(1)
+    expect(roster.peers[0]).toMatchObject({ claimedOnly: true })
+    expect(roster.peers[0]).not.toHaveProperty('consent')
+    expect(roster.degraded).toContain('personal/alice-h: identity resolve failed')
     await service.stop()
   })
 })

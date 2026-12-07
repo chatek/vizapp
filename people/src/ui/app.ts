@@ -11,6 +11,7 @@
  */
 
 import type {
+  PeerConsentState,
   PeerView,
   RoomLineView,
   RoomReplayResult,
@@ -47,20 +48,13 @@ export interface PeopleUiDeps {
   openExternal(url: string): void
 }
 
-type ConsentState =
-  | 'allowed'
-  | 'pending_outgoing'
-  | 'pending_incoming'
-  | 'none'
-  | 'blocked'
-  | 'pending_curated'
-  | 'closed'
-  | 'absent'
-  | 'unavailable'
-
-/** The S1 roster has no consent field yet; read the optional projection when present. */
+/**
+ * A roster row plus the pane-local `context` decoration. `consent` comes from
+ * the S1 contract's optional G2 projection; when the projection is absent the
+ * pane falls back to the honest `none` (today's claimed-only behavior).
+ */
 interface UiPeer extends PeerView {
-  consent?: ConsentState
+  consent?: PeerConsentState
   context?: string
 }
 
@@ -426,9 +420,10 @@ function asReplayResult(value: unknown): RoomReplayResult | null {
 }
 
 function ctaFor(peer: UiPeer): PeerCta {
-  const consent: ConsentState = peer.consent ?? 'none'
+  // G2 one-name rule: the board's `allowed` is the shipped `mutual` state.
+  const consent: PeerConsentState = peer.consent ?? 'none'
   switch (consent) {
-    case 'allowed':
+    case 'mutual':
       return { label: 'Share Show', disabled: false }
     case 'pending_outgoing':
       return { label: 'Requested', disabled: true }
@@ -553,7 +548,11 @@ export function createPeopleUi(
     return current === 'online' || current === 'no-room'
   }
 
-  const allPeers = (): UiPeer[] => state.roster?.peers ?? []
+  // G2 `absent` (no principal) hides the row entirely — no actionless ninth
+  // rendering. Filtering here keeps counts, groups, selection and the click
+  // handler consistent with what is drawn.
+  const allPeers = (): UiPeer[] =>
+    (state.roster?.peers ?? []).filter((peer) => peer.consent !== 'absent')
 
   const onlineCount = (): number => allPeers().filter((peer) => peer.live && !peer.claimedOnly).length
 

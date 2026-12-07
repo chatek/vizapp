@@ -3,12 +3,18 @@ import {
   closePeopleFocusBridge,
   closePeopleUiWindow,
   openPeopleUiWindow,
+  setPeopleRoomsConsent,
   type PeopleUiWindow,
   type PeopleUiWindowDeps,
   type PeopleUiWindowOptions,
 } from '../../electron/main/people/open-ui'
+import { startRoomsService } from '../../electron/main/people/rooms-service'
 import type { PeopleUiServer } from '../../electron/main/people/people-ui-contract'
 import type { StartPeopleUiServerOptions } from '../../electron/main/people/ui-server'
+
+vi.mock('../../electron/main/people/rooms-service', () => ({
+  startRoomsService: vi.fn(async () => ({ mocked: true })),
+}))
 
 // S2 chrome matrix: the module never touches `electron`; every unit it needs
 // (server, window, asset dir, rooms service) is injected. `bootUrl` is opaque.
@@ -110,6 +116,26 @@ describe('openPeopleUiWindow', () => {
     expect(h.windows).toHaveLength(1)
     expect(h.windows[0]?.loadURL).toHaveBeenCalledOnce()
     expect(h.windows[0]?.loadURL).toHaveBeenCalledWith(BOOT_URL)
+  })
+
+  it('passes the composed consent clients into the default rooms factory', async () => {
+    const identityResolver = { resolve: vi.fn(async () => 'node-a') }
+    const consentReader = { read: vi.fn(async () => ({ verdict: 'allowed' })) }
+    setPeopleRoomsConsent({ identityResolver, consentReader })
+    try {
+      const h = harness({ roomsServiceFactory: undefined })
+
+      await openPeopleUiWindow(h.deps)
+
+      expect(startRoomsService).toHaveBeenCalledWith(expect.objectContaining({
+        identityResolver,
+        consentReader,
+        onFrame: expect.any(Function),
+      }))
+      expect(h.startServer.mock.calls[0]?.[0].rooms).toEqual({ mocked: true })
+    } finally {
+      setPeopleRoomsConsent(undefined)
+    }
   })
 
   it('focuses the existing window on a second open without restarting anything', async () => {

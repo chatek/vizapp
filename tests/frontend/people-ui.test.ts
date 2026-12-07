@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import type {
+  PeerConsentState,
   PeerView,
   RoomLineView,
   RoomSnapshot,
@@ -19,7 +20,7 @@ import type {
 } from '../../electron/main/people/delegation/contract'
 import { createPeopleUi, type PeopleUiDeps } from '../../people/src/ui/app'
 
-type TestPeer = PeerView & { consent?: string; context?: string }
+type TestPeer = PeerView & { consent?: PeerConsentState; context?: string }
 
 const NOW = Date.now()
 
@@ -37,7 +38,7 @@ function line(seq: number, roomId: string, from: string, text: string, ts: strin
 }
 
 const PEERS: TestPeer[] = [
-  { handle: 'ada', kind: 'human', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'allowed' },
+  { handle: 'ada', kind: 'human', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'mutual' },
   { handle: 'omp-1', kind: 'agent', live: true, lastSeenMs: NOW, claimedOnly: false, consent: 'none', context: 'omp 2.5.0' },
   { handle: 'bob', kind: 'human', live: false, lastSeenMs: NOW - 2 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_incoming' },
   { handle: 'dana', kind: 'human', live: false, lastSeenMs: NOW - 24 * 60 * 60 * 1000, claimedOnly: false, consent: 'pending_outgoing' },
@@ -46,7 +47,7 @@ const PEERS: TestPeer[] = [
   { handle: 'gus', kind: 'human', live: false, lastSeenMs: NOW - 48 * 60 * 60 * 1000, claimedOnly: false, consent: 'closed' },
   { handle: 'hal', kind: 'human', live: false, lastSeenMs: NOW - 5 * 60 * 60 * 1000, claimedOnly: false, consent: 'absent' },
   { handle: 'ivy', kind: 'human', live: false, lastSeenMs: NOW - 4 * 60 * 60 * 1000, claimedOnly: false, consent: 'unavailable' },
-  { handle: 'claimed', kind: 'agent', live: false, lastSeenMs: null, claimedOnly: true, consent: 'allowed' },
+  { handle: 'claimed', kind: 'agent', live: false, lastSeenMs: null, claimedOnly: true, consent: 'mutual' },
 ]
 
 function roomsSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
@@ -222,7 +223,9 @@ describe('People & Rooms parity', () => {
     const headers = [...root.querySelectorAll('.group-header')].map((el) => text(el))
     expect(headers.some((header) => header.includes('Online · 2'))).toBe(true)
     expect(headers.some((header) => header.includes('Claimed from spool · 1'))).toBe(true)
-    expect(headers.some((header) => header.includes('Last seen · 7'))).toBe(true)
+    // hal is `absent` (no principal): G2 hides the row, so the count drops.
+    expect(headers.some((header) => header.includes('Last seen · 6'))).toBe(true)
+    expect(peerRow(root, 'hal')).toBeNull()
 
     const online = [...root.querySelectorAll<HTMLElement>('.group-header')].find((el) =>
       text(el).includes('Online')
@@ -260,7 +263,6 @@ describe('People & Rooms parity', () => {
       { handle: 'eve', note: 'Blocked by this peer' },
       { handle: 'fay', label: 'Request', disabled: true, title: 'needs curator approval' },
       { handle: 'gus', note: 'This node is not accepting requests' },
-      { handle: 'hal' },
       { handle: 'ivy', label: 'Unavailable', disabled: true, title: 'fail-closed' },
     ]
     for (const expected of cases) {
@@ -276,7 +278,7 @@ describe('People & Rooms parity', () => {
       }
       if (expected.note !== undefined) expect(text(row)).toContain(expected.note)
     }
-    expect(peerRow(root, 'hal')?.querySelector('.cta-note')).toBeNull()
+    expect(peerRow(root, 'hal')).toBeNull()
   })
 
   it('gates claimedOnly rows behind a disabled CTA with the identity title', async () => {

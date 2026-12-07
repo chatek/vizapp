@@ -47,6 +47,7 @@ import {
   checkBounds,
   utf8Bytes,
   verdictsFor,
+  type PeerConsentState,
   type PeerView,
   type RoomAuditLine,
   type RoomLineClass,
@@ -102,6 +103,20 @@ export interface StartRoomsServiceOptions {
    * omitted when the frame carries none.
    */
   onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void
+  /**
+   * R10 identity resolution: maps a presence `owner/name` handle to the
+   * verified fabric `nodeId`. Absent ⇒ every row stays claimed-only and no
+   * `consent` field is ever emitted (the pre-consent roster bytes).
+   */
+  identityResolver?: { resolve(owner: string, name: string): Promise<string | null> }
+  /**
+   * D-1 consent read: one reading per resolved nodeId. Absent ⇒ no `consent`
+   * field. A `null` answer is an ATTEMPTED read that failed and projects as
+   * `unavailable`, never a fabricated `none`.
+   */
+  consentReader?: {
+    read(peerNodeId: string): Promise<{ verdict: string; direction?: 'incoming' | 'outgoing' } | null>
+  }
 }
 
 export type RoomsClientFactory = (options: ArcClientOptions) => ArcClient
@@ -144,9 +159,64 @@ interface ResolvedIdentity {
   degraded?: string
 }
 
+/** Same bounds as roster-service.ts: a row enrichment may never stall a snapshot. */
+const IDENTITY_RESOLVE_TIMEOUT_MS = 2_000
+const CONSENT_READ_TIMEOUT_MS = 3_000
+
+/**
+ * Runs one enrichment call against its bound. `ok: false` folds a throw or a
+ * timeout — a normal `null` answer stays `ok: true` so negatives are not
+ * misreported as transport failures.
+ */
+async function bounded<T>(run: () => Promise<T>, ms: number): Promise<{ ok: true; value: T } | { ok: false }> {
+  let timer: NodeJS.Timeout | undefined
+  // ES2022 lib has no Promise.withResolvers; the executor form is required.
+  const expired = new Promise<{ ok: false }>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false }), ms)
+    timer.unref?.()
+  })
+  try {
+    return await Promise.race([
+      run().then((value): { ok: true; value: T } => ({ ok: true, value })),
+      expired,
+    ])
+  } catch {
+    return { ok: false }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * G2 (2026-12-06) is the ONE verdict→state mapping. Registry verdict strings
+ * stop here: the roster carries states only. `mutual-required` accepts only an
+ * incoming (peer→viewer) pending edge; every other shape — outgoing, or no
+ * direction supplied — stays conservatively `pending_outgoing`.
+ */
+export function peerConsentState(reading: { verdict: string; direction?: 'incoming' | 'outgoing' }): PeerConsentState {
+  switch (reading.verdict) {
+    case 'allowed':
+    case 'mutual':
+      return 'mutual'
+    case 'blocked':
+      return 'blocked'
+    case 'closed':
+      return 'closed'
+    case 'curated-required':
+      return 'pending_curated'
+    case 'absent':
+      return 'absent'
+    case 'mutual-required':
+      return reading.direction === 'incoming' ? 'pending_incoming' : 'pending_outgoing'
+    default:
+      // An unknown verdict is a failed/unknown read, never a healthy no-edge.
+      return 'unavailable'
+  }
+}
+
 export async function startRoomsService(options: StartRoomsServiceOptions = {}): Promise<RoomsService> {
   const flag = options.flag ?? process.env[ROOMS_FLAG]
-  if (flag !== '1') return new ArcRoomsService(null, null, 'rooms flag is off', options.onFrame)
+  if (flag !== '1') return new ArcRoomsService(null, null, 'rooms flag is off', options.onFrame, options)
 
   const home = options.homeDir ?? homedir()
   const resolved = await readIdentity(home)
@@ -154,7 +224,7 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
     const reason = resolved.problems.length > 0
       ? `no usable human identity (${resolved.problems.join('; ')})`
       : 'no usable human identity'
-    return new ArcRoomsService(null, null, reason, options.onFrame)
+    return new ArcRoomsService(null, null, reason, options.onFrame, options)
   }
 
   let client: ArcClient
@@ -162,10 +232,10 @@ export async function startRoomsService(options: StartRoomsServiceOptions = {}):
     const factory = options.createClient ?? await loadClientFactory()
     client = factory(clientOptions(resolved.identity))
   } catch (error) {
-    return new ArcRoomsService(null, null, `rooms client could not start: ${boundedMessage(error)}`, options.onFrame)
+    return new ArcRoomsService(null, null, `rooms client could not start: ${boundedMessage(error)}`, options.onFrame, options)
   }
 
-  const service = new ArcRoomsService(client, resolved.identity, resolved.degraded, options.onFrame)
+  const service = new ArcRoomsService(client, resolved.identity, resolved.degraded, options.onFrame, options)
   await service.start()
   return service
 }
@@ -174,9 +244,15 @@ class ArcRoomsService implements RoomsService {
   private readonly client: ArcClient | null
   private readonly identity: HumanIdentity | null
   private readonly onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void
+  private readonly identityResolver?: StartRoomsServiceOptions['identityResolver']
+  private readonly consentReader?: StartRoomsServiceOptions['consentReader']
   private readonly offReason?: string
   private readonly rooms = new Map<string, RoomState>()
   private readonly audit: RoomAuditLine[] = []
+  /** Verified handles (`owner/name`) → nodeId; negatives are never cached. */
+  private readonly resolvedNodeIds = new Map<string, string>()
+  /** One projected G2 state per resolved nodeId (a failed read is `unavailable`). */
+  private readonly consentByNodeId = new Map<string, PeerConsentState>()
   private presenceRows: PresenceRowShape[] = []
   private startPromise: Promise<void> | null = null
   private ready = false
@@ -188,10 +264,13 @@ class ArcRoomsService implements RoomsService {
     identity: HumanIdentity | null,
     degraded?: string,
     onFrame?: (frame: RoomLineView, tags?: Record<string, string>) => void,
+    clients: Pick<StartRoomsServiceOptions, 'identityResolver' | 'consentReader'> = {},
   ) {
     this.client = client
     this.identity = identity
     this.onFrame = onFrame
+    this.identityResolver = clients.identityResolver
+    this.consentReader = clients.consentReader
     this.degraded = degraded
     if (client === null) this.offReason = degraded ?? 'rooms service is off'
   }
@@ -231,14 +310,18 @@ class ArcRoomsService implements RoomsService {
     const state = this.deriveState()
     const peers: PeerView[] = this.presenceRows.map((row) => {
       const handle = `${row.owner}/${row.name}`
+      // Both maps are refreshed asynchronously in `refresh()`; this projection
+      // stays synchronous and honest about what the last enrichment verified.
+      const nodeId = this.resolvedNodeIds.get(handle)
+      const consent = nodeId === undefined ? undefined : this.consentByNodeId.get(nodeId)
       return {
-        // The SDK's hb presence carries no roster-row nkey, so no edge key is
-        // resolvable today: every row is claimed-only and the UI gates consent.
+        ...(nodeId !== undefined ? { nodeId } : {}),
         handle,
         kind: row.name.endsWith('-h') ? 'human' : 'agent',
         live: state !== 'off',
         lastSeenMs: Number.isFinite(row.lastSeenMs) ? row.lastSeenMs : null,
-        claimedOnly: true,
+        claimedOnly: nodeId === undefined,
+        ...(consent !== undefined ? { consent } : {}),
       }
     })
     return {
@@ -442,6 +525,7 @@ class ArcRoomsService implements RoomsService {
     } catch (error) {
       problems.push(`presence read failed: ${boundedMessage(error)}`)
     }
+    await this.enrichPresence(problems)
     await Promise.all([...this.rooms.values()].map(async (room) => {
       try {
         const rows = await client.members(room.roomId)
@@ -451,6 +535,58 @@ class ArcRoomsService implements RoomsService {
       }
     }))
     if (problems.length > 0) this.degraded = this.mergeDegraded(problems.join('; '))
+  }
+
+  /**
+   * R10 + D-1 fold: resolve every distinct handle once (2 s bound), then read
+   * consent once per unique resolved nodeId (3 s bound). A failed read is
+   * `unavailable`; a resolver negative leaves the row claimed-only and is
+   * never cached as resolved. Failures append to `problems` (degraded), never
+   * throw and never blank the roster.
+   */
+  private async enrichPresence(problems: string[]): Promise<void> {
+    const resolver = this.identityResolver
+    const reader = this.consentReader
+    if (resolver === undefined && reader === undefined) return
+
+    const handles = new Map<string, [owner: string, name: string]>()
+    for (const row of this.presenceRows) handles.set(`${row.owner}/${row.name}`, [row.owner, row.name])
+
+    if (resolver !== undefined) {
+      await Promise.all([...handles].map(async ([handle, [owner, name]]) => {
+        const outcome = await bounded(() => resolver.resolve(owner, name), IDENTITY_RESOLVE_TIMEOUT_MS)
+        if (!outcome.ok) {
+          problems.push(`${handle}: identity resolve failed`)
+          return
+        }
+        if (outcome.value === null) this.resolvedNodeIds.delete(handle)
+        else this.resolvedNodeIds.set(handle, outcome.value)
+      }))
+    }
+
+    if (reader !== undefined) {
+      const nodeIds = new Set<string>()
+      for (const handle of handles.keys()) {
+        const nodeId = this.resolvedNodeIds.get(handle)
+        if (nodeId !== undefined) nodeIds.add(nodeId)
+      }
+      await Promise.all([...nodeIds].map(async (nodeId) => {
+        const outcome = await bounded(() => reader.read(nodeId), CONSENT_READ_TIMEOUT_MS)
+        // A throw/timeout is a transport failure; a clean null is an
+        // attempted-and-failed read. Both project `unavailable`; only the
+        // former degrades the roster note.
+        if (!outcome.ok) {
+          this.consentByNodeId.set(nodeId, 'unavailable')
+          problems.push(`${nodeId}: consent read failed`)
+          return
+        }
+        if (outcome.value === null) {
+          this.consentByNodeId.set(nodeId, 'unavailable')
+          return
+        }
+        this.consentByNodeId.set(nodeId, peerConsentState(outcome.value))
+      }))
+    }
   }
 
   /**

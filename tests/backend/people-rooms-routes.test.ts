@@ -26,7 +26,15 @@ const roomSnapshot: RoomSnapshot = {
 const rosterSnapshot: RosterSnapshot = {
   observedAt: '2026-12-03T12:00:00.000Z',
   state: 'live',
-  peers: [{ handle: 'ada', kind: 'human', live: true, lastSeenMs: 1_765_000_000_000, claimedOnly: false }],
+  peers: [{
+    nodeId: 'node-ada',
+    handle: 'ada',
+    kind: 'human',
+    live: true,
+    lastSeenMs: 1_765_000_000_000,
+    claimedOnly: false,
+    consent: 'mutual',
+  }],
 }
 
 const replayResult: RoomReplayResult = { roomId: 'vcc-viz', sinceSeq: 4, lines: [] }

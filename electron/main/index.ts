@@ -22,7 +22,7 @@ import {
 } from '../../src/types/api'
 import { AgentRpcManager, OMP_RPC_ADAPTER, PI_RPC_ADAPTER } from './agent-rpc'
 import { installApplicationMenu } from './application-menu'
-import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment, setA2uiEmissionHandler } from './people/open-ui'
+import { closePeopleFocusBridge, closePeopleUiWindow, ensurePeopleFocusBridge, openPeopleUiWindow, peopleFocusEnvironment, setA2uiEmissionHandler, setPeopleRoomsConsent } from './people/open-ui'
 import { MacBackgroundController, shouldStartInBackground } from './background'
 import { memberProviderSetupPaths, ProviderSetupService } from './provider-setup'
 import { BrowserDownloadGuard, type DownloadCompleted } from './browser-downloads'
@@ -1594,6 +1594,12 @@ async function bootstrap(): Promise<void> {
   // byte-identical snapshots (no `consentVerdict` field anywhere).
   const consentGate = consentReadGate()
   const consentReader = consentGate.enabled ? createConsentClient(consentGate) : undefined
+  // The People pane's rooms seam reads the SAME clients: its roster resolves
+  // handles and projects consent through the G2 map instead of forcing 'none'.
+  setPeopleRoomsConsent({
+    identityResolver,
+    ...(consentReader !== undefined ? { consentReader } : {}),
+  })
   const rosterService = new VclawRosterService({
     enabled: rosterEnabled(),
     room: process.env[ROSTER_ROOM_ENV],
@@ -1838,6 +1844,7 @@ app.on('before-quit', (event) => {
   backgroundMode?.dispose()
   updateService?.dispose()
   void closePeopleUiWindow()
+  setPeopleRoomsConsent(undefined)
   agents?.beginShutdown()
   ompAgents?.beginShutdown()
   piAgents?.beginShutdown()

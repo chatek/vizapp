@@ -132,6 +132,26 @@ let delegationExecutor: DelegationExecutor | undefined
 export type A2uiEmissionHandler = (message: A2uiEmissionMessage) => Promise<A2uiEmissionPayload>
 let a2uiEmissionHandler: A2uiEmissionHandler | undefined
 
+/** The R10/D-1 clients the default rooms factory passes into the roster seam. */
+export interface PeopleRoomsConsentClients {
+  identityResolver?: { resolve(owner: string, name: string): Promise<string | null> }
+  consentReader?: {
+    read(peerNodeId: string): Promise<{ verdict: string; direction?: 'incoming' | 'outgoing' } | null>
+  }
+}
+/** Composed by index.ts next to the roster clients; unset keeps claimed-only rows. */
+let peopleRoomsConsent: PeopleRoomsConsentClients | undefined
+
+/**
+ * Wires the identity resolver and consent reader into the default rooms
+ * service factory (called by the app entrypoint once those clients exist).
+ * Passing `undefined` (or never calling) keeps today's claimed-only roster
+ * with no `consent` field anywhere.
+ */
+export function setPeopleRoomsConsent(clients: PeopleRoomsConsentClients | undefined): void {
+  peopleRoomsConsent = clients
+}
+
 /**
  * Composes the A2UI publication service into the focus bridge. Called by the
  * app entrypoint once the flag-gated service is created; passing `undefined`
@@ -388,6 +408,7 @@ function ensureServer(deps: PeopleUiWindowDeps): Promise<PeopleUiServer> {
     const [rooms, inbox] = await Promise.all([
       resolveRooms(
         deps.roomsServiceFactory ?? (() => startRoomsService({
+          ...(peopleRoomsConsent ?? {}),
           onFrame: (frame, tags) => {
             focus?.pushFrame(frame)
             // KB announcements arrive on ANY joined room, not only the focused
