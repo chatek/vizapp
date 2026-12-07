@@ -515,8 +515,22 @@ async function createWindow(): Promise<BrowserWindow | null> {
     renderer.setZoomFactor(interfaceZoomFactor())
     if (isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl)) ipc?.authorize(renderer)
   })
-  renderer.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
-    if (isMainFrame && !isTrustedRendererUrl(url, trustedRendererUrl)) ipc?.revoke(rendererId)
+  // Authorize at navigation START, not when the load finishes: the renderer's
+  // bootstrap calls IPC (the roster catch-up read) from module eval, which runs
+  // before `did-finish-load` — measured 2026-12-07 as a startup
+  // 'vclaw-roster:read: IPC sender is not authorized'. did-start-navigation is
+  // emitted before any document script can run, so the trusted main frame is
+  // already in the authorized set when its first invoke arrives.
+  //
+  // This does NOT widen trust: `verify` independently requires the sender to be
+  // the main frame AND both the frame URL and WebContents URL to match the
+  // trusted renderer URL, so a navigation that commits anywhere else (or a
+  // guest/sub-frame sender) is still rejected. Untrusted main-frame navigations
+  // revoke the entry exactly as before.
+  renderer.on('did-start-navigation', (details) => {
+    if (!details.isMainFrame) return
+    if (isTrustedRendererUrl(details.url, trustedRendererUrl)) ipc?.authorize(renderer)
+    else ipc?.revoke(rendererId)
   })
   renderer.on('render-process-gone', () => ipc?.revoke(rendererId))
   let rendererLoaded = false

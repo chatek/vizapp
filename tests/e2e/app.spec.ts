@@ -345,7 +345,7 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     expect(runtimeArgs).toContain('--mode')
     expect(runtimeArgs).toContain('rpc')
     // Extension notices (`ctx.ui.notify`) — the only /vclaw output channel in rpc mode —
-    // render above the composer in the real Electron window.
+    // render below the composer input in the real Electron window.
     const notice = page.locator('.composer-notice')
     await expect(notice).toContainText('vclaw status: online as fixture')
     await expect(notice.getByRole('link')).toHaveAttribute('href', 'https://example.test/vclaw')

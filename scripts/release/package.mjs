@@ -222,14 +222,16 @@ try {
     if (!appx) throw new Error('Windows AppX/MSIX package was not produced (pass --without-appx to build nsis+zip only)')
     copyFileSync(resolve(outputDirectory, appx), resolve(outputDirectory, appx.replace(/\.appx$/, '.msix')))
   }
-  if (platform === 'mac') {
-    run(
-      'node',
-      ['scripts/release/verify-package.mjs', '--mode', isPublic ? 'public' : 'qa', '--arch', arch, '--release-directory', resolve('release', platform, arch)],
-      withoutReleaseCredentials(process.env, ['RELEASE_SIGNING_TEAM_ID']),
-    )
-  } else {
-    run('node', ['scripts/release/verify-cross-platform-package.mjs', '--platform', platform, '--arch', arch, '--mode', isPublic ? 'public' : 'qa'], withoutReleaseCredentials(process.env))
+  if (!skipVerify) {
+    if (platform === 'mac') {
+      run(
+        'node',
+        ['scripts/release/verify-package.mjs', '--mode', isPublic ? 'public' : 'qa', '--arch', arch, '--release-directory', resolve('release', platform, arch)],
+        withoutReleaseCredentials(process.env, ['RELEASE_SIGNING_TEAM_ID']),
+      )
+    } else {
+      run('node', ['scripts/release/verify-cross-platform-package.mjs', '--platform', platform, '--arch', arch, '--mode', isPublic ? 'public' : 'qa'], withoutReleaseCredentials(process.env))
+    }
   }
   // Operator-visible artifact mirror: every packaged file is also copied under
   // build/<platform>-<arch>/ (git-ignored binaries), so the build output is one

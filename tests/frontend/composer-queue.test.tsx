@@ -54,7 +54,8 @@ describe('composer queue tray', () => {
     const tray = container.querySelector('.composer-queue')
     expect(tray?.querySelectorAll('.composer-queue__item')).toHaveLength(1)
     expect(tray?.textContent).toContain('run tests')
-    expect(tray?.nextElementSibling?.classList.contains('composer')).toBe(true)
+    expect(tray?.closest('.composer')).not.toBeNull()
+    expect(tray?.previousElementSibling?.classList.contains('composer-input')).toBe(true)
     const actions = [...(tray?.querySelectorAll<HTMLButtonElement>('.composer-queue__action') ?? [])]
     expect(actions.map((action) => action.title)).toEqual([
       'Send queued message immediately',

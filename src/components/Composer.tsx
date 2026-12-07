@@ -630,40 +630,6 @@ export const Composer = memo(function Composer({
 
   return (
     <div className="composer-wrap">
-      {queuedMessages.length || harnessQueuedMessageCount ? (
-        <section className="composer-queue" aria-label="Queued messages" aria-live="polite">
-          <div className="composer-queue__header">
-            <span><Clock3 size={13} />Queued messages</span>
-            <strong>{queuedMessages.length + harnessQueuedMessageCount}</strong>
-          </div>
-          <div className="composer-queue__list">
-            {queuedMessages.map((queued) => (
-              <div className="composer-queue__item" key={queued.id}>
-                <span className="composer-queue__text">{queued.text}</span>
-                <span className="composer-queue__actions">
-                  <button type="button" className="composer-queue__action" aria-label={`Send queued message immediately: ${queued.text}`} title="Send queued message immediately" onClick={() => { void sendQueuedMessageImmediately(queued) }}><ArrowUp size={13} /></button>
-                  <button type="button" className="composer-queue__action" aria-label={`Edit queued message: ${queued.text}`} title="Edit queued message" onClick={() => { onEditQueuedMessage?.(queued); setValue(queued.text); requestAnimationFrame(() => textareaRef.current?.focus()) }}><Edit3 size={13} /></button>
-                  <button type="button" className="composer-queue__action composer-queue__action--delete" aria-label={`Delete queued message: ${queued.text}`} title="Delete queued message" onClick={() => onDeleteQueuedMessage?.(queued)}><Trash2 size={13} /></button>
-                </span>
-              </div>
-            ))}
-            {harnessQueuedMessageCount ? (
-              <div className="composer-queue__item composer-queue__item--harness">
-                <span className="composer-queue__text">{agentName} is holding {harnessQueuedMessageCount} {harnessQueuedMessageCount === 1 ? 'message' : 'messages'} for the next turn.</span>
-              </div>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-      {extensionNotices.length ? (
-        <div className="composer-notices" role="log" aria-live="polite" aria-label="Extension messages">
-          {extensionNotices.map((notice) => (
-            <div className={`composer-notice composer-notice--${notice.notifyType ?? 'info'}`} key={notice.id}>
-              <MarkdownText text={notice.message} />
-            </div>
-          ))}
-        </div>
-      ) : null}
       <div
         className={`composer ${busy || submitting ? 'composer--busy' : ''} ${imageAttachments.dragging ? 'composer--image-dragging' : ''}`}
         {...imageAttachments.dragHandlers}
@@ -761,6 +727,40 @@ export const Composer = memo(function Composer({
             }}
           />
         </div>
+        {queuedMessages.length || harnessQueuedMessageCount ? (
+          <section className="composer-queue" aria-label="Queued messages" aria-live="polite">
+            <div className="composer-queue__header">
+              <span><Clock3 size={13} />Queued messages</span>
+              <strong>{queuedMessages.length + harnessQueuedMessageCount}</strong>
+            </div>
+            <div className="composer-queue__list">
+              {queuedMessages.map((queued) => (
+                <div className="composer-queue__item" key={queued.id}>
+                  <span className="composer-queue__text">{queued.text}</span>
+                  <span className="composer-queue__actions">
+                    <button type="button" className="composer-queue__action" aria-label={`Send queued message immediately: ${queued.text}`} title="Send queued message immediately" onClick={() => { void sendQueuedMessageImmediately(queued) }}><ArrowUp size={13} /></button>
+                    <button type="button" className="composer-queue__action" aria-label={`Edit queued message: ${queued.text}`} title="Edit queued message" onClick={() => { onEditQueuedMessage?.(queued); setValue(queued.text); requestAnimationFrame(() => textareaRef.current?.focus()) }}><Edit3 size={13} /></button>
+                    <button type="button" className="composer-queue__action composer-queue__action--delete" aria-label={`Delete queued message: ${queued.text}`} title="Delete queued message" onClick={() => onDeleteQueuedMessage?.(queued)}><Trash2 size={13} /></button>
+                  </span>
+                </div>
+              ))}
+              {harnessQueuedMessageCount ? (
+                <div className="composer-queue__item composer-queue__item--harness">
+                  <span className="composer-queue__text">{agentName} is holding {harnessQueuedMessageCount} {harnessQueuedMessageCount === 1 ? 'message' : 'messages'} for the next turn.</span>
+                </div>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+        {extensionNotices.length ? (
+          <div className="composer-notices" role="log" aria-live="polite" aria-label="Extension messages">
+            {extensionNotices.map((notice) => (
+              <div className={`composer-notice composer-notice--${notice.notifyType ?? 'info'}`} key={notice.id}>
+                <MarkdownText text={notice.message} />
+              </div>
+            ))}
+          </div>
+        ) : null}
         {menu === null && (promptSuggestions.suggestions.length > 0 || extensionWidgets.length > 0) ? (
           <button
             type="button"
