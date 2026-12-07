@@ -121,8 +121,11 @@ function verifyPackagedApp(appPath) {
   const asar = join(appPath, 'Contents', 'Resources', 'app.asar')
   if (!existsSync(asar)) throw new Error(`packaged app has no app.asar at ${asar}`)
   const asarBin = join(repoRoot, 'node_modules', '.bin', 'asar')
-  const result = spawnSync(asarBin, ['list', asar], { cwd: repoRoot, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`asar list failed: ${(result.stderr ?? '').trim()}`)
+  const result = spawnSync(process.execPath, [asarBin, 'list', asar], { cwd: repoRoot, encoding: 'utf8' })
+  if (result.status !== 0) {
+    const detail = result.error?.message ?? (result.stderr ?? '').trim() ?? `exit ${result.status}`
+    throw new Error(`asar list failed: ${detail}`)
+  }
   const entries = new Set(result.stdout.split('\n').map((line) => line.trim()))
   const missing = PACKAGED_FILES.filter((file) => !entries.has(`/${file}`))
   if (missing.length > 0) {
