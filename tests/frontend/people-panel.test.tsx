@@ -79,6 +79,7 @@ const renderPeople = async (props: { showId?: string | null } = { showId: 'show-
 const inspectorProps = (activeTab: InspectorTab): InspectorProps => ({
   activeTab,
   onTabChange: vi.fn(),
+  onRunVclawCommand: vi.fn(),
   onClose: vi.fn(),
   messages: [],
   git: { files: [] } as unknown as InspectorProps['git'],
@@ -110,7 +111,8 @@ describe('People is the single social surface (tab strip)', () => {
     await act(async () => {})
     const labels = $('.inspector__tabs [role="tab"]').map((button) => button.textContent ?? '')
     expect(labels.some((label) => /inbox/i.test(label))).toBe(false)
-    expect(labels).toEqual(['People', 'VizShows', 'Browser', 'Files', 'Summary'])
+    expect(labels).toEqual(['People', 'VizShows', 'VClaw', 'Files', 'Summary'])
+    expect(container.querySelector('#inspector-tab-browser')).toBeNull()
     const peopleTab = container.querySelector<HTMLElement>('#inspector-tab-people')!
     expect(peopleTab.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('#inspector-panel-people')).not.toBeNull()

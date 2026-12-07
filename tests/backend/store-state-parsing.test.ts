@@ -177,6 +177,11 @@ describe('persisted settings parsing', () => {
     expect(settings.activeHarness).toBe('omp')
   })
 
+  it('migrates a stored legacy browser inspector default to vclaw', () => {
+    expect(loadState({ version: 4, settings: { defaultInspectorTab: 'browser' } }).settings.defaultInspectorTab).toBe('vclaw')
+    expect(loadState({ version: 4, settings: { defaultInspectorTab: 'vclaw' } }).settings.defaultInspectorTab).toBe('vclaw')
+  })
+
   it('defaults background behavior off and preserves valid opt-in values', () => {
     expect(loadState({ version: 4, settings: {} }).settings).toMatchObject({
       keepRunningInBackground: false,

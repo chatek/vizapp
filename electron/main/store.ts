@@ -119,7 +119,7 @@ export function defaultSettings(): AppSettings {
     keepRunningInBackground: false,
     launchAtLogin: false,
     terminalOpen: false,
-    defaultInspectorTab: 'browser', // vizmaster: the right panel opens on Browser — lockstep with src/lib/data.ts
+    defaultInspectorTab: 'vclaw', // vizmaster: VClaw occupies the slot Browser used to hold — lockstep with src/lib/data.ts (Browser is programmatic-only now)
     browserHome: 'https://vizmaster.app/', // VizMaster: the marketplace IS the home page (was google)
     browserAskForDownloads: true,
     terminalShell: defaultShell,
@@ -280,7 +280,11 @@ function parseSettings(value: unknown, legacyState = false): AppSettings {
     keepRunningInBackground: typeof value.keepRunningInBackground === 'boolean' ? value.keepRunningInBackground : defaults.keepRunningInBackground,
     launchAtLogin: typeof value.launchAtLogin === 'boolean' ? value.launchAtLogin : defaults.launchAtLogin,
     terminalOpen: typeof value.terminalOpen === 'boolean' ? value.terminalOpen : defaults.terminalOpen,
-    defaultInspectorTab: value.defaultInspectorTab === 'changes' || value.defaultInspectorTab === 'browser' || value.defaultInspectorTab === 'files' || value.defaultInspectorTab === 'summary' ? value.defaultInspectorTab : defaults.defaultInspectorTab,
+    // The Browser tab is hidden from the inspector strip (VClaw took its slot), so a
+    // stored 'browser' — the old default and no longer a pickable value — migrates to
+    // 'vclaw'. Programmatic browser previews select the tab at runtime and never read
+    // this setting, so the renderer's browser panel is unaffected.
+    defaultInspectorTab: value.defaultInspectorTab === 'browser' ? 'vclaw' : value.defaultInspectorTab === 'changes' || value.defaultInspectorTab === 'files' || value.defaultInspectorTab === 'summary' || value.defaultInspectorTab === 'vclaw' ? value.defaultInspectorTab : defaults.defaultInspectorTab,
     // VIZMASTER REBRAND MIGRATION (measured 2026-11-03): both on-disk state files carry
   // browserHome 'https://www.google.com/' — not because anyone chose it, but because the
   // OLD default was persisted and a stored value always beats a default. A stored value

@@ -160,6 +160,11 @@ describe('SettingsService.update', () => {
     expect(service.get()).toEqual(before)
   })
 
+  it('accepts the vclaw inspector tab', async () => {
+    const service = makeService()
+    await expect(service.update({ defaultInspectorTab: 'vclaw' })).resolves.toMatchObject({ defaultInspectorTab: 'vclaw' })
+  })
+
   it('accepts project sort modes', async () => {
     const service = makeService()
     await expect(service.update({ projectSortMode: 'alphabetical' })).resolves.toMatchObject({ projectSortMode: 'alphabetical' })

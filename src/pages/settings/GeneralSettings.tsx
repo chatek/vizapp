@@ -36,7 +36,7 @@ export function GeneralSettings({ settings, onUpdate, platform }: SettingsSectio
           <select value={settings.defaultInspectorTab} onChange={(event) => { void onUpdate({ defaultInspectorTab: event.target.value as AppSettings['defaultInspectorTab'] }) }}>
             <option value="summary">Summary</option>
             <option value="changes">Changes</option>
-            <option value="browser">Browser</option>
+            <option value="vclaw">VClaw</option>
             <option value="files">Files</option>
           </select>
         </label>

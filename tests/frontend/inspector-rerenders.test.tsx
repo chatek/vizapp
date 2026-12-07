@@ -9,7 +9,7 @@ import type { InspectorProps } from '../../src/components/Inspector'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const observed = vi.hoisted(() => ({ inspectorProps: [] as unknown[], browserPanelRenders: 0 }))
+const observed = vi.hoisted(() => ({ inspectorProps: [] as unknown[], vclawPanelRenders: 0 }))
 
 // Wraps the memoized Inspector, so every App render is observed even when the
 // memo (correctly) skips the inspector subtree.
@@ -25,15 +25,15 @@ vi.mock('../../src/components/Inspector', async (importOriginal) => {
 })
 
 // Rendered inside the memo, so its render count is exactly the number of times
-// the memo let a re-render through on the browser tab (the vizmaster default;
-// the Changes tab is hidden, and Browser is the tab that consumes no transcript).
-vi.mock('../../src/components/inspector/BrowserPanel', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/components/inspector/BrowserPanel')>()
+// the memo let a re-render through on the vclaw tab (the tab that replaced
+// Browser in the strip; the Changes tab stays hidden).
+vi.mock('../../src/components/inspector/VclawPanel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/components/inspector/VclawPanel')>()
   return {
     ...actual,
-    BrowserPanel(props: Parameters<typeof actual.BrowserPanel>[0]) {
-      observed.browserPanelRenders += 1
-      return <actual.BrowserPanel {...props} />
+    VclawPanel(props: Parameters<typeof actual.VclawPanel>[0]) {
+      observed.vclawPanelRenders += 1
+      return <actual.VclawPanel {...props} />
     },
   }
 })
@@ -43,7 +43,7 @@ let root: Root
 
 beforeEach(() => {
   observed.inspectorProps = []
-  observed.browserPanelRenders = 0
+  observed.vclawPanelRenders = 0
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
@@ -72,19 +72,19 @@ const renderApp = async () => {
   await act(async () => {})
 }
 
-const openBrowserTab = async () => {
-  const browserTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector__tabs button')].find((button) => button.textContent?.startsWith('Browser'))
-  expect(browserTab).toBeDefined()
-  await act(async () => { browserTab?.click() })
-  expect(container.querySelector('#inspector-panel-browser')).not.toBeNull()
+const openVclawTab = async () => {
+  const vclawTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector__tabs button')].find((button) => button.textContent?.startsWith('VClaw'))
+  expect(vclawTab).toBeDefined()
+  await act(async () => { vclawTab?.click() })
+  expect(container.querySelector('#inspector-panel-vclaw')).not.toBeNull()
 }
 
 describe('inspector re-render containment', () => {
-  it('keeps the memoized inspector subtree mounted across App re-renders on the browser tab', async () => {
+  it('keeps the memoized inspector subtree mounted across App re-renders on the vclaw tab', async () => {
     await renderApp()
-    await openBrowserTab()
+    await openVclawTab()
 
-    const rendersAfterTabChange = observed.browserPanelRenders
+    const rendersAfterTabChange = observed.vclawPanelRenders
     const appRendersAfterTabChange = observed.inspectorProps.length
     expect(rendersAfterTabChange).toBeGreaterThan(0)
 
@@ -93,22 +93,22 @@ describe('inspector re-render containment', () => {
 
     // App re-rendered, the memo held: no work reached the inspector subtree.
     expect(observed.inspectorProps.length).toBeGreaterThan(appRendersAfterTabChange)
-    expect(observed.browserPanelRenders).toBe(rendersAfterTabChange)
+    expect(observed.vclawPanelRenders).toBe(rendersAfterTabChange)
   })
 
-  it('hands the inspector stable messages, git and annotation identities while the browser tab is active', async () => {
+  it('hands the inspector stable messages, git and annotation identities while the vclaw tab is active', async () => {
     await renderApp()
     const props = observed.inspectorProps as InspectorProps[]
     // The summary tab is the default and does consume the transcript.
     expect(props[props.length - 1].messages.length).toBeGreaterThan(0)
 
-    await openBrowserTab()
+    await openVclawTab()
     const first = props[props.length - 1]
     await toggleSidebar()
     const last = props[props.length - 1]
     expect(last).not.toBe(first)
-    // Off the summary tab nothing reads the transcript, so it never reaches the memo boundary.
-    expect(last.messages).toHaveLength(0)
+    // The vclaw tab also reads the transcript, and App keeps one array identity.
+    expect(last.messages.length).toBeGreaterThan(0)
     expect(last.messages).toBe(first.messages)
     expect(last.git).toBe(first.git)
     expect(last.browserAnnotations).toBe(first.browserAnnotations)

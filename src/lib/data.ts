@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepRunningInBackground: false,
   launchAtLogin: false,
   terminalOpen: false,
-  defaultInspectorTab: 'browser', // vizmaster: the right panel opens on Browser (operator 2026-11-05)
+  defaultInspectorTab: 'vclaw', // vizmaster: VClaw occupies the slot Browser used to hold (operator 2026-11-05; Browser now programmatic-only)
   browserHome: 'https://vizmaster.app/', // vizmaster: keep in lockstep with electron/main/store.ts (two defaults, one intent)
   browserAskForDownloads: true,
   terminalShell: '/bin/zsh',
