@@ -2248,6 +2248,14 @@ describe('release size budgets', () => {
   })
 })
 
+// Platform rows are only nominally typed as digest strings in the manifest, so
+// widen through `unknown` and inspect the one field we trust.
+const readPlatformDigest = (key: string, value: unknown): string | undefined => {
+  if (key === 'release' || key === 'note') return undefined
+  if (typeof value !== 'object' || value === null || !('sha256' in value)) return undefined
+  return typeof value.sha256 === 'string' ? value.sha256 : undefined
+}
+
 describe('vendored supply-chain pins', () => {
   test('every non-registry dependency in the lockfile matches its recorded pin exactly', () => {
     const lockfile = JSON.parse(readFileSync('package-lock.json', 'utf8'))
@@ -2347,7 +2355,21 @@ describe('vendored supply-chain pins', () => {
     })
     // Other registry rows are allowed (the agent SDK ships pre-packaged), but none may
     // arrive without naming the bytes it pins.
-    for (const [name, entry] of Object.entries(pinManifest.artifacts as Record<string, { path?: string; integrity?: string; sha256?: string }>)) {
+    for (const [name, entry] of Object.entries(
+      pinManifest.artifacts as Record<string, { path?: string; integrity?: string; sha256?: string; release?: string; note?: string }>,
+    )) {
+      if (typeof entry.release === 'string') {
+        // Release-set pins (e.g. `omp`) name an upstream release and record one
+        // sha256 per platform; they ship no vendor tarball, so a vendor path
+        // would be meaningless. Prove the release-set shape instead.
+        expect(entry.release, `artifact without a release tag: ${name}`).toMatch(/\S/)
+        const platformDigests = Object.entries(entry).map(([key, value]) => readPlatformDigest(key, value))
+        expect(
+          platformDigests.some((digest) => typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest)),
+          `artifact without a platform sha256: ${name}`,
+        ).toBe(true)
+        continue
+      }
       expect(entry.path, `artifact without a vendor path: ${name}`).toMatch(/^vendor\/[^/]+\.tgz$/)
       expect(entry.integrity ?? entry.sha256 ?? '', `artifact without a digest: ${name}`).toMatch(/^(?:sha512-[A-Za-z0-9+/=]+|[0-9a-f]{64})$/)
     }
@@ -2372,14 +2394,19 @@ describe('vendored supply-chain pins', () => {
     const packagedInputs = JSON.stringify({ files: build.files, extraResources: build.extraResources, mac: build.mac?.files, linux: build.linux?.files, win: build.win?.files })
     expect(packagedInputs).not.toContain('vendor/npm-')
     expect(packagedInputs).not.toContain('vendor/**')
+    // The base `files` array excludes source maps and type declarations for ALL
+    // node_modules; the platform arrays narrow those exclusions to prime-agent.
+    const genericBaseExclusions = [
+      '!**/node_modules/**/*.map',
+      '!**/node_modules/**/*.d.ts',
+    ]
     expect(build.files).toEqual([
       'out/**/*',
       'package.json',
       '!**/node_modules/prime-agent/docs/**',
       '!**/node_modules/prime-agent/dist/bundle/**',
       '!**/node_modules/prime-agent/dist/modes/**',
-      '!**/node_modules/prime-agent/**/*.map',
-      '!**/node_modules/prime-agent/**/*.d.ts',
+      ...genericBaseExclusions,
       '!**/node_modules/@earendil-works/pi-tui/**',
       '!**/node_modules/koffi/**',
     ])
