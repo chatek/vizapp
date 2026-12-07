@@ -14,8 +14,8 @@
  *   npm run qa:mac -- --replace-dev
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -67,6 +67,9 @@ export function missingLocalQaMarkers(root, arch) {
   if (packageJson && packageJson.dependencies?.['@sinclair/typebox'] === undefined) {
     missing.push('package.json dependency @sinclair/typebox')
   }
+  if (packageJson && packageJson.dependencies?.['partial-json'] === undefined) {
+    missing.push('package.json dependency partial-json')
+  }
   for (const file of PACKAGED_FILES) {
     if (!hasFile(root, file)) missing.push(file)
   }
@@ -95,7 +98,9 @@ function failMissing(missing) {
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: repoRoot, stdio: 'inherit', ...options })
-  if (result.status !== 0) process.exit(result.status ?? 1)
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(' ')} failed with exit ${result.status ?? result.signal ?? 'unknown'}`)
+  }
 }
 
 function findApp(releaseRoot) {
@@ -121,7 +126,7 @@ function verifyPackagedApp(appPath) {
   const asar = join(appPath, 'Contents', 'Resources', 'app.asar')
   if (!existsSync(asar)) throw new Error(`packaged app has no app.asar at ${asar}`)
   const asarBin = join(repoRoot, 'node_modules', '.bin', 'asar')
-  const result = spawnSync(process.execPath, [asarBin, 'list', asar], { cwd: repoRoot, encoding: 'utf8' })
+  const result = spawnSync(process.execPath, [asarBin, 'list', asar], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (result.status !== 0) {
     const detail = result.error?.message ?? (result.stderr ?? '').trim() ?? `exit ${result.status}`
     throw new Error(`asar list failed: ${detail}`)
@@ -187,6 +192,43 @@ function terminateTree(pid) {
   }
 }
 
+function buildInWorktree(arch) {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'vizmaster-qa-'))
+  const worktree = join(tempRoot, 'VizApp')
+  try {
+    run('git', ['worktree', 'add', '--detach', worktree, 'HEAD'])
+    symlinkSync(join(repoRoot, 'node_modules'), join(worktree, 'node_modules'), 'dir')
+    rmSync(join(worktree, 'product', 'payload'), { recursive: true, force: true })
+    symlinkSync(join(repoRoot, 'product', 'payload'), join(worktree, 'product', 'payload'), 'dir')
+    symlinkSync(resolve(repoRoot, '..', 'vendors'), join(tempRoot, 'vendors'), 'dir')
+    const miniApp = resolve(repoRoot, '..', 'MiniApp')
+    if (existsSync(miniApp)) symlinkSync(miniApp, join(tempRoot, 'MiniApp'), 'dir')
+    const missingInBuild = missingLocalQaMarkers(worktree, arch)
+    if (missingInBuild.length > 0) {
+      throw new Error(`build worktree is missing hot patches: ${missingInBuild.join('; ')}`)
+    }
+    run('npm', ['run', 'package:mac:local-qa', '--', '--skip-verify', '--arch', arch], { cwd: worktree })
+    const built = findApp(join(worktree, 'release', 'mac', arch))
+    verifyPackagedApp(built)
+    const sourceRelease = join(worktree, 'release', 'mac', arch)
+    const destinationRelease = join(repoRoot, 'release', 'mac', arch)
+    rmSync(destinationRelease, { recursive: true, force: true })
+    mkdirSync(dirname(destinationRelease), { recursive: true })
+    try {
+      renameSync(sourceRelease, destinationRelease)
+    } catch (error) {
+      if (error?.code !== 'EXDEV') throw error
+      cpSync(sourceRelease, destinationRelease, { recursive: true })
+      rmSync(sourceRelease, { recursive: true, force: true })
+    }
+    return findApp(destinationRelease)
+  } finally {
+    spawnSync('git', ['-C', repoRoot, 'worktree', 'remove', '--force', worktree], { stdio: 'ignore' })
+    spawnSync('git', ['-C', repoRoot, 'worktree', 'prune'], { stdio: 'ignore' })
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+}
+
 function openApp(appPath, arch) {
   const userData = join(repoRoot, 'release', 'qa-user-data')
   mkdirSync(userData, { recursive: true })
@@ -220,9 +262,7 @@ function main() {
     return
   }
 
-  run('npm', ['run', 'package:mac:local-qa', '--', '--skip-verify', '--arch', arch])
-  const appPath = findApp(join(repoRoot, 'release', 'mac', arch))
-  verifyPackagedApp(appPath)
+  const appPath = buildInWorktree(arch)
 
   if (noOpen) {
     console.log(`LOCAL-QA APP ${appPath} (${arch})`)
@@ -231,11 +271,16 @@ function main() {
 
   const holder = singletonHolder()
   if (holder && replaceDev) {
-    console.log(`Replacing running VizMaster process ${holder.pid}: ${holder.command}`)
     const parent = parentOf(holder.pid)
     const parentCommand = parent === undefined ? '' : commandFor(parent)
-    if (parent !== undefined && parentCommand.includes('electron-vite')) terminateTree(parent)
-    else terminateTree(holder.pid)
+    const isDevTree = parentCommand.includes('electron-vite') || holder.command.includes(join(repoRoot, 'node_modules', 'electron', 'dist'))
+    if (!isDevTree) {
+      console.error(`The lock is held by a packaged VizMaster app, not the local dev tree (pid ${holder.pid}): ${holder.command}`)
+      console.error('Quit that app, then rerun `npm run qa:mac`.')
+      process.exit(1)
+    }
+    console.log(`Replacing local VizApp dev tree (pid ${holder.pid}): ${holder.command}`)
+    terminateTree(parent !== undefined && parentCommand.includes('electron-vite') ? parent : holder.pid)
     const deadline = Date.now() + 3000
     while (Date.now() < deadline && singletonHolder()) {
       spawnSync('sleep', ['0.2'])
@@ -250,4 +295,11 @@ function main() {
   openApp(appPath, arch)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
