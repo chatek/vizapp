@@ -2505,7 +2505,7 @@ describe('packaged extension resources', () => {
     return { directory, resources, extensions }
   }
 
-  test('accepts exactly the manifest extension files and rejects missing, extra, and non-file entries', () => {
+  test('accepts exactly the manifest extension files and rejects missing, extra, and non-file entries', async () => {
     const exact = createFixture()
     const missing = createFixture()
     const extra = createFixture()
@@ -2525,7 +2525,10 @@ describe('packaged extension resources', () => {
       const publicExtensionsEntry = extraResourcesForMode(base, true)[0]
       expect(publicExtensionsEntry.filter).toEqual(['**/*', ...PRIVATE_ONLY_EXTENSION_FILENAMES.map((name) => `!${name}`)])
       expect(extraResourcesForMode(base, true)[1]).toEqual(base[1])
-      expect(() => assertPackagedExtensions(exact.resources, ['viz-fintech.js'])).not.toThrow()
+      const publicExact = createFixture()
+      rmSync(join(publicExact.extensions, 'viz-fintech.js'))
+      expect(() => assertPackagedExtensions(publicExact.resources, ['viz-fintech.js'])).not.toThrow()
+      rmSync(publicExact.directory, { recursive: true, force: true })
     } finally {
       for (const fixture of [exact, missing, extra, nonFile]) rmSync(fixture.directory, { recursive: true, force: true })
     }

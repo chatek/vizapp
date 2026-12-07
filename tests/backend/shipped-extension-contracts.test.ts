@@ -15,9 +15,9 @@ interface Fixture {
   registrations: Registration[]
 }
 
-type PrimeFixtureApi = Pick<ExtensionAPI, 'registerTool'> & CommandSurfaceApi & { sendUserMessage(message: string): unknown }
-type OmpFixtureApi = OmpExtensionApi & CommandSurfaceApi & { sendUserMessage(message: string): unknown }
-type PiFixtureApi = PiFastModeExtensionApi & Omit<OmpExtensionApi, 'typebox'> & { sendUserMessage(message: string): unknown }
+type PrimeFixtureApi = Pick<ExtensionAPI, 'registerTool'> & CommandSurfaceApi & { sendUserMessage(message: string): unknown; sendMessage(message: unknown, options?: unknown): unknown }
+type OmpFixtureApi = OmpExtensionApi & CommandSurfaceApi & { sendUserMessage(message: string): unknown; sendMessage(message: unknown, options?: unknown): unknown }
+type PiFixtureApi = PiFastModeExtensionApi & Omit<OmpExtensionApi, 'typebox'> & { sendUserMessage(message: string): unknown; sendMessage(message: unknown, options?: unknown): unknown }
 
 // Commands and events are part of both real hosts, so a fixture without them is
 // not the genuine surface. Prime's ExtensionAPI declares registerCommand/on
@@ -51,6 +51,7 @@ function primeHost(): Fixture {
     registerCommand: (name) => { registrations.push({ kind: 'command', name }) },
     on: (event) => { registrations.push({ kind: 'event', name: event }) },
     sendUserMessage: () => undefined,
+    sendMessage: () => undefined,
   }
   const api = new Proxy(target, {
     get(object, property, receiver) {
@@ -70,6 +71,7 @@ function ompHost(): Fixture {
   const target: OmpFixtureApi & { zod: ZodFixture } = {
     zod: zodFixture(),
     sendUserMessage: () => undefined,
+    sendMessage: () => undefined,
     typebox: {
       Type: {
         Object: schema('object'),
@@ -103,6 +105,7 @@ function piHost(): Fixture {
     registerCommand: (name: string) => { registrations.push({ kind: 'command', name }) },
     on: (event: string) => { registrations.push({ kind: 'event', name: event }) },
     sendUserMessage: () => undefined,
+    sendMessage: () => undefined,
   }
   const api = new Proxy(target, {
     get(object, property, receiver) {
@@ -146,10 +149,11 @@ const expectedRegistrations: Record<string, Registration[]> = {
     { kind: 'command', name: 'vclaw-fast-mode' },
     { kind: 'event', name: 'before_provider_request' },
   ],
-  // Measured from the vendored SDK 3.0.5 bundle (assets/extensions/vclaw-agent.js,
-  // shipped sha256 4cbddc94…): lifecycle events first, A2A tools next, then the
-  // vclaw/vchat + A2A slash commands. No typebox. Re-measured after the 3.0.5
-  // vendor bump; do not widen this surface without a new measurement.
+  // Measured from the vendored SDK 3.0.5-vizmaster.2 bundle
+  // (assets/extensions/vclaw-agent.js, shipped sha256 ed6c0bb4…): lifecycle
+  // events first, A2A tools next (vizmaster.2 adds a2a_kill), then the
+  // vclaw/vchat + A2A slash commands. No typebox. Re-measure on a vendor bump;
+  // do not widen this surface without a new measurement.
   'vclaw-agent.js': [
     { kind: 'event', name: 'session_start' },
     { kind: 'event', name: 'session_shutdown' },
@@ -159,7 +163,7 @@ const expectedRegistrations: Record<string, Registration[]> = {
     { kind: 'event', name: 'turn_end' },
     { kind: 'event', name: 'tool_execution_start' },
     { kind: 'event', name: 'tool_execution_end' },
-    ...['a2a_sync', 'a2a_inbox_check', 'a2a_ping', 'a2a_purge', 'a2a_registry', 'a2a_who', 'a2a_add', 'a2a_remove']
+    ...['a2a_sync', 'a2a_inbox_check', 'a2a_ping', 'a2a_kill', 'a2a_purge', 'a2a_registry', 'a2a_who', 'a2a_add', 'a2a_remove']
       .map((name) => ({ kind: 'tool' as const, name })),
     ...['vclaw', 'vchat-onboard', 'vchat-status', 'vchat-connect', 'vchat-claim-status', 'vchat-directory', 'vchat-family']
       .map((name) => ({ kind: 'command' as const, name })),
