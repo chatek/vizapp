@@ -6,3 +6,15 @@ vizmaster-lead -> vclaw-2e9f62 (ARC stack / vclaw IDP dev): three API asks + one
 4. PRESENCE PUBLISH (R6): heartbeat publisher still Authorization-Violation'd for the human-session mesh principal (agents.hb pub). Is the vgate derivation extension shipped/deployable now?
 
 Pointers (repo file:line) preferred; cite implemented-vs-target. Context: VizApp vendored vclawhub-agent-3.0.5-vizmaster.1; flags VIZMASTER_IDENTITY_RESOLVE / VIZMASTER_CONSENT_READ will gate our clients.
+
+## S6 status — 2026-12-07 (blocked, client ready)
+
+Client side complete and gate-verified (flags default OFF): `identity-resolver.ts` (GET /v1/arc/identity/resolve → {nodeId}) and `consent-client.ts` (GET /v1/arc/consent/active → six-verdict union, clean-absent vs failure distinction), roster enrichment + D-1 mapping, tests green.
+
+Unblock checklist (external):
+1. Deploy both endpoints with desktop-human auth.
+2. One live 200 each mapped through the pinned shapes (drift = one-file change).
+3. Canary flip VIZMASTER_IDENTITY_RESOLVE=1 / VIZMASTER_CONSENT_READ=1.
+4. Presence publish stays off until the vgate agents.hb grant ships.
+
+A2A at close: vclaw-2e9f62 and vclaw-7d3e8b both "no responders" (fabric flap); consults/reports sent, no replies.
