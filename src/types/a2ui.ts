@@ -12,6 +12,10 @@ export interface A2uiPersonCardInput {
   handle: string
   role?: string
   topics?: string
+  /** Presence freshness line (e.g. `last seen 2h`); omitted when unknown. */
+  presence?: string
+  /** Consent summary line (e.g. `allowed · edge verified`); omitted when unknown. */
+  consent?: string
 }
 export type A2uiSendPersonCardResult =
   | { ok: true; surfaceId: string; frameId: string }

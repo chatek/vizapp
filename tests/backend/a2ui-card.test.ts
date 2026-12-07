@@ -63,12 +63,17 @@ describe('buildPersonCardBatch', () => {
     const root = components.find((node) => node.id === 'root')
     expect(root).toBeDefined()
     expect(root?.component).toBe('Column')
-    expect(root?.children).toEqual(['person', 'callout'])
+    expect(root?.children).toEqual(['heading', 'person', 'callout'])
     const childIds = root?.children
     if (!Array.isArray(childIds)) throw new Error('root children missing')
     for (const childId of childIds as string[]) {
       expect(components.some((node) => node.id === childId)).toBe(true)
     }
+
+    const heading = components.find((node) => node.id === 'heading')
+    expect(heading).toBeDefined()
+    expect(heading?.component).toBe('Heading')
+    expect(heading?.text).toBe(`@${INPUT.handle}`)
 
     const person = components.find((node) => node.id === 'person')
     expect(person).toBeDefined()
@@ -96,11 +101,43 @@ describe('buildPersonCardBatch', () => {
 
   it('omits optional fields when absent', () => {
     const batch = buildPersonCardBatch({ roomId: 'r2', name: 'Bob', handle: 'personal/bob-h' })
-    const person = (batch.messages[1].updateComponents as Array<Record<string, unknown>>)
-      .find((node) => node.id === 'person')
+    const components = batch.messages[1].updateComponents as Array<Record<string, unknown>>
+    const person = components.find((node) => node.id === 'person')
     expect(person).toBeDefined()
     expect(Object.hasOwn(person ?? {}, 'role')).toBe(false)
     expect(Object.hasOwn(person ?? {}, 'topics')).toBe(false)
+    // Without provenance input the card keeps one honest callout and no provenance line.
+    expect(components.some((node) => node.id === 'provenance')).toBe(false)
+    const root = components.find((node) => node.id === 'root')
+    expect(root?.children).toEqual(['heading', 'person', 'callout'])
+  })
+
+  it('carries presence freshness and consent summary in one provenance callout', () => {
+    const batch = buildPersonCardBatch({
+      ...INPUT,
+      presence: 'last seen 2h',
+      consent: 'allowed · edge verified',
+    })
+    const components = batch.messages[1].updateComponents as Array<Record<string, unknown>>
+    const root = components.find((node) => node.id === 'root')
+    expect(root?.children).toEqual(['heading', 'person', 'provenance', 'callout'])
+
+    const provenance = components.find((node) => node.id === 'provenance')
+    expect(provenance).toBeDefined()
+    expect(provenance?.component).toBe('Callout')
+    const body = String(provenance?.body ?? '')
+    expect(body).toContain('presence: last seen 2h')
+    expect(body).toContain('consent: allowed · edge verified')
+    expect(body).toContain('freshness, not availability')
+
+    // Still one validated surface, pinned catalog, no data model, no actions.
+    const result = validateA2uiBatch(batch.messages)
+    expect(result.rejected).toEqual([])
+    expect(result.surfaces).toHaveLength(1)
+    expect(batch.messages[0].catalogId).toBe(A2UI_CATALOG_ID)
+    expect(batch.messages[0].sendDataModel).toBe(false)
+    for (const node of components) expect('action' in node).toBe(false)
+    expect(JSON.stringify(batch.messages)).not.toContain('"action"')
   })
 
   it('derives a deterministic, safe surface id from roomId and handle', () => {

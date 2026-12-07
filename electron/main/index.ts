@@ -660,10 +660,16 @@ export function extensionRuntimeEnvironment(
   const { PRIME_WORK_SCHEDULE_SKILL_PATH: _scheduleSkill, ...scheduleEnvironment } = scheduleBridgeEnvironment
   const browserEnvironment = browserEnabled ? browserBridgeEnvironment() : {}
   const { PRIME_WORK_BROWSER_SKILL_PATH: _browserSkill, ...runtimeBrowserEnvironment } = browserEnvironment
+  // App-level segment pin: only an explicit, non-empty VIZMASTER_SEGMENT is
+  // honoured. Product-scoped children never inherit the host's segment/creds
+  // (safeChildEnvironment strips every VCHAT_*/SYNADIA_* key), so this is the
+  // single deterministic source; absent, no segment is set at all.
+  const pinnedSegment = process.env.VIZMASTER_SEGMENT?.trim()
   return {
     ...scheduleEnvironment,
     ...runtimeBrowserEnvironment,
     ...extraEnvironment,
+    ...(pinnedSegment ? { VCLAW_SEGMENT: pinnedSegment, VCLAW_PROMPTS_SEGMENT: pinnedSegment } : {}),
     PRIME_WORK_SCHEDULE_EXTENSION_PATH: extensionPaths.schedule,
     PRIME_WORK_BROWSER_EXTENSION_PATH: browserEnabled ? extensionPaths.browser : undefined,
     PRIME_WORK_ASK_USER_EXTENSION_PATH: askUserEnabled ? extensionPaths.askUser : undefined,

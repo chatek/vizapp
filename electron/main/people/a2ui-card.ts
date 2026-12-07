@@ -92,6 +92,22 @@ export function buildPersonCardBatch(input: A2uiPersonCardInput): A2uiCardBatch 
     },
   }
 
+  // Provenance is display-only text; the service bounds it (256 chars), and the
+  // builder keeps it on one line so a hostile body cannot reshape the card.
+  const oneLine = (value: string): string => value.replace(/\s+/g, ' ').trim()
+  const provenance: string[] = []
+  if (input.presence !== undefined && oneLine(input.presence) !== '') {
+    provenance.push(`presence: ${oneLine(input.presence)}`)
+  }
+  if (input.consent !== undefined && oneLine(input.consent) !== '') {
+    provenance.push(`consent: ${oneLine(input.consent)}`)
+  }
+
+  const heading: Record<string, unknown> = {
+    id: 'heading',
+    component: 'Heading',
+    text: `@${oneLine(input.handle).replace(/^@/, '')}`,
+  }
   const person: Record<string, unknown> = {
     id: 'person',
     component: 'PersonCard',
@@ -107,12 +123,24 @@ export function buildPersonCardBatch(input: A2uiPersonCardInput): A2uiCardBatch 
     body: `${input.name} shared this card. It carries no actions — nothing here can mutate state.`,
     tone: 'info',
   }
+  const provenanceNode: Record<string, unknown> | null = provenance.length === 0
+    ? null
+    : {
+        id: 'provenance',
+        component: 'Callout',
+        title: 'Presence provenance',
+        body: `${provenance.join(' · ')} — freshness, not availability.`,
+        tone: 'info',
+      }
+  const children = ['heading', 'person', ...(provenanceNode === null ? [] : ['provenance']), 'callout']
   const updateComponents: A2uiWireMessage = {
     version: '1.0',
     surfaceId,
     updateComponents: [
-      { id: 'root', component: 'Column', children: ['person', 'callout'] },
+      { id: 'root', component: 'Column', children },
+      heading,
       person,
+      ...(provenanceNode === null ? [] : [provenanceNode]),
       callout,
     ],
   }

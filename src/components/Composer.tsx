@@ -2,6 +2,7 @@ import { ArrowUp, AtSign, ChevronDown, Clock3, Command, Edit3, Gauge, ImageIcon,
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type {
+  AvailableCommand,
   BrowserAnnotation,
   CheckoutAction,
   CheckoutCatalog,
@@ -29,6 +30,7 @@ import { appendAnnotationsToPrompt } from '@/lib/browser-annotations'
 import { appendCapabilityRouting } from '@/lib/capability-mentions'
 import { appendMiniappRoutingBlock, detectMiniappIntent } from '@/lib/miniapp-intent'
 import { appendTerminalContextToPrompt } from '@/lib/terminal-context'
+import { commandMenuItems } from '@/lib/available-commands'
 import { appendSessionRouting, findSessionMentions } from '@/lib/session-mentions'
 import { clearComposerDraft, readComposerDraft, saveComposerDraft, takeComposerDraft } from '@/lib/composer-draft'
 import { contextDialLabel } from '@/lib/format-cost'
@@ -107,6 +109,8 @@ interface ComposerProps {
   extensionWidgets?: ExtensionUiWidgetRequest[]
   /** Transient extension notices (`ctx.ui.notify`), the only /vclaw output channel in rpc mode. */
   extensionNotices?: ExtensionUiNotice[]
+  /** The active runtime's live slash-command catalog; absent keeps the static menu. */
+  availableCommands?: readonly AvailableCommand[] | null
   /** Stable per-workspace key; without it the composer keeps no draft of its own. */
   draftKey?: string
 }
@@ -203,6 +207,7 @@ export const Composer = memo(function Composer({
   onClearTerminalSelection = noop,
   extensionWidgets = EMPTY_WIDGETS,
   extensionNotices = EMPTY_NOTICES,
+  availableCommands,
   draftKey,
 }: ComposerProps) {
   const [value, setValue] = useState(() => (draftKey ? readComposerDraft(draftKey)?.text : undefined) ?? takeComposerDraft())
@@ -515,9 +520,12 @@ export const Composer = memo(function Composer({
 
   const mentionQuery = /(?:^|\s)@([^@\n]*)$/.exec(value)?.[1]?.toLocaleLowerCase().trim() ?? ''
 
+  // The live catalog replaces the static list whenever the runtime reported
+  // one; an absent or empty catalog keeps today's built-in menu.
+  const commandItems = commandMenuItems(availableCommands) ?? (harness === 'prime' ? primeCommands : commands)
   const suggestions: ComposerMenuRow[] =
     menu === 'command'
-      ? (harness === 'prime' ? primeCommands : commands)
+      ? commandItems
           .filter((item) => item.command.startsWith(value))
           .map((item) => ({
             key: item.command,

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { requestFailureMessage } from '@/app/workspace'
+import { isAgentCommandPrompt } from '@/lib/available-commands'
 import { clearComposerDraft } from '@/lib/composer-draft'
 import { errorMessage } from '@/lib/errors'
 import { HARNESS_AGENT_NAMES } from '@/lib/harness'
@@ -8,7 +9,7 @@ import { parseMcpAuthenticationCommand } from '@/lib/mcp-policy'
 import { parseSessionActionSnapshot, streamingBehaviorForIntent } from '@/lib/session-actions'
 import type { DEFAULT_SETTINGS } from '@/lib/data'
 import { type createSingleFlightAdmission, findProjectForSession, findRuntimeForWorkspace, newSessionProject, projectContainsPath, workspaceCwd } from '@/lib/workspace'
-import type { CapabilityMutationInput, ExtensionInstallInput, GitStatus, HarnessId, McpConnectionInput, McpStateInput, PrimeWorkApi, ProjectRecord, ProjectSortMode, PromptDeliveryIntent, PromptImage, ScheduleInput, SchedulePatch, SessionRecord, TranscriptMessage, WorkspaceView } from '@/types/api'
+import type { AvailableCommand, CapabilityMutationInput, ExtensionInstallInput, GitStatus, HarnessId, McpConnectionInput, McpStateInput, PrimeWorkApi, ProjectRecord, ProjectSortMode, PromptDeliveryIntent, PromptImage, ScheduleInput, SchedulePatch, SessionRecord, TranscriptMessage, WorkspaceView } from '@/types/api'
 import type { useAppSettings } from '@/hooks/useAppSettings'
 import type { usePanelLayout } from '@/hooks/usePanelLayout'
 import type { usePluginSkills } from '@/hooks/usePluginSkills'
@@ -18,6 +19,8 @@ import { mergeSessionCatalog } from '@/hooks/useBootstrap'
 
 export interface WorkspaceActionsDeps {
   bridge: PrimeWorkApi | null
+  /** The active runtime's live command catalog; absent/empty keeps plain-prompt behavior. */
+  availableCommands?: AvailableCommand[] | null
   initialized: boolean
   projects: ProjectRecord[]
   sessions: SessionRecord[]
@@ -310,10 +313,14 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
     intent: PromptDeliveryIntent = 'queue',
     queuedFlushPromptId?: string,
   ) => {
-    const { bridge, sessions, workspace, provider, settingsState, submissionAdmissionRef, demoTimerRef, setSessions, setSubmitting, setView, setToast, reportError } = getDeps()
+    const { bridge, sessions, workspace, provider, settingsState, submissionAdmissionRef, demoTimerRef, setSessions, setSubmitting, setView, setToast, reportError, availableCommands } = getDeps()
     const commandHarness = workspace.workspaceRef?.current?.project?.harness ?? settingsState.settings.activeHarness
     const compactCommand = parseCompactCommand(prompt)
     const mcpCommand = parseMcpCommand(prompt, commandHarness)
+    // An extension/skill/custom command is dispatched by the agent itself and
+    // answers `agentInvoked: false`; it must never become a local queued row or
+    // a steer, and it must not grow an optimistic streaming row.
+    const agentCommand = isAgentCommandPrompt(prompt, availableCommands)
     if (mcpCommand?.type === 'open' && images.length === 0) {
       setView('plugins')
       setToast('Manage MCP integrations in Capabilities.')
@@ -340,7 +347,7 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
     const completeQueuedFlush = () => {
       if (queuedFlushPromptId) workspace.removeQueuedPrompt(queuedFlushPromptId)
     }
-    if (ownsStreamingRuntime && currentRuntime && bridge) {
+    if (ownsStreamingRuntime && currentRuntime && bridge && !agentCommand) {
       if (compactCommand) {
         // Compacting mid-turn would abort the running turn, so it waits for the
         // idle flush like any queued prompt.
@@ -443,7 +450,7 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
             return
           }
         }
-        if ((intent === 'queue' || compactCommand) && images.length === 0 && (activeRuntime?.isStreaming || selectedSession?.status === 'running')) {
+        if (!agentCommand && (intent === 'queue' || compactCommand) && images.length === 0 && (activeRuntime?.isStreaming || selectedSession?.status === 'running')) {
           if (!queuedFlushPromptId) queuedPromptId = workspace.queuePrompt(prompt, compactCommand ? 'queue' : intent)
           if (compactCommand && intent === 'steer') setToast('Compaction will run when the current turn finishes.')
           return
@@ -492,7 +499,19 @@ export function createWorkspaceActions(getDeps: () => WorkspaceActionsDeps) {
           throw new Error(`${HARNESS_AGENT_NAMES[activeHarness]} returned a runtime for a different workspace or session.`)
         }
         workspace.attachRuntime(activeRuntime, generation)
-        if (compactCommand) {
+        if (agentCommand) {
+          // Delivered as a prompt even while the runtime streams (followUp
+          // behavior, never steer). The command's output arrives as extension
+          // notices, so no optimistic assistant row is appended.
+          appendUserMessage()
+          await bridge.agent.command(activeRuntime.runtimeId, {
+            type: 'prompt',
+            message: prompt,
+            streamingBehavior: 'followUp',
+            ...(images.length ? { images } : {}),
+          })
+          completeQueuedFlush()
+        } else if (compactCommand) {
           await bridge.agent.command(activeRuntime.runtimeId, {
             type: 'compact',
             ...(compactCommand.customInstructions ? { customInstructions: compactCommand.customInstructions } : {}),

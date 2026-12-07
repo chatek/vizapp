@@ -69,6 +69,8 @@ function validateInput(input: A2uiPersonCardInput): string | null {
   if (typeof input.handle !== 'string' || input.handle.length === 0 || input.handle.length > HANDLE_MAX_CHARS) return 'invalid_handle'
   if (input.role !== undefined && (typeof input.role !== 'string' || input.role.length > FIELD_MAX_CHARS)) return 'invalid_role'
   if (input.topics !== undefined && (typeof input.topics !== 'string' || input.topics.length > FIELD_MAX_CHARS)) return 'invalid_topics'
+  if (input.presence !== undefined && (typeof input.presence !== 'string' || input.presence.length > FIELD_MAX_CHARS)) return 'invalid_presence'
+  if (input.consent !== undefined && (typeof input.consent !== 'string' || input.consent.length > FIELD_MAX_CHARS)) return 'invalid_consent'
   return null
 }
 

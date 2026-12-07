@@ -158,6 +158,12 @@ export const OMP_RPC_ADAPTER: HarnessRpcAdapter = {
     }
     const computerUseSkillPath = input.environment.VCLAW_COMPUTER_USE_SKILL_PATH
     if (computerUseSkillPath && !unsafeArgValue(computerUseSkillPath)) args.push('--append-system-prompt', computerUseSkillPath)
+    // Explicit-only extension discovery: the fork's --no-extensions sets
+    // noExtensions (cli/args.ts:412-413) and injects the CLI --extension roots
+    // with mode "explicit-only" (main.ts:2043-2051; wiring at 2064-2068), so
+    // the injected app modules load while configured/installed discovery roots
+    // do not contribute sibling capabilities.
+    args.push('--no-extensions')
     // OMP has no --skill flag: app capabilities are injected as explicit,
     // self-contained extensions while normal OMP skills remain discovery-based.
     for (const injection of extensionInjections('omp')) {

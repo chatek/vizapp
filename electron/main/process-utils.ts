@@ -204,6 +204,19 @@ const OMP_STATE_REDIRECT_ENV_KEYS = [
   'OMP_GITHUB_CACHE_DB', 'OMP_COMMIT_CACHE_DB', 'OMP_JUDGMENT_CACHE_DB', 'OMP_AUTH_BROKER_SNAPSHOT_CACHE',
 ] as const
 
+/**
+ * Host-instance routing identity inherited from the launching shell/app. These
+ * are not profile state: a product-scoped child must not resolve the host's
+ * segment, VClaw home/creds, or Synadia fabric. The app pins its own segment
+ * explicitly in the runtime environment (index.ts extensionRuntimeEnvironment),
+ * so deleting these here cannot leave a product child without one.
+ */
+const HOST_ROUTING_ENV_KEYS = [
+  'VCHAT_SEGMENT', 'VCHAT_HOME', 'VCHAT_CREDS_DIR',
+  'SYNADIA_SEGMENT', 'SYNADIA_OWNER', 'SYNADIA_PI_AGENT_ID', 'SYNADIA_HOST_NS',
+  'SYNADIA_FABRIC', 'SYNADIA_SESSION', 'SYNADIA_LOCAL_NATS_URL', 'SYNADIA_LOCAL_NATS_TOKEN',
+] as const
+
 export function safeChildEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
   for (const key of [
@@ -219,6 +232,10 @@ export function safeChildEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.Proc
   if (ompStateDirectory() !== ompStateDirName('vclaw')) {
     env.PI_CONFIG_DIR = ompStateDirectory()
     for (const key of OMP_STATE_REDIRECT_ENV_KEYS) delete env[key]
+    // The generic profile keeps host env passthrough; a product-scoped child
+    // drops the host's VClaw/Synadia routing identity (VCLAW_SEGMENT itself is
+    // pinned by the app-level runtime environment, never inherited).
+    for (const key of HOST_ROUTING_ENV_KEYS) delete env[key]
   }
   // Product-scoped agent-sdk root: the sibling agent-sdk change roots its spool,
   // credentials, pears and identity under VCLAW_HOME when set, so the member

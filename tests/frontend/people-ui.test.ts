@@ -127,7 +127,11 @@ interface Mounted {
 
 const roots: HTMLElement[] = []
 
-function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
+function mount(
+  data: Fixture,
+  focus?: () => Promise<unknown>,
+  replay?: (path: string) => unknown
+): Mounted {
   const fetchJson = vi.fn(async (path: string) => {
     if (path === '/api/rooms') return { snapshot: data.rooms }
     if (path === '/api/roster') return { roster: data.roster }
@@ -142,6 +146,7 @@ function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
       return data.delegation
     }
     if (path === '/api/focus') return focus !== undefined ? focus() : {}
+    if (replay !== undefined && path.includes('/replay')) return replay(path)
     return {}
   })
   const openExternal = vi.fn()
@@ -154,8 +159,12 @@ function mount(data: Fixture, focus?: () => Promise<unknown>): Mounted {
   return { root, ui, fetchJson, openExternal }
 }
 
-async function render(data: Fixture, focus?: () => Promise<unknown>): Promise<Mounted> {
-  const mounted = mount(data, focus)
+async function render(
+  data: Fixture,
+  focus?: () => Promise<unknown>,
+  replay?: (path: string) => unknown
+): Promise<Mounted> {
+  const mounted = mount(data, focus, replay)
   await mounted.ui.refresh()
   return mounted
 }
@@ -305,6 +314,25 @@ describe('People & Rooms parity', () => {
     expect(root.querySelectorAll('.card')).toHaveLength(4)
   })
 
+  it('boots into ?room= by selecting that room and its stream', async () => {
+    window.history.replaceState(null, '', '/?room=salon-ai')
+    const { root } = await render(fixture())
+    const row = root.querySelector<HTMLElement>('.room-row.selected')
+    expect(row?.dataset.room).toBe('salon-ai')
+    expect(root.querySelector('.room-stream')?.getAttribute('aria-label')).toContain('#salon-ai')
+    expect(text(root.querySelector('.room-stream'))).toContain('@dana')
+    expect(text(root.querySelector('.room-stream'))).toContain('Anyone around?')
+  })
+
+  it('boots into ?peer= by selecting that peer and scoping the spool', async () => {
+    window.history.replaceState(null, '', '/?peer=ada')
+    const { root } = await render(fixture())
+    expect(peerRow(root, 'ada')?.classList.contains('selected')).toBe(true)
+    expect(text(root.querySelector('.scope-chip'))).toContain('from @ada')
+    expect(text(root.querySelector('.scope-count'))).toBe('2 of 4 shown')
+    expect(root.querySelectorAll('.card')).toHaveLength(2)
+  })
+
   it('focuses a room stream without re-scoping the spool', async () => {
     const { root } = await render(fixture())
     click(root.querySelector('[data-act="room"][data-room="salon-ai"]'))
@@ -312,6 +340,42 @@ describe('People & Rooms parity', () => {
     expect(text(root.querySelector('.room-stream'))).toContain('@dana')
     expect(text(root.querySelector('.room-stream'))).toContain('Anyone around?')
     expect(root.querySelectorAll('.card')).toHaveLength(4)
+  })
+
+  it('loads older lines from replay, prepends them and surfaces truncation', async () => {
+    const lines = Array.from({ length: 8 }, (_, i) =>
+      line(41 + i, 'vcc-viz', 'ada', `line ${41 + i}`, '2026-12-03T09:00:00.000Z')
+    )
+    const replayPaths: string[] = []
+    const older = [
+      line(39, 'vcc-viz', 'ada', 'older 39', '2026-12-03T08:58:00.000Z'),
+      line(40, 'vcc-viz', 'ada', 'older 40', '2026-12-03T08:59:00.000Z'),
+    ]
+    const { root } = await render(
+      fixture({ rooms: roomsSnapshot({ lines: { 'vcc-viz': lines, 'salon-ai': [] } }) }),
+      undefined,
+      (path) => {
+        replayPaths.push(path)
+        return { result: { roomId: 'vcc-viz', sinceSeq: 43, lines: older, truncated: true } }
+      }
+    )
+
+    // Default view stays the latest five lines and advertises more.
+    click(root.querySelector('[data-act="room"][data-room="vcc-viz"]'))
+    expect(text(root.querySelector('.room-stream'))).not.toContain('line 43')
+    const olderButton = () => root.querySelector<HTMLButtonElement>('[data-act="older"]')
+    expect(olderButton()).not.toBeNull()
+
+    click(olderButton())
+    await vi.waitFor(() => expect(replayPaths).toHaveLength(1))
+    expect(replayPaths[0]).toBe('/api/room/vcc-viz/replay?sinceSeq=43')
+    await vi.waitFor(() => expect(text(root.querySelector('.room-stream'))).toContain('older 40'))
+
+    const stream = text(root.querySelector('.room-stream'))
+    expect(stream).toContain('older 39')
+    expect(stream).toContain('line 48')
+    expect(text(root.querySelector('.room-truncated'))).toContain('truncated')
+    expect(root.querySelectorAll('.room-line')).toHaveLength(7)
   })
 
   it('addresses cards by seq with asserted senders, 2-line bodies, unread pill, left border and the new rule', async () => {
