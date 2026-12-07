@@ -4,7 +4,8 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync }
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { listPackage } from '@electron/asar'
+import { extractFile, listPackage } from '@electron/asar'
+import { builtinModules } from 'node:module'
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses'
 import {
   artifactArchitectures,
@@ -41,6 +42,178 @@ function findFiles(directory, predicate, found = []) {
     } else if (predicate(path, stat)) found.push(path)
   }
   return found
+}
+
+// ---------------------------------------------------------------------------
+// Packaged node_modules closure: every package inside app.asar must resolve
+// its own declared dependencies inside the same archive (nearest
+// node_modules ancestor first, then the top level), and every root
+// package.json dependency must be present at the top level at all.
+//
+// This is the gate for a measured failure class: electron-builder's
+// node_modules collector silently dropped packages on this checkout
+// (@sinclair/typebox shipped 2026-12-06 crashing the main process with
+// ERR_MODULE_NOT_FOUND; electron-updater's six runtime deps were missing from
+// the 2026-12-07 QA build, crashing app open the same way). verify-package
+// previously checked layout/fuses/sizes but never module resolution.
+// ---------------------------------------------------------------------------
+
+const PACKAGE_PREFIX = /\/?node_modules\/(@[^/]+\/[^/]+|[^@/]+)$/
+
+// Packages whose imports are lazily-evaluated provider/feature code that the
+// desktop product does not execute (pi-ai's alternative LLM providers, the
+// agent's tooling scripts, OpenTelemetry on those paths). They are genuinely
+// absent from the packaged tree — recorded here so the gates fail on REAL
+// missing modules instead of drowning in these. Revisit when a product
+// surface starts executing them.
+const LAZILY_IMPORTED = new Set(['@anthropic-ai/sdk', '@aws-sdk/client-bedrock-runtime', '@google/genai', '@mistralai/mistralai', '@opentelemetry/api', 'clang-format'])
+const LAZILY_IMPORTED_PREFIXES = ['@smithy/']
+
+function isLazilyImported(name) {
+  return LAZILY_IMPORTED.has(name) || LAZILY_IMPORTED_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
+// Deliberately absent via build.files (verified desktop harnesses never load
+// these paths); a bare import of them is dead code on this product.
+const DELIBERATELY_ABSENT = new Set(['@earendil-works/pi-tui', 'koffi'])
+
+/** Walks `prefix` up through nested node_modules, then the archive top level. */
+export function resolveInAsar(asarFiles, prefix, name) {
+  let dir = prefix
+  while (true) {
+    if (asarFiles.has(`${dir}/node_modules/${name}/package.json`)) return true
+    const next = dir.replace(PACKAGE_PREFIX, '')
+    if (next === dir || !next.includes('node_modules/')) break
+    dir = next
+  }
+  return asarFiles.has(`node_modules/${name}/package.json`)
+}
+
+export function assertPackagedModuleClosure(asarPath, rootDependencies) {
+  const asarFiles = new Set(listPackage(asarPath, { isPack: false }).map((entry) => entry.replace(/^\//, '')))
+  const packagePrefixes = new Set()
+  for (const file of asarFiles) {
+    const match = /^(.+)\/package\.json$/.exec(file)
+    if (match && match[1].includes('node_modules/')) packagePrefixes.add(match[1])
+  }
+
+  const missing = []
+  const optionalNames = new Set()
+  for (const [name] of Object.entries(rootDependencies ?? {})) {
+    if (!asarFiles.has(`node_modules/${name}/package.json`)) missing.push(`${name} (declared in package.json but absent from app.asar)`)
+  }
+  for (const prefix of packagePrefixes) {
+    let manifest = {}
+    try {
+      manifest = JSON.parse(extractFile(asarPath, `${prefix}/package.json`).toString('utf8'))
+    } catch {
+      continue // a package.json unreadable as JSON is asar-layout's domain, not resolution's
+    }
+    for (const dep of Object.keys(manifest.dependencies ?? {})) {
+      if (isLazilyImported(dep) || DELIBERATELY_ABSENT.has(dep)) continue
+      if (!resolveInAsar(asarFiles, prefix, dep)) missing.push(`${dep} (required by ${prefix})`)
+    }
+    for (const dep of Object.keys(manifest.optionalDependencies ?? {})) optionalNames.add(dep)
+  }
+  if (missing.length) {
+    throw new Error(
+      `app.asar node_modules closure is broken — ${missing.length} unresolvable module(s):\n  ${missing.sort().join('\n  ')}\nDeclare the missing packages as direct dependencies (electron-builder's collector drops transitive deps on this checkout) and rebuild.`,
+    )
+  }
+  return optionalNames
+}
+
+const SPECIFIER_PATTERNS = [
+  /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
+  /\brequire\.resolve\s*\(\s*["']([^"']+)["']\s*\)/g,
+  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+  /\bimport\s+[^"'();]*?from\s+["']([^"']+)["']/g,
+  /\bimport\s*["']([^"']+)["']/g,
+  /\bexport\s+[^"'();]*?from\s+["']([^"']+)["']/g,
+]
+
+const BUILTIN_SKIP = new Set(['electron', ...builtinModules])
+
+/** Package name for a bare specifier: scoped specifiers keep both segments. */
+export function packageNameOf(specifier) {
+  if (specifier.startsWith('@')) {
+    const [scope, name] = specifier.split('/')
+    return `${scope}/${name}`
+  }
+  return specifier.split('/')[0]
+}
+
+/** Bare (package) specifiers referenced by one JS source file. Builtins/relative/URL/#-imports excluded. */
+export function bareSpecifiers(source) {
+  const found = new Set()
+  for (const pattern of SPECIFIER_PATTERNS) {
+    pattern.lastIndex = 0
+    let match
+    while ((match = pattern.exec(source)) !== null) {
+      const specifier = match[1]
+      if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('#')) continue
+      if (specifier.startsWith('node:') || BUILTIN_SKIP.has(packageNameOf(specifier))) continue
+      if (/^(?:data|file|https?):/.test(specifier)) continue
+      found.add(packageNameOf(specifier))
+    }
+  }
+  return [...found]
+}
+
+function resolvesOnDisk(unpackedDirectory, prefix, name) {
+  if (!unpackedDirectory) return false
+  let dir = prefix
+  while (true) {
+    if (existsSync(join(unpackedDirectory, dir, 'node_modules', name))) return true
+    const next = dir.replace(PACKAGE_PREFIX, '')
+    if (next === dir || !next.includes('node_modules/')) break
+    dir = next
+  }
+  return existsSync(join(unpackedDirectory, 'node_modules', name))
+}
+
+/**
+ * Scans every packaged JS entry (out/**, node_modules/**) for bare specifiers
+ * and fails on any that resolves neither inside app.asar nor in
+ * app.asar.unpacked. This is the acceptance gate for the measured shipping
+ * failure class — @sinclair/typebox (2026-12-06, fatal at startup) and
+ * electron-updater's six runtime deps (2026-12-07, fatal at app open) both
+ * passed every previous layout/fuse/size check while unable to load.
+ */
+export function assertPackagedBareSpecifiers(asarPath, unpackedDirectory, optionalNames = new Set()) {
+  const asarFiles = new Set(listPackage(asarPath, { isPack: false }).map((entry) => entry.replace(/^\//, '')))
+  const sources = [...asarFiles].filter((file) => /\.(?:js|cjs|mjs)$/.test(file) && (file.startsWith('out/') || file.includes('/node_modules/')))
+  const unresolved = new Map()
+  const optionalMissing = new Set()
+  for (const file of sources) {
+    let code
+    try {
+      code = extractFile(asarPath, file).toString('utf8')
+    } catch {
+      continue
+    }
+    for (const specifier of bareSpecifiers(code)) {
+      const name = packageNameOf(specifier)
+      if (isLazilyImported(name)) continue
+      if (asarFiles.has(`node_modules/${name}/package.json`)) continue
+      if (DELIBERATELY_ABSENT.has(name)) continue
+      if (resolvesOnDisk(unpackedDirectory, file, name)) continue
+      if (optionalNames.has(name)) {
+        optionalMissing.add(name)
+        continue
+      }
+      if (!unresolved.has(name)) unresolved.set(name, file)
+    }
+  }
+  if (unresolved.size) {
+    const optionalNote = optionalMissing.size ? `\n  (optional-dep packages also absent, tolerated: ${[...optionalMissing].sort().join(', ')})` : ''
+    throw new Error(
+      `app.asar has unresolved bare imports — ${unresolved.size} package(s) absent from asar and app.asar.unpacked:\n  ${[...unresolved.entries()]
+        .map(([name, file]) => `${name} (first seen: ${file})`)
+        .sort()
+        .join('\n  ')}${optionalNote}\nDeclare the missing packages as direct dependencies and rebuild.`,
+    )
+  }
 }
 
 function findSingleApp(directory, label) {
@@ -184,12 +357,17 @@ export async function verifyPackage({ mode, releaseDirectory = resolve('release'
   const artifacts = requireReleaseArtifacts(artifactFiles)
   assertRequestedArchitecture(artifacts, arch)
 
-  assertPackagedProductProfile(join(findSingleApp(releaseDirectory, 'release'), 'Contents', 'Resources'), basename(artifacts.dmg))
+  const appPath = findSingleApp(releaseDirectory, 'release')
+  const resourcesDirectory = join(appPath, 'Contents', 'Resources')
+  assertPackagedProductProfile(resourcesDirectory, basename(artifacts.dmg))
+
+  const packageJson = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
+  const optionalNames = assertPackagedModuleClosure(join(resourcesDirectory, 'app.asar'), packageJson.dependencies)
+  assertPackagedBareSpecifiers(join(resourcesDirectory, 'app.asar'), join(resourcesDirectory, 'app.asar.unpacked'), optionalNames)
 
   const dmgMetrics = await verifyDmg(artifacts.dmg, { mode, expectedTeam }, artifacts)
   const zipMetrics = await verifyZip(artifacts.zip, { mode, expectedTeam }, artifacts)
 
-  const packageJson = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
   console.log(
     `Verified ${mode} DMG and ZIP for VClaw ${packageJson.version}: archive integrity, contained application, exact native unpack allowlist and architectures, Electron fuses, and package size budgets (DMG payload: ${describeSizeMetrics(dmgMetrics)}; ZIP payload: ${describeSizeMetrics(zipMetrics)})${mode === 'public' ? ', signatures, microphone entitlements, notarization staples, and Gatekeeper' : ''}.`,
   )

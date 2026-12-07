@@ -2747,6 +2747,48 @@ describe('coverage inventory', () => {
   })
 })
 
+describe('packaged module closure gate', () => {
+  // Pure helpers from verify-package.mjs; the asar-reading wrappers stay thin.
+  test('packageNameOf maps bare specifiers to package names', async () => {
+    const { packageNameOf } = await import('../scripts/release/verify-package.mjs')
+    expect(packageNameOf('fs-extra')).toBe('fs-extra')
+    expect(packageNameOf('fs-extra/lib/copy')).toBe('fs-extra')
+    expect(packageNameOf('@sinclair/typebox')).toBe('@sinclair/typebox')
+    expect(packageNameOf('@sinclair/typebox/value')).toBe('@sinclair/typebox')
+  })
+
+  test('bareSpecifiers extracts package imports and skips builtins and relatives', async () => {
+    const { bareSpecifiers } = await import('../scripts/release/verify-package.mjs')
+    const code = [
+      "const fs = require('node:fs')",
+      "const updater = require('electron-updater')",
+      "import { Type } from '@sinclair/typebox'",
+      "import 'side-effect-only'",
+      "await import('./relative.js')",
+      "const x = require.resolve('@scope/pkg/sub')",
+      "export { helper } from './helper.js'",
+      "const builtin = require('path')",
+      "import url from 'file:./fixture.wasm'",
+    ].join('\n')
+    expect(bareSpecifiers(code).sort()).toEqual(['@scope/pkg', '@sinclair/typebox', 'electron-updater', 'side-effect-only'])
+  })
+
+  test('resolveInAsar walks the nearest node_modules ancestor before the top level', async () => {
+    const { resolveInAsar } = await import('../scripts/release/verify-package.mjs')
+    const files = new Set([
+      'node_modules/@vizmaster/vizshow-contract/package.json',
+      'node_modules/@earendil-works/pi-ai/node_modules/@anthropic-ai/sdk/package.json',
+      'node_modules/electron-updater/package.json',
+    ])
+    const nested = 'node_modules/@earendil-works/pi-ai'
+    expect(resolveInAsar(files, nested, '@anthropic-ai/sdk')).toBe(true)
+    // prime-agent-ai is NOT an ancestor of pi-ai: it must not see pi-ai's nested copy.
+    expect(resolveInAsar(files, 'node_modules/prime-agent-ai', '@anthropic-ai/sdk')).toBe(false)
+    expect(resolveInAsar(files, 'node_modules/electron-updater', 'fs-extra')).toBe(false)
+    expect(resolveInAsar(files, 'node_modules/electron-updater', 'electron-updater-self')).toBe(false)
+  })
+})
+
 describe('packaged smoke helpers', () => {
   test('launch commands wrap Linux headless launches in Xvfb and pass others through', () => {
     expect(launchCommand('/opt/app/vizmaster', ['--flag'], { platform: 'linux', display: undefined })).toEqual({
