@@ -21850,23 +21850,52 @@ var import_transport_node = __toESM(require_transport_node(), 1);
 import { readFileSync as readFileSync4 } from "node:fs";
 import { join as join4 } from "node:path";
 var DEFAULT_SITE_NATS_URL = "nats://127.0.0.1:14222";
-function configuredSiteNatsUrl() {
-  return process.env.SYNADIA_LOCAL_NATS_URL?.trim() || void 0;
+function isLoopbackNatsUrl2(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "nats:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  return host === "127.0.0.1" || host === "::1" || host === "localhost";
 }
-var SITE_NATS_URL = configuredSiteNatsUrl() ?? DEFAULT_SITE_NATS_URL;
+function configuredFabricSiteUrl() {
+  const bare2 = process.env.NATS_URL?.trim();
+  if (bare2 && isLoopbackNatsUrl2(bare2)) return bare2;
+  let cfg;
+  try {
+    cfg = loadConfig();
+  } catch {
+    return void 0;
+  }
+  const source = cfg.sources["fabric.server"];
+  if (source !== "env" && source !== "yaml" && source !== "flag") return void 0;
+  const raw = cfg.fabric.server?.trim();
+  return raw && isLoopbackNatsUrl2(raw) ? raw : void 0;
+}
+function configuredSiteNatsUrl() {
+  return process.env.SYNADIA_LOCAL_NATS_URL?.trim() || configuredFabricSiteUrl();
+}
+function siteNatsUrl() {
+  return configuredSiteNatsUrl() ?? DEFAULT_SITE_NATS_URL;
+}
+function piA2aConfigDir() {
+  return process.env.PI_A2A_CONFIG_DIR?.trim() || piA2aDir();
+}
 function siteToken() {
   const env2 = process.env.SYNADIA_LOCAL_NATS_TOKEN?.trim();
   if (env2) return env2;
-  const base = process.env.XDG_CONFIG_HOME || join4(process.env.HOME || "~", ".config");
   try {
-    return readFileSync4(join4(base, "pi-a2a", "server.seed"), "utf8").trim() || void 0;
+    return readFileSync4(join4(piA2aConfigDir(), "server.seed"), "utf8").trim() || void 0;
   } catch {
     return void 0;
   }
 }
 async function openSiteFabric() {
   const token = siteToken();
-  return (0, import_transport_node.connect)({ servers: [SITE_NATS_URL], ...token ? { token } : {} });
+  return (0, import_transport_node.connect)({ servers: [siteNatsUrl()], ...token ? { token } : {} });
 }
 var ROOM_WILDCARD_OR_SPACE = /[*>\s]/;
 var ROOM_SEGMENT_MAX = 64;
@@ -22272,9 +22301,9 @@ async function readCloud() {
 }
 function readSite() {
   const p = SITE_CONF();
-  const envUrl = configuredSiteNatsUrl();
-  if (envUrl) {
-    return { configPath: p, present: true, tokenPresent: siteToken() !== void 0, url: envUrl };
+  const resolvedUrl = configuredSiteNatsUrl();
+  if (resolvedUrl) {
+    return { configPath: p, present: true, tokenPresent: siteToken() !== void 0, url: resolvedUrl };
   }
   const st = safeStat(p);
   let tokenPresent = false;
@@ -23500,7 +23529,7 @@ var ARC_CONTRACT_VERSION = 1;
 // src/version.ts
 import { readFileSync as readFileSync8 } from "node:fs";
 function sdkVersion() {
-  const stamped = "3.1.2";
+  const stamped = "3.1.4";
   if (stamped) return stamped;
   try {
     const pkg = JSON.parse(
@@ -30841,8 +30870,23 @@ var A2aRequestPayload = Type.Object({
     nkey: Type.String(),
     name: Type.Optional(Type.String()),
     /** Phase 1: the sender's SESSION id (was not carried at all). */
-    sessionId: Type.Optional(Type.String())
+    sessionId: Type.Optional(Type.String()),
+    /**
+     * Steward/owner of the sender (V2 signed envelopes). Written alongside
+     * `a2a.fromOwner`; reads fall back to the a2a block when absent.
+     */
+    owner: Type.Optional(Type.String())
   }),
+  /**
+   * Signed recipient — a U-form nkey. Part of the canonical bytes, so an
+   * addressee swapped after signing fails verification. Optional on the
+   * schema for pre-signature (v8) decoders; a signed frame always carries it.
+   */
+  to: Type.Optional(Type.String()),
+  /** base64url Ed25519 signature over the canonical envelope (annotations excluded). */
+  sig: Type.Optional(Type.String()),
+  /** The only accepted signature algorithm annotation. */
+  sigAlg: Type.Optional(Type.Literal("ed25519-nkey-v1")),
   attachments: Type.Optional(Type.Array(Type.Object({ filename: Type.String(), content: Type.String() }))),
   a2a: Type.Optional(Type.Object({
     intent: Type.Union([
@@ -31752,11 +31796,6 @@ function subA2A(nc, identity, handler, seen) {
             type: "a2a_response",
             // Echo the request id when known (correlation convention).
             id: req.id || replyId.messageId,
-            // F3a: EVERY auto-response names the RESPONDER — from.nkey is the
-            // identity this subscription was constructed with, never the
-            // request's claimed sender. The frame stays unsigned (no
-            // sig/sigAlg): a requester binds from.nkey to the target nkey it
-            // addressed and discards a mismatch.
             from: { nkey: identity.nkey, name: identity.nonce, sessionId: identity.nonce },
             text: `received (auto-reply from ${identity.nonce})`,
             conversationId: conversation.conversationId,
@@ -32082,12 +32121,17 @@ function resolveLocalToken(cfg, configDir) {
   const envName = cfg.fabric["token-env"];
   const fromEnv = envName ? process.env[envName]?.trim() : void 0;
   if (fromEnv) return { token: fromEnv, path: `${envName} (env)` };
+  const source = cfg.sources["fabric.token-file"];
+  const explicit = source === "yaml" || source === "env" || source === "flag";
   const file = cfg.fabric["token-file"];
-  if (file) {
+  if (explicit && file) {
     const fromFile = readTokenFile(file);
     if (fromFile) return { token: fromFile, path: expandHomePath(file) };
   }
-  return { token: readLocalToken(configDir), path: file ? expandHomePath(file) : join8(configDir, "server.seed") };
+  return {
+    token: readLocalToken(configDir),
+    path: explicit && file ? expandHomePath(file) : join8(configDir, "server.seed")
+  };
 }
 async function openFabric() {
   const creds = await loadCredentials();
@@ -32097,19 +32141,24 @@ async function openFabric() {
   const cfg = loadConfig();
   const vgate = resolvedVgateUrl();
   const server = resolvedFabricServer();
-  if (resolvedIdentityMode() === "local-token" || isLocalPlaneUrl(server)) {
-    const configBase = process.env.XDG_CONFIG_HOME?.trim() || join8(homedir3(), ".config");
-    const configDir = process.env.PI_A2A_CONFIG_DIR?.trim() || join8(configBase, "pi-a2a");
+  const localPlane = isLocalPlaneUrl(server);
+  if (resolvedIdentityMode() === "local-token" || localPlane) {
+    const configDir = piA2aConfigDir();
     const { token, path: path4 } = resolveLocalToken(cfg, configDir);
-    if (!token) {
+    const testNoAuth = localPlane && process.env.VCLAW_TEST_LOCAL_NO_AUTH === "1";
+    if (!token && !testNoAuth) {
       throw new VclawError(
         4,
-        `local plane: no server token at ${path4} \u2014 is the pi-a2a local NATS server set up?`
+        `local plane: no server token at ${path4} (server ${redactUrl(server)}) \u2014 is the pi-a2a local NATS server set up?`
       );
     }
     let nc2;
     try {
-      nc2 = await (0, import_transport_node4.connect)({ servers: server, token, name: "vclaw-fabric-local" });
+      nc2 = await (0, import_transport_node4.connect)({
+        servers: server,
+        ...token ? { token } : {},
+        name: "vclaw-fabric-local"
+      });
     } catch (e) {
       throw new VclawError(
         3,
@@ -33492,9 +33541,6 @@ async function openRosterBucket(nc, deps = {}) {
 // src/net/roster-identity.ts
 var decoder3 = new TextDecoder();
 var NKEY_PATTERN = /^U[A-Z2-7]{55}$/;
-function rosterSegment(value) {
-  return value.replace(/[.*>\s]/g, "_");
-}
 function isNkey(value) {
   return typeof value === "string" && NKEY_PATTERN.test(value);
 }
@@ -33512,15 +33558,22 @@ async function openRosterKv(nc, deps = {}) {
   const backing = bucket;
   return {
     get: async (key) => {
-      const entry = typeof backing.get === "function" ? await backing.get(key) : null;
-      if (entry === null) return null;
-      return entry.value && entry.value.length > 0 ? { value: entry.value } : null;
+      try {
+        const entry = typeof backing.get === "function" ? await backing.get(key) : null;
+        return entry && entry.value && entry.value.length > 0 ? { value: entry.value } : null;
+      } catch {
+        return null;
+      }
     },
     keys: async (filter) => {
-      const iterable = await backing.keys(filter);
-      const keys = [];
-      for await (const key of iterable) keys.push(key);
-      return keys;
+      try {
+        const iterable = await backing.keys(filter);
+        const keys = [];
+        for await (const key of iterable) keys.push(key);
+        return keys;
+      } catch {
+        return [];
+      }
     }
   };
 }
@@ -33585,7 +33638,12 @@ async function listRosterRows(kv3, options = {}) {
       }
       const classified = classifyRowKey(key);
       if (classified === null) continue;
-      const entry = await kv3.get(key);
+      let entry;
+      try {
+        entry = await kv3.get(key);
+      } catch {
+        continue;
+      }
       if (entry === null || entry.value.length === 0) continue;
       const row = parseRow(entry.value);
       if (row === void 0) continue;
@@ -33598,42 +33656,17 @@ async function listRosterRows(kv3, options = {}) {
   }
   return { rows: sortRows(rows2), truncated: false };
 }
-var DEFAULT_CANDIDATE_SCAN_MAX_KEYS = 5e5;
-var DEFAULT_CANDIDATE_SCAN_DEADLINE_MS = 1e4;
-async function resolveRosterNkeyAny(kv3, owner, name, options = {}) {
+async function resolveRosterNkeyAny(kv3, owner, name) {
   if (!owner || !name) return null;
-  const maxKeys = scanBound(options.maxKeys, DEFAULT_CANDIDATE_SCAN_MAX_KEYS);
-  const deadline = Date.now() + scanBound(options.deadlineMs, DEFAULT_CANDIDATE_SCAN_DEADLINE_MS);
-  let keys;
-  try {
-    keys = await kv3.keys();
-  } catch {
-    return null;
-  }
+  const { rows: rows2, truncated } = await listRosterRows(kv3);
+  if (truncated) return null;
   const nkeys7 = /* @__PURE__ */ new Set();
-  let examined = 0;
-  try {
-    for await (const key of keys) {
-      if (examined >= maxKeys || Date.now() >= deadline) return null;
-      examined += 1;
-      const classified = classifyRowKey(key);
-      if (classified === null) continue;
-      const { coordinates } = classified;
-      if (coordinates.owner !== owner || coordinates.name !== name) continue;
-      const entry = await kv3.get(key);
-      if (entry === null || entry.value.length === 0) continue;
-      const row = parseRow(entry.value);
-      if (row === void 0) continue;
-      const nkey = nkeyFromRosterRow(row);
-      if (nkey === null) continue;
-      nkeys7.add(nkey);
-      if (nkeys7.size > 1) return null;
-    }
-  } catch {
-    return null;
+  for (const row of rows2) {
+    if (row.owner === owner && row.name === name) nkeys7.add(row.nkey);
   }
   if (nkeys7.size !== 1) return null;
-  return [...nkeys7][0] ?? null;
+  const only = [...nkeys7][0];
+  return only ?? null;
 }
 async function resolveSelfPeer(nc, nkey, deps = {}) {
   if (!isNkey(nkey)) return null;
@@ -36999,9 +37032,10 @@ function humanIdentity(session) {
   return { owner, name: `${sanitizeHumanNamePart(localPart)}-h` };
 }
 async function openRoomClient(rooms = []) {
+  const siteUrl = siteNatsUrl();
   const store = await loadHumanStore();
   if (!store?.session) {
-    if (!isLoopbackSiteUrl(SITE_NATS_URL)) {
+    if (!isLoopbackSiteUrl(siteUrl)) {
       throw refusalError("human-session-required", "no human session \u2014 run /vclaw signin (the H door speaks as the D7 human pair)");
     }
     const token2 = siteToken();
@@ -37012,7 +37046,7 @@ async function openRoomClient(rooms = []) {
       owner: process.env.SYNADIA_OWNER?.trim() || process.env.USER || "local",
       name: process.env.SYNADIA_PI_AGENT_ID?.trim() || "vclaw"
     };
-    return openRoomWire(rooms, identity2, { token: token2 }, "bootstrap-site-token");
+    return openRoomWire(rooms, siteUrl, identity2, { token: token2 }, "bootstrap-site-token");
   }
   let session = store.session;
   try {
@@ -37027,7 +37061,7 @@ async function openRoomClient(rooms = []) {
     }
   }
   const jwt = session.natsJwt?.trim();
-  const localSite = isLoopbackSiteUrl(SITE_NATS_URL);
+  const localSite = isLoopbackSiteUrl(siteUrl);
   const token = localSite || !jwt ? siteToken() : void 0;
   if (!jwt && !token) {
     throw refusalError("human-session-required", "the session carries no NATS credential \u2014 run /vclaw signin");
@@ -37036,14 +37070,14 @@ async function openRoomClient(rooms = []) {
   const useJwt = !!jwt && !localSiteToken;
   const identity = humanIdentity(session);
   const credentials = useJwt ? { jwt, nkeySeed: store.device.seed } : { token: localSiteToken ?? token };
-  return openRoomWire(rooms, identity, credentials, useJwt ? "human-session-jwt" : "bootstrap-site-token");
+  return openRoomWire(rooms, siteUrl, identity, credentials, useJwt ? "human-session-jwt" : "bootstrap-site-token");
 }
-async function openRoomWire(rooms, identity, credentials, credentialSource) {
+async function openRoomWire(rooms, siteUrl, identity, credentials, credentialSource) {
   const roles = loadMintedRoles();
   const client = createArcClient({
     identity,
     credentials,
-    url: SITE_NATS_URL,
+    url: siteUrl,
     membership: {
       ns: process.env.SYNADIA_HOST_NS?.trim() || "omp",
       fabric: process.env.SYNADIA_FABRIC?.trim() || "local"
@@ -37952,9 +37986,6 @@ async function historyVerb(ctx) {
   }
 }
 
-// src/vclaw/verbs/dm.ts
-import { randomUUID as randomUUID6 } from "node:crypto";
-
 // src/vclaw/verbs/chain.ts
 var import_kv5 = __toESM(require_mod5(), 1);
 import { randomUUID as randomUUID5 } from "node:crypto";
@@ -38152,14 +38183,14 @@ ${USAGE}`);
     return { agent: entry.agent.trim(), task: entry.task };
   });
 }
-function rosterSegment2(value) {
+function rosterSegment(value) {
   return value.replace(/[.*>\s]/g, "_");
 }
 var NO_ROSTER_ROW2 = "no A2A_ROSTER row for this nkey \u2014 enroll/claim first";
 function rosterRowKey(owner, name, env2 = process.env) {
   const ns = env2.SYNADIA_HOST_NS?.trim() || "omp";
   const fabric = env2.SYNADIA_FABRIC?.trim() || "local";
-  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.${rosterSegment2(owner)}.${rosterSegment2(name)}`;
+  return `roster.${rosterSegment(ns)}.${rosterSegment(fabric)}.${rosterSegment(owner)}.${rosterSegment(name)}`;
 }
 function nkeyFromRosterRow2(row) {
   if (row === null || typeof row !== "object" || Array.isArray(row)) return void 0;
@@ -38190,7 +38221,7 @@ async function resolveRosterNkey(kv3, owner, name) {
   }
   return nkeyFromRosterRow2(row) ?? null;
 }
-async function waitForReply(sub, expectedPeerNkey, timeoutMs) {
+async function waitForReply(sub, timeoutMs) {
   const iter = sub[Symbol.asyncIterator]();
   let timer;
   const deadline = new Promise((resolve3) => {
@@ -38199,29 +38230,26 @@ async function waitForReply(sub, expectedPeerNkey, timeoutMs) {
   try {
     return await Promise.race([
       (async () => {
-        for (; ; ) {
-          const next = await iter.next();
-          if (next.done) return null;
-          const raw = new TextDecoder().decode(next.value.data);
-          try {
-            const parsed = JSON.parse(raw);
-            if (parsed?.type === "a2a_response" && typeof parsed.text === "string" && parsed.from?.nkey === expectedPeerNkey) {
-              return parsed.text;
-            }
-          } catch {
+        const next = await iter.next();
+        if (next.done) return null;
+        const raw = new TextDecoder().decode(next.value.data);
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed?.type === "a2a_response" && typeof parsed.text === "string") {
+            return parsed.text;
           }
+        } catch {
         }
+        return raw;
       })(),
       deadline
     ]);
   } finally {
     clearTimeout(timer);
     try {
-      sub.unsubscribe();
+      await iter.return?.(void 0);
     } catch {
     }
-    void iter.return?.(void 0)?.catch(() => {
-    });
   }
 }
 var sendAndWait = async (session, self2, targetNkey, text, timeoutMs) => {
@@ -38243,7 +38271,7 @@ var sendAndWait = async (session, self2, targetNkey, text, timeoutMs) => {
     throw e;
   }
   try {
-    const reply = await waitForReply(sub, targetNkey, timeoutMs);
+    const reply = await waitForReply(sub, timeoutMs);
     if (reply === null) {
       return { error: `timeout after ${Math.round(timeoutMs / 1e3)}s` };
     }
@@ -38376,22 +38404,18 @@ function parseTimeoutSeconds2(flag) {
   }
   return n;
 }
-function decodeReply(data, expectedPeerNkey) {
+function decodeReply(data) {
   const raw = new TextDecoder().decode(data);
-  let value;
   try {
-    value = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.type === "a2a_response" && typeof parsed.text === "string") {
+      return { text: parsed.text, envelope: parsed };
+    }
   } catch {
-    return null;
   }
-  if (value === null || typeof value !== "object") return null;
-  const parsed = value;
-  if (parsed.type === "a2a_response" && typeof parsed.text === "string" && parsed.from?.nkey === expectedPeerNkey) {
-    return { text: parsed.text, envelope: parsed };
-  }
-  return null;
+  return { text: raw, envelope: null };
 }
-async function waitForReply2(sub, expectedPeerNkey, timeoutMs) {
+async function waitForReply2(sub, timeoutMs) {
   const iter = sub[Symbol.asyncIterator]();
   let timer;
   const deadline = new Promise((resolve3) => {
@@ -38403,8 +38427,7 @@ async function waitForReply2(sub, expectedPeerNkey, timeoutMs) {
         for (; ; ) {
           const next = await iter.next();
           if (next.done) return null;
-          const decoded = decodeReply(next.value.data, expectedPeerNkey);
-          if (decoded !== null) return decoded;
+          return decodeReply(next.value.data);
         }
       })(),
       deadline
@@ -38459,7 +38482,7 @@ ${USAGE2}`, exit: 2 };
       };
     }
     const subject = a2aTargetSubject(target);
-    const replySubject = `${a2aSubjectV2(f.self)}.reply.${randomUUID6()}`;
+    const replySubject = `${a2aSubjectV2(f.self)}.reply`;
     let sub;
     let envelope;
     try {
@@ -38496,7 +38519,7 @@ ${USAGE2}`, exit: 2 };
     const replySub = sub;
     let reply;
     try {
-      reply = await waitForReply2(replySub, target, timeoutSeconds * 1e3);
+      reply = await waitForReply2(replySub, timeoutSeconds * 1e3);
     } catch (e) {
       throw classifyFabricError(e);
     } finally {
@@ -38531,7 +38554,7 @@ ${USAGE2}`, exit: 2 };
         delivery: "at-most-once",
         waited: true,
         reply: reply.text,
-        replyEnvelope: reply.envelope
+        ...reply.envelope ? { replyEnvelope: reply.envelope } : {}
       },
       text: reply.text,
       exit: 0
@@ -38840,17 +38863,17 @@ ${USAGE3}`, exit: 2 };
 }
 
 // src/vclaw/verbs/buddy.ts
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 
 // src/net/buddy.ts
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 var encoder3 = new TextEncoder();
 var decoder4 = new TextDecoder();
 function publish(nc, subject, msg) {
   nc.publish(subject, encoder3.encode(JSON.stringify(msg)));
   return msg;
 }
-function publishBuddyRequest(nc, target, from, conversationId = randomUUID7()) {
+function publishBuddyRequest(nc, target, from, conversationId = randomUUID6()) {
   const msg = {
     type: "buddy_request",
     conversationId,
@@ -38861,7 +38884,7 @@ function publishBuddyRequest(nc, target, from, conversationId = randomUUID7()) {
   };
   return publish(nc, buddyRequestSubject(target.owner, target.name, target.particle), msg);
 }
-function publishBuddyAccept(nc, target, from, conversationId = randomUUID7()) {
+function publishBuddyAccept(nc, target, from, conversationId = randomUUID6()) {
   const msg = {
     type: "buddy_accept",
     conversationId,
@@ -38872,7 +38895,7 @@ function publishBuddyAccept(nc, target, from, conversationId = randomUUID7()) {
   };
   return publish(nc, buddyAcceptSubject(target.owner, target.name, target.particle), msg);
 }
-function publishBuddyReject(nc, target, from, conversationId = randomUUID7()) {
+function publishBuddyReject(nc, target, from, conversationId = randomUUID6()) {
   const msg = {
     type: "buddy_reject",
     conversationId,
@@ -38971,7 +38994,7 @@ function parseConversationId(flag, action) {
     if (action !== "request") {
       throw usageError("buddy: --conv <conversation-id> is required with --accept/--reject");
     }
-    return randomUUID8();
+    return randomUUID7();
   }
   const conversationId = typeof flag === "string" ? flag.trim() : "";
   if (conversationId.length === 0) {
@@ -40648,7 +40671,7 @@ ${state}`;
 // src/agent/runtime.ts
 var import_nats_core8 = __toESM(require_mod4(), 1);
 var import_transport_node6 = __toESM(require_transport_node(), 1);
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 
 // src/net/capabilities.ts
 var import_kv6 = __toESM(require_mod5(), 1);
@@ -40735,7 +40758,7 @@ function sessionNonce() {
     configured = void 0;
   }
   const explicit = env("SESSION_NONCE") || configured || process.env.SYNADIA_SESSION?.trim();
-  const nonce = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID9().replaceAll("-", "").slice(0, 6);
+  const nonce = explicit || deriveSessionNonce(process.env.PI_SESSION_ID) || randomUUID8().replaceAll("-", "").slice(0, 6);
   sessionNonceCache = nonce;
   publishSessionNonce(nonce);
   return nonce;
@@ -41133,14 +41156,14 @@ var V1_ROSTER_KV_OPEN_TIMEOUT_MS = 600;
 var V1_ROSTER_KV_OPEN_ATTEMPTS = 3;
 var V1_ROSTER_KV_OPEN_RETRY_DELAY_MS = 300;
 var V1_ROSTER_KV_OPEN_BUDGET_MS = V1_ROSTER_KV_OPEN_ATTEMPTS * V1_ROSTER_KV_OPEN_TIMEOUT_MS + (V1_ROSTER_KV_OPEN_ATTEMPTS - 1) * V1_ROSTER_KV_OPEN_RETRY_DELAY_MS;
-function rosterSegment3(value) {
+function rosterSegment2(value) {
   return value.replace(/[.*>\s]/g, "_");
 }
 function rosterKey(ns, fabric, owner, name) {
-  return `roster.${rosterSegment3(ns)}.${rosterSegment3(fabric)}.${rosterSegment3(owner)}.${rosterSegment3(name)}`;
+  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.${rosterSegment2(owner)}.${rosterSegment2(name)}`;
 }
 function rosterPrefix(ns, fabric) {
-  return `roster.${rosterSegment3(ns)}.${rosterSegment3(fabric)}.`;
+  return `roster.${rosterSegment2(ns)}.${rosterSegment2(fabric)}.`;
 }
 var V1RosterUnavailableError = class extends Error {
   code = "E_V1_ROSTER_UNAVAILABLE";
@@ -41235,7 +41258,7 @@ async function openRosterKV(nc, deps = {}) {
 
 // src/net/v1/rpc.ts
 var import_nats_core9 = __toESM(require_mod4(), 1);
-import { randomUUID as randomUUID10 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 var decoder9 = new TextDecoder();
 function collectReply(nc, subject, timeoutMs) {
   let settled = false;
@@ -41309,8 +41332,8 @@ function collectReply(nc, subject, timeoutMs) {
 }
 async function v1SendSync(nc, target, text, opts) {
   const timeoutMs = opts.timeoutMs ?? 12e4;
-  const messageId = randomUUID10();
-  const conversationId = opts.conversationId ?? randomUUID10();
+  const messageId = randomUUID9();
+  const conversationId = opts.conversationId ?? randomUUID9();
   const replySubject = (0, import_nats_core9.createInbox)();
   const collected = collectReply(nc, replySubject, timeoutMs);
   const payload = encodeV1Request({
@@ -42282,10 +42305,10 @@ function subscribeSiteA2a(opts) {
         return;
       }
       if (!isV1A2aRequest(parsed)) return;
+      if (!claim(parsed.id)) return;
       const request = parsed;
       const replyTo = request.a2a.replySubject || msg.reply;
       const deliver = () => {
-        if (!claim(request.id)) return;
         if (replyTo) {
           try {
             opts.nc.publish(
@@ -42520,12 +42543,11 @@ function isReplyBoundToSender(subject, sender) {
 function resolveCloudA2aSender(sender, self2) {
   const nkey = sender.nkey;
   if (!isValidA2aSenderNkey(nkey)) return void 0;
-  const owner = typeof sender.owner === "string" ? rosterSegment(sender.owner) : "";
-  const name = typeof sender.name === "string" ? rosterSegment(sender.name) : "";
+  const owner = typeof sender.owner === "string" ? sender.owner : "";
+  const name = typeof sender.name === "string" ? sender.name : "";
   if (nkey === self2.nkey) {
-    const selfOwner = rosterSegment(self2.owner);
-    if (owner.length > 0 && owner !== selfOwner) return void 0;
-    return { owner: selfOwner, name, nkey };
+    if (owner.length > 0 && owner !== self2.owner) return void 0;
+    return { owner: self2.owner, name, nkey };
   }
   return { owner, name, nkey };
 }
@@ -42534,7 +42556,7 @@ async function authorizeCloudA2aSender(sender, self2, getBuddies = async () => n
   if (resolved === void 0) return false;
   if (resolved.nkey === self2.nkey) return true;
   if (!resolved.owner || !resolved.name) return false;
-  if (resolved.owner === rosterSegment(self2.owner)) return false;
+  if (resolved.owner === self2.owner) return false;
   try {
     const buddies = await getBuddies();
     return buddies !== null && await buddies.isAccepted(resolved.owner, resolved.name);
@@ -45008,7 +45030,7 @@ ${result.text ?? "(no reply text)"}`
   const handleStatus = async (args, ctx) => {
     const tokens = tokenizeArgs(args);
     const json = consumeBoolFlag(tokens, "json");
-    const siteFabric = env2.SYNADIA_LOCAL_NATS_URL?.trim() || SITE_NATS_URL;
+    const siteFabric = siteNatsUrl();
     const creds = await credentialsNow();
     const nkey = creds?.public_key?.trim() || creds?.agent_nkey?.trim() || null;
     let autostart = true;

@@ -14,8 +14,10 @@
       "integrity": "sha512-mbypMOaUYrrQCBc59YZ34RQHWmsnzJNhd1ISF5E39L9qEKpVU5ZpctTqrA9Dhdo7IGDk0WfSnppNls/uyAcMjw=="
     },
     "node_modules/@vclawhub/agent": {
-      "resolved": "file:vendor/vclawhub-agent-3.1.2.tgz",
-      "integrity": "sha512-xIblS53Bstsw5o9nHt2sri0th9tybAetE1BeYYdB1yrvmpswxo3IQMbTKegKaHWHU9aTSmJSlCHJw3AV1nf+cw=="
+      "version": "3.1.4",
+      "resolved": "file:vendor/vclawhub-agent-3.1.4.tgz",
+      "integrity": "sha512-+jN8w3ESwDGSU4WXEqPx95tw5hkZrcnaOh86NaTBrUOyWfn0WOumkwtT8qWGolIt32dGG0EhrEjJqKvYcrD22Q==",
+      "license": "MIT"
     },
     "node_modules/@vizmaster/vizshow-contract": {
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
@@ -64,6 +66,12 @@
       "path": "vendor/vclawhub-agent-3.0.5-vizmaster.2.tgz",
       "integrity": "sha512-O2XFqzMw6IxQw56MtMCYZakht3Ombocdo5fTpBiN0WdPHI8MKhRTSkqhuDPFk7339BtHly8CCPKDoP1F4gXwgw==",
       "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.2.md; package.json installs 3.1.2, kept on disk for provenance."
+    },
+    "vendor/vclawhub-agent-3.1.3.tgz": {
+      "size": 1310341,
+      "sha256": "64ea7df4919243aa9488533b6027f2be30978f6bbfd40187275d21948dad853d",
+      "integrity": "sha512-DIK6LGN4SU36qQFEHnycDPAu4nly3ZPO6Bynw9k3dj+vqb3/iawaDSFenzBvpnzOcGdnAEnDdeEfJy2SHbSWyQ==",
+      "note": "superseded by 3.1.4 (C1 sender authentication); kept for provenance, never installed."
     }
   },
   "handoff": {
@@ -85,21 +93,21 @@
       "license": "Artistic-2.0"
     },
     "vclawhub-agent": {
-      "version": "3.1.2",
-      "path": "vendor/vclawhub-agent-3.1.2.tgz",
+      "version": "3.1.4",
+      "path": "vendor/vclawhub-agent-3.1.4.tgz",
       "source": "agent-sdk npm pack of the 3.1.2 build (see vendor/vclawhub-agent-3.1.2.md)",
-      "sha256": "e419470195a292e0f2f714b35e227b841d50d3174b8d287fbfbbd0ea90939c91",
-      "size": 1310851,
+      "sha256": "dd3cdcc505d87ce31e28c377a441202a4a84648adcb0702d09873e5571ba68a3",
+      "size": 1311328,
       "license": "MIT",
       "shipped": {
         "path": "assets/extensions/vclaw-agent.js",
         "from": "package/dist/pi-extension/index.bundled.js",
-        "sha256": "b2c9fac366fda7e6185c6c9eaa7c99651c4a0852a9d2faa803f5fa05b675a49e",
-        "size": 1610006,
-        "note": "Renamed, never rebuilt: the shipped asset must stay byte-identical to the archive member, so the surface agent-sdk accepted is the surface we inject. Built from the agent-sdk source tree at 17129e2 (tag agent-sdk-v3.1.2 + 3 commits) via the clean-dist chain (rm -rf dist; npm run build; npm run build:extensions; npm pack) on this workstation. The archive manifest was renamed vclaw-sdk -> @vclawhub/agent (version 3.1.2 unchanged) after pack. This upstream build incorporates the former vizmaster.2 patch set (receiver-bound host UI, detached/background signin with the 600 000 ms cap, the durable display-only vclaw_cmd custom_message, and the HTML OAuth callback), so 3.1.2 carries no vizmaster.N suffix. Supersedes the 3.0.5 vizmaster.2 repack (b2dc5619, kept on disk)."
+        "size": 1610092,
+        "sha256": "3e8b2944881e3fce5fabbc084547973431e042bad016048dcf83819ac3c5e956",
+        "note": "rename-only copy of the archive member; the vendor gate proves byte-identity"
       },
-      "revision": "17129e2",
-      "anchor": "agent-sdk@17129e2 (build commit; tag agent-sdk-v3.1.2 + 3 commits)"
+      "revision": "0151e7d4d6ede477254a7ed2fe837aa4fefde966",
+      "anchor": "agent-sdk@0151e7d (cite this, not \"3.1.4\": the manifest self-reports the version after the vendored rename)"
     },
     "omp": {
       "release": "v19.2.1-vclaw.2",

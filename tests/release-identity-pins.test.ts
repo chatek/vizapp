@@ -13,8 +13,8 @@ describe('release identity pins', () => {
     // 17129e2 is the build commit for 3.1.2 (tag agent-sdk-v3.1.2 + 3 commits;
     // the upstream build now carries the former vizmaster.2 patch set); this
     // test follows the pin.
-    expect(sdk.revision).toBe('17129e2')
-    expect(sdk.anchor).toContain('agent-sdk@17129e2')
+    expect(sdk.revision).toBe('0151e7d4d6ede477254a7ed2fe837aa4fefde966')
+    expect(sdk.anchor).toContain('agent-sdk@0151e7d')
     // The anchor must locate the SDK by revision, never by the self-reported
     // version label (renamed to @vclawhub/agent at 3.0.5 and still 3.1.2).
     expect(sdk.anchor).not.toMatch(/agent-sdk@3\.1\.2/)
