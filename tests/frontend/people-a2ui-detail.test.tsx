@@ -17,11 +17,15 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const entry = (overrides: Partial<FabricRosterEntry> = {}): FabricRosterEntry => ({
   nodeId: 'node-alice-0001',
+  key: 'node-alice-0001',
   handle: 'alice',
   displayName: 'Alice',
   kind: 'human',
+  presence: 'active',
   online: true,
   lastSeenMs: Date.now(),
+  claimedOnly: false,
+  source: 'room-roster-kv',
   consent: 'none',
   ...overrides,
 })

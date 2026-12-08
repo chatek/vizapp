@@ -19,6 +19,10 @@
       "integrity": "sha512-6jzy6QSWKMOWpohrrHqXb8mETjjamxq+BhlN/TDrX/2Vyro4vSiUopNXhVRy76hriCI70Ta0kZWt+QLB9JpP5A==",
       "license": "MIT"
     },
+    "node_modules/@vizmaster/schema": {
+      "resolved": "file:vendor/vizmaster-schema-0.1.0.tgz",
+      "integrity": "sha512-L2ELrGdzNAtOaNtDmE1NswmssqxAv/I1ARSxinxGugq7uT4JrMDrbjvn51DaejCYpWFIAAmbpsykuRYA8V/BjA=="
+    },
     "node_modules/@vizmaster/vizshow-contract": {
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
       "integrity": "sha512-BHSkIwp+QffecJDaQpVVREUWbY7sDqNLXG6lnZSqdZLgZmguycQHVxU7/MIV5uiMtHQ77BPGOaHnr99GPOPxUQ=="
@@ -103,7 +107,7 @@
     "vclawhub-agent": {
       "version": "3.1.5",
       "path": "vendor/vclawhub-agent-3.1.5.tgz",
-      "source": "agent-sdk npm pack of the clean-dist 3.1.5 build at tag agent-sdk-v3.1.5 (commit 1198deae; see vendor/vclawhub-agent-3.1.5.md)",
+      "source": "agent-sdk source build at tag agent-sdk-v3.1.5 (commit 1198deae; see vendor/vclawhub-agent-3.1.5.md)",
       "sha256": "70e6b2a5683fd52f58b188daa037c5a36277325e700382498f89ccf5dbcc82ae",
       "size": 1343627,
       "license": "MIT",
@@ -128,7 +132,7 @@
       "win32-x64": {
         "sha256": "444952eeeb23a63d64556b5cf3f1f68d2b25e2fa8efb61d088581399da9b86ef"
       },
-      "note": "Harness binary bundled beside the app; vclaw.2 adds the session_command RPC verb + command-scoped abort (S4); SDK compatibility: agent-sdk 3.1.2 (build 17129e2); harness pin unchanged."
+      "note": "Harness binary bundled beside the app; vclaw.2 adds the session_command RPC verb + command-scoped abort (S4); SDK compatibility: agent-sdk 3.1.5 (source build at 1198deae); harness pin unchanged."
     }
   },
   "omp": {

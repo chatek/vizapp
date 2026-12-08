@@ -1,6 +1,6 @@
 {
   "name": "vclaw",
-  "version": "1.1.24",
+  "version": "1.1.25",
   "private": true,
   "description": "A desktop workspace for Pi, OMP, and Prime Agent",
   "main": "out/main/index.js",
@@ -66,6 +66,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "tweetnacl": "^1.0.3",
     "@vclawhub/agent": "file:vendor/vclawhub-agent-3.1.5.tgz",
+    "@vizmaster/schema": "file:vendor/vizmaster-schema-0.1.0.tgz",
     "@vizmaster/viz-shell-contract": "file:vendor/vizmaster-viz-shell-contract-0.1.1.tgz",
     "@vizmaster/vizshow-contract": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
     "electron-updater": "^6.8.9",

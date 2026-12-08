@@ -9,13 +9,15 @@ alias.
 - **Source:** `agent-sdk` tag `agent-sdk-v3.1.5` (PGP-signed annotated tag) =
   commit `1198deae0bd244e11e546daa4ca19a1253362ff1`, "fix(3.1.5): non-fatal fabric
   close + AGENT_CARDS read grants"; npm name `vclaw-sdk`, version `3.1.5`.
-- Nothing VizApp-local: this archive is an unmodified clean-dist build of upstream
+- Nothing VizApp-local: this archive is an unmodified **source build** of upstream
   agent-sdk - no VizApp patch files applied. Built in an isolated worktree at the
   tag (`git worktree add /tmp/asdk-clean315 agent-sdk-v3.1.5`), with the tag's own
   installed dependency tree, then the mandatory chain: `rm -rf dist` -> `npm run build`
   -> `npm run build:extensions` -> `npm pack`; manifest renamed to `@vclawhub/agent`
-  and repacked. All four archive members were `cmp`-proven byte-identical to the
-  published 3.1.5 artifacts before vendoring.
+  and repacked. The two extension bundles were `cmp`-proven byte-identical to the
+  published 3.1.5 artifacts. The CLI and ARC members are **not** JSR artifacts:
+  JSR does not publish `dist/cli.js`, and its `dist/arc/index.js` differs from the
+  source build, so JSR's tarball is not a substitute for this archive.
 - **Superseded:** `vendor/vclawhub-agent-3.1.4.tgz` and the older
   `vendor/vclawhub-agent-3.1.2.tgz` stay in `reference-artifacts` for provenance and
   are never installed.
@@ -37,8 +39,8 @@ alias.
 - **AGENT_CARDS read grants (Option A).** `PERMISSIONS.CLAIMED_AGENT` mirrors four
   `AGENT_CARDS` read-only direct/stream GET subjects. There is no list API and no
   consumer grant.
-- The pi-extension bundle was rebuilt for 3.1.5; the e2e harness seeds OMP 19.4.9
-  `setupVersion: 3`.
+- agent-sdk 3.1.5 rebuilds the pi-extension bundle; its e2e harness pins OMP 19.4.9
+  with `setupVersion: 3`.
 
 ## Pin chain
 

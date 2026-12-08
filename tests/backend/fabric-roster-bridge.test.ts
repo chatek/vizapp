@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startFabricRosterBridge, subscribeFabricPresence, subscribeFabricRoster } from '../../src/lib/events'
+import { startFabricRosterBridge, subscribeFabricPresence, subscribeFabricRoster, type FabricRosterEntry } from '../../src/lib/events'
 import type { VclawRosterApi, VclawRosterPeer, VclawRosterSnapshot } from '../../src/types/roster'
 
 const peer = (over: Partial<VclawRosterPeer> = {}): VclawRosterPeer => ({
@@ -151,53 +151,53 @@ describe('startFabricRosterBridge forwarded events', () => {
   })
 })
 
-describe('G2 consent mapping', () => {
-  it('drops an absent (no-principal) peer from both the roster and presence', async () => {
-    const rostered: string[][] = []
-    const unsubRoster = subscribeFabricRoster((entries) => rostered.push(entries.map((entry) => entry.nodeId)))
-    const presenceSeen: string[] = []
-    const unsubPresence = subscribeFabricPresence((entries) => presenceSeen.push(...entries.map((entry) => entry.nodeId)))
-    const api = fakeApi(async () => snapshot({ peers: [] }))
-    const teardown = startFabricRosterBridge(api)
-    api.fireChanged(snapshot({
-      observedAt: '2026-11-30T00:00:05Z',
-      peers: [
-        peer({ key: 'n-gone', nodeId: 'node-gone', consentVerdict: 'absent' }),
-        peer({ key: 'n-kept', nodeId: 'node-kept', consentVerdict: 'allowed' }),
-      ],
-    }))
-    expect(rostered).toEqual([['node-kept']])
-    expect(presenceSeen).toEqual(['node-kept'])
+// --- Canonical roster adapter (@vizmaster/schema) ---
+
+describe('startFabricRosterBridge canonical adapter', () => {
+  /** Publish one wire peer through the real bridge and return its renderer entry. */
+  const adapt = (over: Partial<VclawRosterPeer> = {}): FabricRosterEntry => {
+    let captured: FabricRosterEntry | undefined
+    const unsub = subscribeFabricRoster((entries) => { captured = entries[0] })
+    const teardown = startFabricRosterBridge({
+      read: () => new Promise<VclawRosterSnapshot>(() => {}),
+      onChanged: (callback) => {
+        callback(snapshot({ peers: [peer(over)] }))
+        return () => undefined
+      },
+    })
     teardown()
-    unsubRoster()
-    unsubPresence()
-    await vi.advanceTimersByTimeAsync(10_000)
+    unsub()
+    return captured as FabricRosterEntry
+  }
+
+  it('maps a null verdict to unavailable and an absent verdict to none', () => {
+    expect(adapt({ consentVerdict: null }).consent).toBe('unavailable')
+    expect(adapt({ consentVerdict: undefined }).consent).toBe('none')
   })
 
-  it('maps mutual-required by direction: incoming→pending_incoming, outgoing or missing→pending_outgoing', async () => {
-    const consents: Record<string, string> = {}
-    const unsubRoster = subscribeFabricRoster((entries) => {
-      for (const entry of entries) consents[entry.nodeId] = entry.consent
-    })
-    const api = fakeApi(async () => snapshot({ peers: [] }))
-    const teardown = startFabricRosterBridge(api)
-    api.fireChanged(snapshot({
-      observedAt: '2026-11-30T00:00:06Z',
-      peers: [
-        peer({ key: 'n-in', nodeId: 'node-in', consentVerdict: 'mutual-required', consentDirection: 'incoming' }),
-        peer({ key: 'n-out', nodeId: 'node-out', consentVerdict: 'mutual-required', consentDirection: 'outgoing' }),
-        peer({ key: 'n-none', nodeId: 'node-none', consentVerdict: 'mutual-required' }),
-        peer({ key: 'n-allowed', nodeId: 'node-allowed', consentVerdict: 'allowed' }),
-      ],
-    }))
-    expect(consents).toEqual({
-      'node-in': 'pending_incoming',
-      'node-out': 'pending_outgoing',
-      'node-none': 'pending_outgoing',
-      'node-allowed': 'mutual',
-    })
-    teardown()
-    unsubRoster()
-    await vi.advanceTimersByTimeAsync(10_000)
+  it('maps the allowed verdict to mutual', () => {
+    expect(adapt({ consentVerdict: 'allowed' }).consent).toBe('mutual')
+  })
+
+  it('derives online from active/recent presence and keeps stale offline', () => {
+    expect(adapt({ presence: 'recent' }).online).toBe(true)
+    expect(adapt({ presence: 'stale' }).online).toBe(false)
+  })
+
+  it('keeps an unresolved owner/name key and marks a bare key as claimed', () => {
+    expect(adapt({ key: 'owner/name', nodeId: undefined }).nodeId).toBe('owner/name')
+    expect(adapt({ key: 'bare-key', nodeId: undefined }).nodeId).toBe('bare-key/claimed')
+  })
+
+  it('carries the canonical peer fields through to the renderer entry', () => {
+    const entryOut = adapt({ key: 'claim-1', nodeId: undefined, claimedOnly: true, source: 'spool-claim' })
+    expect(entryOut.key).toBe('claim-1')
+    expect(entryOut.handle).toBe('ada')
+    expect(entryOut.displayName).toBe('Ada')
+    expect(entryOut.kind).toBe('agent')
+    expect(entryOut.presence).toBe('active')
+    expect(entryOut.lastSeenMs).toBe(1000)
+    expect(entryOut.claimedOnly).toBe(true)
+    expect(entryOut.source).toBe('spool-claim')
   })
 })

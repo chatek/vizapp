@@ -4,7 +4,8 @@ import {
   groupRoster,
   ROSTER_COPY,
 } from '@/lib/inbox-roster'
-import { subscribeConsentIntents, subscribeShareShowIntents, type FabricConsentState, type FabricRosterEntry } from '@/lib/events'
+import type { RosterConsentState } from '@vizmaster/schema'
+import { subscribeConsentIntents, subscribeShareShowIntents, type FabricRosterEntry } from '@/lib/events'
 import { useInboxSnapshot } from '@/hooks/useInboxSnapshot'
 import { InboxPanel } from './InboxPanel'
 import { FabricPeerRow, RosterFixtureBar, SharePreview, useFabricRoster, useNow } from './FabricPeer'
@@ -147,4 +148,4 @@ export function PeoplePanel({ showId }: PeoplePanelProps) {
 // typed intents next to the projection they answer.
 export { subscribeConsentIntents, subscribeShareShowIntents }
 
-export type { FabricConsentState, FabricRosterEntry }
+export type { RosterConsentState, FabricRosterEntry }

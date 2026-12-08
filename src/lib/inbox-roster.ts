@@ -1,4 +1,5 @@
-import type { FabricConsentState, FabricRosterEntry } from './events'
+import type { RosterConsentState } from '@vizmaster/schema'
+import type { FabricRosterEntry } from './events'
 
 /**
  * The pure half of the People surface: grouping, consent rank, counts, and the
@@ -14,18 +15,18 @@ import type { FabricConsentState, FabricRosterEntry } from './events'
  * has no consent verdict of its own — it is a display state that disables the row —
  * so it inherits the neutral rank and keeps its place among normal rows.
  */
-export const CONSENT_RANK: Record<FabricConsentState, number> = {
+export const CONSENT_RANK: Record<RosterConsentState, number> = {
   mutual: 0,
-  pending_incoming: 1,
+  'pending-incoming': 1,
   none: 2,
   unavailable: 2,
-  pending_outgoing: 3,
-  pending_curated: 4,
+  'pending-outgoing': 3,
+  'pending-curated': 4,
   blocked: 5,
   closed: 6,
 }
 
-export function consentRank(state: FabricConsentState): number {
+export function consentRank(state: RosterConsentState): number {
   return CONSENT_RANK[state]
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { Bot, Share2, User } from 'lucide-react'
+import type { RosterConsentState } from '@vizmaster/schema'
 import {
   publishConsentIntent,
   publishFabricRoster,
   publishShareShowIntent,
   subscribeFabricRoster,
-  type FabricConsentState,
   type FabricRosterEntry,
 } from '@/lib/events'
 import {
@@ -169,17 +169,17 @@ export function FabricPeerCta({
       </button>
     )
   }
-  if (entry.consent === 'pending_outgoing') {
+  if (entry.consent === 'pending-outgoing') {
     return <button type="button" className="people-cta" disabled title={ROSTER_COPY.waitingForPeer}>Requested</button>
   }
-  if (entry.consent === 'pending_incoming') {
+  if (entry.consent === 'pending-incoming') {
     return (
       <button type="button" className="people-cta" disabled={disabled || unresolved} title={gateTitle} onClick={() => onDispatch('accept')}>
         Accept
       </button>
     )
   }
-  if (entry.consent === 'pending_curated') {
+  if (entry.consent === 'pending-curated') {
     return (
       <button type="button" className="people-cta" disabled title={ROSTER_COPY.needsCurator}>
         Request
@@ -260,11 +260,15 @@ interface RosterFixtureWorld {
 function fixtureEntry(overrides: Partial<FabricRosterEntry>): FabricRosterEntry {
   return {
     nodeId: 'fixture-node',
+    key: 'fixture-node',
     handle: 'fixture',
     displayName: 'Fixture',
     kind: 'human',
+    presence: 'active',
     online: true,
     lastSeenMs: Date.now(),
+    claimedOnly: false,
+    source: 'room-roster-kv',
     consent: 'none',
     ...overrides,
   }
@@ -279,9 +283,9 @@ export const ROSTER_FIXTURE_WORLDS: RosterFixtureWorld[] = import.meta.env.DEV ?
     entries: () => [
       fixtureEntry({ nodeId: 'node-alice-0001', handle: 'alice', displayName: 'Alice', consent: 'mutual' }),
       fixtureEntry({ nodeId: 'node-omp-math-1', handle: 'omp-math-1', displayName: 'OMP Math', kind: 'agent', consent: 'mutual', activeSegment: 'pi/omp', currentActivity: 'viewing' }),
-      fixtureEntry({ nodeId: 'node-bob-0002', handle: 'bob', displayName: 'Bob', online: false, lastSeenMs: Date.now() - 2 * 3_600_000, consent: 'pending_incoming' }),
+      fixtureEntry({ nodeId: 'node-bob-0002', handle: 'bob', displayName: 'Bob', online: false, lastSeenMs: Date.now() - 2 * 3_600_000, consent: 'pending-incoming' }),
       fixtureEntry({ nodeId: 'alice/viz', handle: 'claimed-dana', displayName: 'Dana (claimed)', online: false, lastSeenMs: Date.now() - 86_400_000, consent: 'none' }),
-      fixtureEntry({ nodeId: 'node-frank-0003', handle: 'frank', displayName: 'Frank', kind: 'agent', online: false, lastSeenMs: Date.now() - 5 * 86_400_000, consent: 'pending_curated' }),
+      fixtureEntry({ nodeId: 'node-frank-0003', handle: 'frank', displayName: 'Frank', kind: 'agent', online: false, lastSeenMs: Date.now() - 5 * 86_400_000, consent: 'pending-curated' }),
     ],
   },
   {
@@ -324,4 +328,4 @@ export function RosterFixtureBar() {
   )
 }
 
-export type { FabricConsentState, FabricRosterEntry }
+export type { RosterConsentState, FabricRosterEntry }

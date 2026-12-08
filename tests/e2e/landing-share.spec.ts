@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +14,16 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 // VizApp/tests/e2e -> parent workspace repo (three levels up).
 const REPO_ROOT = resolve(HERE, '../../..')
+const LANDING_WORKSPACE = resolve(REPO_ROOT, 'cloud/landing')
+const HAS_LANDING_WORKSPACE = existsSync(LANDING_WORKSPACE)
+const SKIP_REASON =
+  `landing-share.spec.ts needs the enclosing VizMaster workspace (${LANDING_WORKSPACE} ` +
+  'with its cloud/landing package); run it from a full monorepo checkout, not a standalone VizApp worktree.'
 const BASE_URL = 'http://127.0.0.1:5174'
+
+// A standalone VizApp checkout has no cloud/landing workspace to serve. Skip
+// with a reason inside the test instead of letting beforeAll fail structurally.
+if (!HAS_LANDING_WORKSPACE) console.warn(`E2E SKIP: ${SKIP_REASON}`)
 
 const OIDC_SESSION_KEY = 'oidc.user:https://auth.vclawhub.com/oauth2:vizmaster-vcc'
 const OWN_SHARE_CODE = 'c'.repeat(64)
@@ -79,6 +89,7 @@ function killServer(child: ChildProcess | undefined): void {
 }
 
 test.beforeAll(async () => {
+  if (!HAS_LANDING_WORKSPACE) return
   const child = spawn('npm', ['run', 'dev', '--workspace', 'cloud/landing', '--', '--port', '5174'], {
     cwd: REPO_ROOT,
     detached: process.platform !== 'win32',
@@ -136,6 +147,7 @@ async function stubOwnerApi(page: Page): Promise<{ revokes: number }> {
 test.setTimeout(120_000)
 
 test('owner grants and revokes a private share from the landing page', async ({ page }) => {
+  test.skip(!HAS_LANDING_WORKSPACE, SKIP_REASON)
   const calls = await stubOwnerApi(page)
 
   await page.addInitScript(
