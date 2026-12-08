@@ -16,8 +16,9 @@ alias.
   `npm run build:extensions` -> `npm pack`; manifest renamed to `@vclawhub/agent`
   and repacked. All four archive members were `cmp`-proven byte-identical to the
   source build before vendoring.
-- **Superseded:** `vendor/vclawhub-agent-3.1.3.tgz` (local-fabric endpoint/token
-  consistency) stays in `reference-artifacts` for provenance and is never installed.
+- **Superseded:** `vendor/vclawhub-agent-3.1.2.tgz` (ARC client build 17129e2)
+  and the older `vendor/vclawhub-agent-3.0.5-vizmaster.2.tgz` repack stay in
+  `reference-artifacts` for provenance and are never installed.
 
 ## Pinned contents
 
@@ -40,9 +41,9 @@ alias.
 
 ## Pin chain
 
-- Tarball: `vendor/vclawhub-agent-3.1.4.tgz` - 1,311,328 B,
-  `dd3cdcc505d87ce31e28c377a441202a4a84648adcb0702d09873e5571ba68a3`,
-  lockfile integrity `sha512-+jN8w3ESwDGSU4WXEqPx95tw5hkZrcnaOh86NaTBrUOyWfn0WOumkwtT8qWGolIt32dGG0EhrEjJqKvYcrD22Q==`.
+- Tarball: `vendor/vclawhub-agent-3.1.4.tgz` - 1,343,072 B,
+  `de518f8ef9b7e0d0ce9e196b3573eba05277f3f29dba47fedae398a068f14729`,
+  lockfile integrity `sha512-o26lKwdaF9mRHIMWwjcTRLQo4JKfPUOJFP0hkhlUNq43O+T9ZKnNzkYnX3TXP7k0hSzYUuAvSlN5ty9VgyJBYg==`.
 - `scripts/release/dependency-pins.json` artifacts row (version/path/size/sha256/
   revision/anchor + shipped sha/size) and the package-lock pin move together;
   `vendor:verify-patches` proves the archive member is byte-identical to the

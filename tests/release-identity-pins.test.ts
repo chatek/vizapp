@@ -10,14 +10,13 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 describe('release identity pins', () => {
   it('anchors the agent SDK by revision + digests, never by the version label', () => {
     const sdk = pins.artifacts['vclawhub-agent']
-    // 17129e2 is the build commit for 3.1.2 (tag agent-sdk-v3.1.2 + 3 commits;
-    // the upstream build now carries the former vizmaster.2 patch set); this
-    // test follows the pin.
+    // 0151e7d4 is the agent-sdk-v3.1.4 release commit (signed tag
+    // agent-sdk-v3.1.4); this test follows the pin, not the version label.
     expect(sdk.revision).toBe('0151e7d4d6ede477254a7ed2fe837aa4fefde966')
     expect(sdk.anchor).toContain('agent-sdk@0151e7d')
     // The anchor must locate the SDK by revision, never by the self-reported
-    // version label (renamed to @vclawhub/agent at 3.0.5 and still 3.1.2).
-    expect(sdk.anchor).not.toMatch(/agent-sdk@3\.1\.2/)
+    // version label (renamed to @vclawhub/agent at 3.0.5 and still 3.1.4).
+    expect(sdk.anchor).not.toMatch(/agent-sdk@3\.1\.4/)
     expect(sdk.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(sdk.shipped.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(sdk.shipped.size).toBeGreaterThan(0)
