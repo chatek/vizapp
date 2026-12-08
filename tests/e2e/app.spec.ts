@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { CURRENT_DESKTOP_STATE_FILENAME, LEGACY_DESKTOP_STATE_FILENAME } from '../../electron/main/store'
 
@@ -10,6 +11,9 @@ import { CURRENT_DESKTOP_STATE_FILENAME, LEGACY_DESKTOP_STATE_FILENAME } from '.
  * OMP-only harness, a single machine default project seeded at ~/.vizmaster/default,
  * the sidebar folded by default, and the 24-group preload bridge.
  */
+
+const EXAMPLE_VIZSHOW_IDS = ['20261208T043544Z-what-is-vizmaster-de9e', '20261208T043544Z-the-chicago-machine-8612'] as const
+const EXAMPLE_VIZSHOW_FIXTURE = fileURLToPath(new URL('./fixtures/vizshow', import.meta.url))
 
 const EXPECTED_BRIDGE_GROUPS = [
   'a2ui',
@@ -91,6 +95,11 @@ function createHermeticFixture(settings: Record<string, unknown> = {}, seedSessi
   const home = join(fixtureRoot, 'home')
   mkdirSync(userData, { recursive: true })
   mkdirSync(home, { recursive: true })
+  // The QA smoke fixture includes the two example local VizShows so the local
+  // store is populated before the app launches.
+  const vizmasterHome = join(home, '.vizmaster')
+  mkdirSync(vizmasterHome, { recursive: true })
+  cpSync(EXAMPLE_VIZSHOW_FIXTURE, join(vizmasterHome, 'vizshow'), { recursive: true })
 
   // v1 legacy authority state: exercises the one-way legacy migration on first run.
   writeFileSync(
@@ -321,6 +330,24 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
         return getState()
       }),
     ).resolves.toMatchObject({ phase: 'unsupported' })
+  })
+
+  test('seeds both example local VizShows into the hermetic store', async () => {
+    await expect
+      .poll(async () =>
+        page.evaluate(async () => {
+          const prime = 'prime' in window ? window.prime : undefined
+          const vizshow = prime && typeof prime === 'object' && 'vizshow' in prime ? prime.vizshow : undefined
+          const getState = vizshow && typeof vizshow === 'object' && 'state' in vizshow && typeof vizshow.state === 'function' ? vizshow.state : undefined
+          if (!getState) return []
+          const state = await getState()
+          const builds = state && typeof state === 'object' && 'builds' in state && Array.isArray(state.builds) ? state.builds : []
+          return builds
+            .map((build) => (build && typeof build === 'object' && 'id' in build && typeof build.id === 'string' ? build.id : ''))
+            .sort()
+        }),
+      )
+      .toEqual([...EXAMPLE_VIZSHOW_IDS].sort())
   })
 
   test('lists a live OMP session in the sidebar and routes a prompt through the OMP runtime', async () => {

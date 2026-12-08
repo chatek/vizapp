@@ -1,0 +1,9 @@
+{
+  "id": "20261208T043544Z-the-chicago-machine-8612",
+  "prompt": "The Chicago Machine — why firms exist when the employees are autonomous agents",
+  "createdAt": "2026-12-08T04:35:44Z",
+  "toolsUsed": ["viz-slidev"],
+  "entry": "index.html",
+  "lesson": "MiniApp/viz-slidev/decks/the-chicago-machine/slides.md",
+  "status": "done"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "20261208T043544Z-what-is-vizmaster-de9e",
+  "prompt": "What is Vizmaster.app?",
+  "createdAt": "2026-12-08T04:35:44Z",
+  "toolsUsed": [
+    "viz-slidev"
+  ],
+  "entry": "index.html",
+  "lesson": "MiniApp/viz-slidev/decks/what-is-vizmaster/slides.md",
+  "status": "done"
+}
