@@ -10,13 +10,13 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 describe('release identity pins', () => {
   it('anchors the agent SDK by revision + digests, never by the version label', () => {
     const sdk = pins.artifacts['vclawhub-agent']
-    // 0151e7d4 is the agent-sdk-v3.1.4 release commit (signed tag
-    // agent-sdk-v3.1.4); this test follows the pin, not the version label.
-    expect(sdk.revision).toBe('0151e7d4d6ede477254a7ed2fe837aa4fefde966')
-    expect(sdk.anchor).toContain('agent-sdk@0151e7d')
+    // 1198deae is the agent-sdk-v3.1.5 release commit (signed tag
+    // agent-sdk-v3.1.5); this test follows the pin, not the version label.
+    expect(sdk.revision).toBe('1198deae0bd244e11e546daa4ca19a1253362ff1')
+    expect(sdk.anchor).toContain('agent-sdk@1198dea')
     // The anchor must locate the SDK by revision, never by the self-reported
-    // version label (renamed to @vclawhub/agent at 3.0.5 and still 3.1.4).
-    expect(sdk.anchor).not.toMatch(/agent-sdk@3\.1\.4/)
+    // version label (renamed to @vclawhub/agent at 3.0.5 and still 3.1.5).
+    expect(sdk.anchor).not.toMatch(/agent-sdk@3\.1\.5/)
     expect(sdk.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(sdk.shipped.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(sdk.shipped.size).toBeGreaterThan(0)

@@ -23529,7 +23529,7 @@ var ARC_CONTRACT_VERSION = 1;
 // src/version.ts
 import { readFileSync as readFileSync8 } from "node:fs";
 function sdkVersion() {
-  const stamped = "3.1.4";
+  const stamped = "3.1.5";
   if (stamped) return stamped;
   try {
     const pkg = JSON.parse(
@@ -31056,6 +31056,12 @@ var PERMISSIONS = {
       "$JS.API.DIRECT.GET.KV_vchat_roster.>",
       "$JS.API.DIRECT.GET.KV_vchat_capabilities",
       "$JS.API.DIRECT.GET.KV_vchat_capabilities.>",
+      // AGENT_CARDS read-only (3.1.5 Option A): single-card direct/stream GET
+      // only. No KV subscription, no consumer grant; list remains deferred.
+      "$JS.API.STREAM.MSG.GET.KV_AGENT_CARDS",
+      "$JS.API.STREAM.MSG.GET.KV_AGENT_CARDS.>",
+      "$JS.API.DIRECT.GET.KV_AGENT_CARDS",
+      "$JS.API.DIRECT.GET.KV_AGENT_CARDS.>",
       "$JS.API.INFO.>",
       // G1 ROOM PLANE (DFC-2, design/01 §1.1/§1.3; rulings D12): the
       // narrowed pair — the swallow form agents.a2a.room.> is FORBIDDEN
@@ -31972,9 +31978,8 @@ async function connectViaJWT(natsUrl, tokenProvider, seed, name, hooks) {
         return;
       }
       console.error(
-        `[${name ?? "nats"}] NATS connection closed unexpectedly \u2014 exiting: ${err2.message}`
+        `[${name ?? "nats"}] NATS connection closed unexpectedly \u2014 continuing: ${err2.message}`
       );
-      process.exit(1);
     }
   });
   return conn;
