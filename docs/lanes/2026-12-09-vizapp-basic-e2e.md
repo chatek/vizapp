@@ -2,17 +2,22 @@
 
 Worker: `vclaw-c3920c` (current-project e2e owner). Lead decision: **authorize the
 test/fixture/driver fixes; keep the hardened release gate.** This record
-supersedes the round-1 findings where it differs. **No commit or push.**
+supersedes the round-1 findings where it differs. The spec, skill, and launcher
+landed in `dc543227` (`fix(vclaw): align vclaw-sdk 3.1.5 and complete e2e
+gates`); this evidence record is committed and pushed on the same branch.
 
 Worktree: `/private/tmp/vizapp-pin-315` (branch `bump/vclaw-sdk-3.1.5`).
-HEAD: `a98e1c12 feat(vclaw): vendor vclaw-sdk 3.1.5`. App `1.1.25`, vclaw-sdk
+Commits for this work: `dc543227` (spec, skill, launcher, dependency pins),
+`aa74e2d0` (final dual-gate record), plus follow-up evidence corrections on top;
+all pushed to `origin`. Base: `a98e1c12 feat(vclaw): vendor
+vclaw-sdk 3.1.5`. App `1.1.25`, vclaw-sdk
 `3.1.5` (pin revision `1198deae…`, shipped extension
 `c9df3fe573044e61673fd1b4d8c830def00a28e0ec99f888bf9c16736018b3c0`).
 Node `24.15.0`, npm `12.0.2`, Playwright `1.62.1`, macOS arm64 real display.
 
-## What changed after the decision (all uncommitted)
+## What changed after the decision (landed in `dc543227`)
 
-- The **correction agent's staged `packaged-goal.spec.ts` was preserved**: fuse
+- The **correction agent's `packaged-goal.spec.ts` work was preserved**: fuse
   classification, the documented `--packaged-smoke` readiness gate
   (`vclaw-packaged-smoke-ready`, renderer URL, package version, exit 0), the
   asynchronous-seeding poll and awaited teardown.
