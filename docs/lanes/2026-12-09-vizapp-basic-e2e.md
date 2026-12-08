@@ -126,10 +126,10 @@ close over CDP.
   measurements), `/tmp/viz315-fixture-probe`, `/tmp/viz315-avail`
 - Panel: `/tmp/viz315-panel/`, `/tmp/viz315-panel-launch.log`
 - Packaging: `/tmp/viz315-package.log`
-- Worktree test changes: `tests/e2e/packaged-goal.spec.ts` (uncommitted working
-  tree, on top of the staged correction; no commit/push)
-
-No commit or push was performed.
+- Test changes: `tests/e2e/packaged-goal.spec.ts` landed in `dc543227`
+  (`fix(vclaw): align vclaw-sdk 3.1.5 and complete e2e gates`), which also
+  carried the skill, panel launcher, and dependency pins. This evidence file's
+  final update is committed on top.
 
 
 ## Opt-in full goal (CDP) - GREEN (final)
@@ -171,5 +171,7 @@ E2E: build 20261208T192654Z-build-me-a-vizshow-a-bar-3308 at …/.vizmaster/vizs
 - `/vclaw` panel probes: **GREEN** (above).
 - Known pre-existing robustness defect remains logged: prompt submission with no
   model available closes the window instead of surfacing an error (1.1.24 too).
-- No commit/push. Working tree: `tests/e2e/packaged-goal.spec.ts` modified
-  (uncommitted, on top of the staged correction) and this evidence file updated.
+- Versions under test: app `1.1.25`, `vclaw-sdk 3.1.5` on
+  `bump/vclaw-sdk-3.1.5`.
+- Specs and gates: `dc543227`; this evidence file committed on top. No working
+  tree left behind.
