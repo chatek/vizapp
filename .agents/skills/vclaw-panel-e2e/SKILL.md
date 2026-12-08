@@ -147,6 +147,9 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
 - **Cleanup**: stop only the instance you launched (`--stop` in the helper /
   recorded PID); never `pkill` patterns — other lanes run VizMaster too. Long-
   lived helper NATS processes must be registered with `o2ctl services add`.
+- **Do not wrap the launch in `timeout`**: `timeout … bash vclaw-panel-launch.sh`
+  makes the app die seconds after the helper returns (process-group signal on
+  wrapper exit). Launch plainly and stop with `--stop`.
 - **Secrets**: the launch helper never copies the operator's credentials by
   default. `--copy-operator-token` seeds the operator session's `server.seed`
   into the throwaway profile and must only be used with operator approval; any

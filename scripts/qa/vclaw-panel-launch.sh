@@ -232,9 +232,13 @@ BIN="$APP/Contents/MacOS/VizMaster"
 printf 'vclaw-panel-launch: launching %s port=%s profile=%s\n' \
     "$BIN" "$PORT" "$PROFILE_ABS" >&2
 
-HOME="$PROFILE" \
-XDG_CONFIG_HOME="$PROFILE/.config" \
-    "$BIN" --remote-debugging-port="$PORT" --user-data-dir="$UD" >>"$LOG" 2>&1 &
+# Launch inside a detached subshell: the app must not hold the caller's pipes or
+# job list, or pipelines/CI capture around this helper hang until the app exits.
+(
+    HOME="$PROFILE" \
+    XDG_CONFIG_HOME="$PROFILE/.config" \
+    exec nohup "$BIN" --remote-debugging-port="$PORT" --user-data-dir="$UD"
+) >>"$LOG" 2>&1 </dev/null &
 APP_PID=$!
 printf 'vclaw-panel-launch: launched pid=%s\n' "$APP_PID" >&2
 printf '%s\n' "$APP_PID" > "$PROFILE/app.pid"
@@ -270,6 +274,12 @@ fi
 printf 'CDP_URL=%s\n' "$CDP_URL"
 if curl -fsS --max-time 2 "$CDP_URL/json/list" 2>/dev/null | grep -Eq 'prime-work(://|%3A)'; then
     printf 'PANE_TARGET_URL=prime-work://app/index.html\n'
+fi
+REAL_PID=$(pgrep -f -- "user-data-dir=$UD" 2>/dev/null | head -1 || true)
+if [ -n "${REAL_PID:-}" ]; then
+    APP_PID=$REAL_PID
+    printf '%s\n' "$APP_PID" > "$PROFILE/app.pid"
+    { env_text; printf 'export APP_PID=%s\n' "$APP_PID"; } > "$ENV_FILE"
 fi
 printf 'APP_PID=%s\n' "$APP_PID"
 printf 'vclaw-panel-launch: ready; env in %s; stop with --stop\n' "$ENV_FILE" >&2
