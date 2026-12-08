@@ -88,9 +88,9 @@ Measured fixture facts (clean home, operator auth.json + provider keys copied):
 | Auto-fallback model chosen (clean home) | `anthropic/claude-fable-5` -> OMP log `No credential for anthropic/claude-fable-5`; turn fails |
 | Explicit GLM model of the VizMaster gateway | `No credential for vclaw/glm/glm-5.3-flash`; turn fails |
 
-An earlier opt-in run with the copy-only fixture failed after the full 8-minute
-build poll (`/tmp/viz315-fullgoal.log`; no build). The zai-selected-model run
-result is appended by the next section once it completes.
+An earlier opt-in run with the **copy-only** fixture failed after the full
+8-minute build poll (`/tmp/viz315-fullgoal.log`; no build). With the key-install
+fixture above, the full goal is now green - see below.
 
 ## `/vclaw` panel probes (packaged app, isolated profiles) - GREEN
 
@@ -130,3 +130,46 @@ close over CDP.
   tree, on top of the staged correction; no commit/push)
 
 No commit or push was performed.
+
+
+## Opt-in full goal (CDP) - GREEN (final)
+
+Command:
+
+```sh
+VCLAW_E2E_APP=…/release/mac/arm64/mac-arm64/VizMaster.app VCLAW_E2E_FULL_GOAL=1 \
+  npx playwright test tests/e2e/packaged-goal.spec.ts
+```
+
+Result: **rc=0, 1 passed, 2.6 min** (`/tmp/viz315-fullgoal2.log`):
+
+```
+E2E: packaged app hardened=true
+E2E: model selected: Model: DeepSeek V4 Flash
+E2E: build 20261208T192654Z-build-me-a-vizshow-a-bar-3308 at …/.vizmaster/vizshow/…
+```
+
+- Driven over CDP against the **original hardened package**; fuses unchanged
+  (`RunAsNode` / CLI-inspect remain disabled), no fuse-relaxed copy used.
+- Fixture: operator auth.json + provider keys copied, keys installed through
+  `providers.saveApiKey`, model chosen from an installed provider; clean-home
+  seeding and teardown assertions kept (poll ~3 s seeding, await app exit before
+  `rmSync`).
+- The turn wrote `src/tutorials/quarterly-revenue-bar.tsx`, then produced the
+  done vizshow build; the spec asserted `BUILD.json status=done` and the
+  standalone render.
+- Prototype evidence that the fixture is the difference: copy-only keys ->
+  `available: 0`; `saveApiKey` -> `available: 4`; no selection -> no session;
+  selection -> session in ~5 s (zai GLM-4.7 run had agent writes but needed more
+  than the 5-minute manual window; the spec's 8-minute poll covers it).
+
+## Final status
+
+- Default release gate (hardened packaged-smoke): **GREEN** - complete routine
+  suite `7 passed, 1 expected skip`, rc=0 (`/tmp/viz315-e2e-r4.log`).
+- Opt-in CDP full goal on the same hardened package: **GREEN** (above).
+- `/vclaw` panel probes: **GREEN** (above).
+- Known pre-existing robustness defect remains logged: prompt submission with no
+  model available closes the window instead of surfacing an error (1.1.24 too).
+- No commit/push. Working tree: `tests/e2e/packaged-goal.spec.ts` modified
+  (uncommitted, on top of the staged correction) and this evidence file updated.
