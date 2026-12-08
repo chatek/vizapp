@@ -66,3 +66,31 @@ Both arches cut from `8ab8d7a8` (porcelain 0 pre-build, Dec-6 payload), gates an
   516/517 member files byte-identical and the shipped member `3e8b2944` is unchanged.
 - Delta panel re-run on this build: 17 commands, 0 unexpected failures; history frames
   `[5] msg adopt`, `[6] notice adopt2` confirm the room notice/msg writes.
+
+## d79bf22e landing assessment + rebuild (2026-12-08, later)
+
+Question: land `d79bf22e` on main, then rebuild both arches.
+
+Finding: **nothing to land** - current main `b1e7e68d` already carries the exclusion via
+`0bb79eba fix(release): never package viz-fintech into public VizApp releases`.
+`scripts/release/lib.mjs`, `package.mjs` and `verify-package.mjs` are byte-identical
+between main and `d79bf22e` (the public-mode assertion
+`assertPackagedExtensions(resources, mode === 'public' ? ['viz-fintech.js'] : [])` is
+present); main's `electron/main/index.ts` is 17 lines newer and its
+`release-scripts.test.ts` is stronger (publicExact fixture). A scratch cherry-pick was
+tested: production files auto-merge but the test file conflicts, and resolving toward
+`d79bf22e` would regress main. Cherry-pick aborted; no landing performed.
+
+Proof on main: `vitest release-scripts.test.ts` 167/167 pass; `tsc` scripts + node pass.
+
+Rebuild from main `b1e7e68d` (porcelain 0 pre-build, payload 1.0.0+20261206.0a26134),
+`verify-package` rc=0 and packaged smoke rc=0 both arches:
+
+| Arch | dmg bytes / sha256 | zip bytes / sha256 | app.asar sha256 |
+|---|---|---|---|
+| arm64 | 267,448,252 / `5b6ca2aba98caf78bc072fec8efd4216c206b0647bd79656088858df4916f710` | 259,529,616 / `0b5fa5c875df6e4dfb797968c3a6913d016220829c61ce8108ff1a39ecdced04` | `5f06c569003cfa386e6ed70d162256692b6c758b3b4b0ddda1b653ff3b04c265` |
+| x64 | 277,367,357 / `cd2e3b3ea9fbf512d97bdf01e3e1338e77c9782661981eea336fbb600d719794` | 269,475,125 / `d4d05c2a192edee9a74a92c7bb751e57cd4170149916a72ae61019cb7dd7feb5` | `2821252ac6fabc96e556d7db78f54c5316e549d82a46dd31840d3eb837b78fe8` |
+
+Extension both: `3e8b2944...`. Staged: `VizApp/build/VizMaster-1.1.24-vizmaster-{arm64,x64}-b1e7e68d.dmg`.
+QA builds still include viz-fintech by design; the public exclusion applies to `--public`
+packaging, which needs signing/notarization credentials (operator-only) and was not cut here.
