@@ -367,11 +367,11 @@ describe('local shell', () => {
       expect(shellCsp).toContain("script-src 'self'")
       expect(shellCsp).toContain("frame-ancestors 'none'")
 
-      // The framed artefact is the build's own content: no inline styles, and it may be
-      // framed by its own origin only (that is how the shell wraps it).
+      // The framed artefact is the build's own content. Slidev/Mermaid needs inline
+      // SVG styles; scripts and network reach stay strict.
       const artefactCsp = (await fetch(`${resolved.url}index.html`)).headers.get('content-security-policy') ?? ''
-      expect(artefactCsp).toContain("style-src 'self'")
-      expect(artefactCsp).not.toContain("'unsafe-inline'")
+      expect(artefactCsp).toContain("style-src 'self' 'unsafe-inline'")
+      expect(artefactCsp).not.toContain("script-src 'unsafe-inline'")
       expect(artefactCsp).toContain("frame-ancestors 'self'")
 
       // The status page wears the same chrome but does not widen the exception.

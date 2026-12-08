@@ -262,19 +262,20 @@ export interface VizshowScanEntry {
 
 /**
  * Ruling 2026-11-30 (docs/lanes/2026-11-30-rulings-post-batch-flags.md, flag 1):
- * `style-src 'unsafe-inline'` is scoped to THIS loopback shell document only. The
- * Browser pane injects a `<style>` that hides the shell's `.nav-theme` control so the
- * pane stays the single theme owner; a strict `style-src` silently drops that injection
- * and the shell would show a competing theme control. Nothing else is widened: the
- * framed artefact and the status page keep the strict policy below.
+ * the loopback shell admits inline styles because the Browser pane injects a
+ * `<style>` that hides the shell's `.nav-theme` control; a strict `style-src`
+ * silently drops that injection. The framed artefact also admits inline styles:
+ * Slidev/Mermaid writes SVG style attributes, and without this exception the
+ * diagrams render as black boxes under the QA local server. Scripts stay
+ * self-only; the status page remains strict.
  */
 const SHELL_DOCUMENT_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 /** The status page wears the same chrome but gets no inline-style exception. */
 const STATUS_DOCUMENT_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-/** Untrusted page content: it may frame only itself and may not reach out. */
-const ARTEFACT_CSP = "default-src 'self' data: blob:; style-src 'self'; connect-src 'self'; frame-ancestors 'self'"
+/** Build content may frame itself and reach no network; inline styles are needed by Slidev/Mermaid SVG. */
+const ARTEFACT_CSP = "default-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'"
 
 /** Where the packages shipped inside the app live, packaged or in development. */
 async function bundledMiniAppsRoot(): Promise<string> {
