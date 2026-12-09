@@ -42,7 +42,7 @@
  * The six probes (matrix rows in docs/lanes/2026-12-09-connect-agent-handoff-qa-build.md):
  *   1. Sign in quick action: panel listener line + 127.0.0.1:41720 listener, and the
  *      listener's owner PID must descend from this run's app (a foreign PID FAILS).
- *   2. Composer `signin` normalizes to `> /vclaw signin --wait 600` in the command echo.
+ *   2. Composer `signin` normalizes to `> /vclaw signin --wait 600000` in the command echo.
  *   3. Connect your agent: auth URL in the pane/targets + an app-owned listener.
  *   4. Claim step: `https://login.vclawhub.com/a/<hash>` in the pane or the IPC step
  *      (needs the human IdP login; without --human-wait it is recorded BLOCKED).
@@ -143,7 +143,7 @@ Options:
 
 Probes:
   1  Sign in quick action: listener line + 127.0.0.1:41720 listener owned by this app.
-  2  Composer \`signin\` normalizes to \`> /vclaw signin --wait 600\`.
+  2  Composer \`signin\` normalizes to \`> /vclaw signin --wait 600000\`.
   3  Connect your agent: auth URL surfaced + app-owned loopback listener.
   4  Claim step: login.vclawhub.com/a/<hash> (needs the human IdP login).
   5  Identity refresh: inbox becomes linked and the Connect button disappears.
@@ -602,7 +602,7 @@ function expectedEcho(input) {
   if (!trimmed) return null
   let message = trimmed.startsWith('/') ? trimmed : `/vclaw ${trimmed}`
   if (/^\/vclaw\s+signin(?:\s|$)/.test(message) && !/(?:^|\s)--wait(?:=|\s|$)/.test(message)) {
-    message = `${message} --wait 600`
+    message = `${message} --wait 600000`
   }
   return `> ${message}`
 }
@@ -756,7 +756,7 @@ async function probe1SignIn(context) {
   const outputs = await outputRows(page)
   const evidence = {
     buttonCount,
-    commandEcho: commands.find((row) => row === '> /vclaw signin --wait 600') ?? null,
+    commandEcho: commands.find((row) => row === '> /vclaw signin --wait 600000') ?? null,
     commands,
     listenerLine: { seen: line.seen, line: line.line, text: tail(line.text) },
     outputsTail: outputs.slice(-3),
@@ -793,7 +793,7 @@ async function probe2ComposerSignin(context) {
   const dispatched = await dispatchPanelCommand(page, 'signin', { timeoutMs: 20_000 })
   const listener = await waitForListener(context, Math.min(args.listenerTimeout, 15) * 1000)
   const evidence = {
-    expected: '> /vclaw signin --wait 600',
+    expected: '> /vclaw signin --wait 600000',
     dispatched: dispatched.expected,
     echoSeen: dispatched.echoed,
     commands: dispatched.commands,
