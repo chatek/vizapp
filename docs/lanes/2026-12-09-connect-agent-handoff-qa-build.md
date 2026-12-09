@@ -388,3 +388,102 @@ No code or driver item is left open in this backlog. B0–B8 are closed for the
 `4747d0e8` handoff; the remaining rows are operator-blocked only where P1
 (human IdP sign-in/claim approval) applies, and every build/QA result is still
 to be produced and recorded against the exact tip above.
+
+
+## SUPERSEDED - 9a2d result
+
+The 9a2d QA result recorded here previously is superseded and must not be used:
+the 9a2d source predates the OMP 19.4.9 harness and the per-row isolated driver.
+It is retained only as history; no artifact, hash or row from 9a2d is cited by the
+eacdc result below.
+
+## Result - QA build from eacdc859 with OMP 19.4.9 (2026-12-09, vclaw-c3920c)
+
+Build source: two isolated worktrees at **`eacdc859c6c186552f8d35b87c247f7dbe39c66c`**,
+clean before the build, both remotes agreeing; app `1.1.25`; payload
+`1.0.0+20261206.0a26134`; Node `v24.15.0`, npm `12.0.2`. Built with
+`scripts/release/package.mjs --qa --platform mac --arch <arch> --skip-verify`
+(then the separate verifier gate). Verifier/gate budget file is the explicit
+**`7a52b8c1`** raise ("raise x64 package budget for OMP 19.4.9"), not the
+pre-fix 645 MiB ceiling. No 9a2d artifact, hash or row is reused.
+
+| | arm64 | x64 |
+|---|---|---|
+| Build rc | 0 | 0 |
+| Arch / version | arm64 / 1.1.25 | x86_64 / 1.1.25 |
+| OMP harness | 19.4.9, `ed141c10212420d54b5648db8aa6464c6e45784be8e773cace2f6db6299a2682`, 294,767,920 B | 19.4.9, `52d2b2e6d6783ab2e68f829068b47ea60c428c17bd551c698ea3ae67924d5f82`, 308,231,840 B |
+| appBytes | 667,816,820 B (636.88 MiB) | 682,817,484 B (651.19 MiB) |
+| DMG | 284,087,432 B - `a7bed638ac9152a82e81c8c3cbc0b02ec36226a780f97ed2a5fd95b4d4901a2b` | 295,228,804 B - `dcc38a93146a517dd4ac747ab5adf350769ec12e891ee2502b9792fd6348eb92` |
+| ZIP | 276,024,503 B - `5fddeb4dd00fd96714477e6dfa52951c0209e23962694ea562c262b99bb030d4` | 287,162,976 B - `a25460f0b92d044ca47634b0b8f13e3eddd174692a0467446020a3aa7209641f` |
+| app.asar | 109,198,564 B - `ba06adad284ab7b652ea56f36f28ea95b4b7a395deeed85bd3830b6fc27f671c` | 107,687,164 B - `f29b49e8b4a09cd4236cfd462878ac005fd3741887dccfe6a817b93a8fa132b3` |
+| verify-package (7a52 budget) | **rc=0** (asar 104.14 / app 636.88 / dmg 270.93 / zip 263.24 MiB) | **rc=0** (asar 102.70 / app 651.19 / dmg 281.55 / zip 273.86 MiB) |
+| packaged smoke | **rc=0**, `vclaw-packaged-smoke-ready`, `prime-work://app/index.html`, 1.1.25 | **rc=0**, same |
+
+### x64 6.3 MB budget failure: attribution
+
+The pre-raise verifier failed the x64 **application bundle**:
+`682,817,484 B (651.19 MiB) > 676,331,520 B (645.00 MiB)` by **6,485,964 B**.
+The dmg/zip were also above the old ceilings (281.55 > 275 MiB; 273.86 > 265 MiB).
+
+Attribution is exact: the x64 app grew by **58,020,384 B** over the 9a2d x64 build
+(624,797,100 -> 682,817,484), and the official OMP x64 binary grew by exactly
+**58,020,384 B** (250,211,456 -> 308,231,840). The app.asar is unchanged
+(107,687,164 B in both). So the overrun is the larger official OMP 19.4.9 x64
+harness, not app code. `7a52b8c1` raises the shared ceilings to the next 5 MiB
+steps with the measured cause recorded: app 655, dmg 285, zip 275 MiB; all
+eacdc x64 metrics fit, and arm remains inside the same ceilings.
+
+### OMP 19.4.9 affected paths (official build, fork patches absent)
+
+Bundled harness is `omp/19.4.9` (hashes above). The documented vclaw-fork
+additions are absent in the official build: binary string probes return 0 for
+`publish-kb`, `session_command`, and `command_scoped_abort`. Base RPC v2 panel
+commands work (rows below). SDK compatibility note: agent-sdk 3.1.5, source
+build `1198deae`.
+
+### QA safe-storage isolation (observable per row)
+
+QA-only, worktree-local launch-helper/driver changes (NOT committed): setting
+`VCLAW_QA_MOCK_KEYCHAIN=1` appends Chromium `--use-mock-keychain`; the helper
+prints, per launch, `isolation keychain=mock(--use-mock-keychain) ud=<fresh per-row UD>
+local-state-before=absent copied=no` and the launched argv. The tracked eacdc
+driver already gives each row a fresh launch/stop with its own suffixed
+HOME/UD; no Local State is copied; no `security`/keychain command is run; the
+operator login/Chromium keychain is never read, reset or entered. All 8 row
+launches (4 arm + 4 x64) carry the isolation line and argv flag. For x64
+(Rosetta cold start) only the cosmetic readiness waits were extended
+(tab 10s->120s, panel 60s, composer 120s); pass criteria unchanged; arm used the
+stock waits.
+
+### Matrix (driver `scripts/qa/vclaw-drive.mjs`, explicit `--app`, 41720 serialized)
+
+| Row | arm64 | x64 |
+|---|---|---|
+| 1 Sign in listener | **PASS** (app-owned PID 57438) | **PASS** (app-owned PID 27643) |
+| 2 Composer `signin` normalization | **PASS** (`> /vclaw signin --wait 600000`; listener PID 59524) | **FAIL** - composer did not append the command row (before=0, after=0); screenshot `02-row2-composer.png` |
+| 3 Connect your agent auth URL | **PASS** (ipc-step URL; listener PID 61599) | **PASS** (ipc-step URL; listener PID 31079) |
+| 6 Negative timeout/replay | **PASS** (both attempts terminated, no claim URL) | **FAIL** - a `signin --wait 1` attempt produced no completed output row within 120s; screenshot `06-row6-negative.png` |
+| 4-5 | **BLOCKED** (operator IdP/claim; no credentials entered or approvals) | **BLOCKED** (same) |
+
+**Verdict (lead decision, 2026-12-09):**
+- **ACCEPTED - arm64 QA only.** eacdc arm64 gates are green and rows 1,2,3,6 PASS;
+  this is the arm64 QA evidence of record.
+- **HELD - x64.** Not a dual-arch release: verifier/smoke are green under the
+  explicit 7a52 budget, but x64 rows 2 and 6 FAIL under Rosetta. Together with the
+  observed OMP model-catalog timeouts and audio-service glitches, these are the
+  **remaining release blocker** and a separate x64 triage backlog.
+- Safe-storage isolation accepted as the QA method (8/8 launches: mock keychain,
+  fresh per-row UD, no Local State copy, operator keychain untouched).
+- The 9a2d section above remains SUPERSEDED; this eacdc result is the current record.
+- No public release, no dual-arch acceptance, and no commit/push beyond the
+  already-pushed `7a52b8c1` budget commit.
+
+### Evidence paths
+
+- Builds/verifiers: `/tmp/viz315c-arm64/`, `/tmp/viz315c-x64/`; logs
+  `/tmp/viz315c-{arm64,x64}-build.log`, `-verify2.log`; smoke markers in temp dirs.
+- Matrix: `/tmp/vizqa-315c-arm64-report.json`, `/tmp/vizqa-315c-x64-report3.json`;
+  per-row launch logs `/tmp/vizqa-315c-{arm64,x64}-home*-row*/launch.log`;
+  screenshots `/tmp/vizqa-315c-shots-arm64/`, `/tmp/vizqa-315c-shots-x64c/`.
+- x64 budget attribution: `/tmp/viz315c-x64-verify.log` (pre-raise failure) and
+  `/tmp/viz315c-x64-verify2.log` (7a52 pass).
