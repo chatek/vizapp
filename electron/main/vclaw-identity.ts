@@ -290,7 +290,7 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
     log('vizshare connect: refusing — agent-sdk credentials file exists but fails shape validation')
     return fail(
       'credentials_invalid',
-      'Connect your agent — the agent-sdk credentials file on this host exists but is malformed (bad public key or seed shape). ' +
+      'Sign up / Sign in — the agent-sdk credentials file on this host exists but is malformed (bad public key or seed shape). ' +
         'Refusing to run the connect flow over it: fixing or discarding it is a deliberate local action, never a silent re-mint.',
     )
   }
@@ -306,7 +306,7 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
         if (!free) {
           return fail(
             'signin_listener_busy',
-            'Connect your agent — the sign-in callback port is already in use by another sign-in (possibly one that was cancelled and is still closing). Wait for it to finish, then try again; nothing was minted.',
+            'Sign up / Sign in — the sign-in callback port is already in use by another sign-in (possibly one that was cancelled and is still closing). Wait for it to finish, then try again; nothing was minted.',
           )
         }
       }
@@ -373,7 +373,7 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
     if (options.verificationContext === true) {
       return fail(
         'signup_refused_in_verification',
-        'Connect your agent — verification context: login-only. Minting an identity (signup) is refused in packaged-smoke/verification runs; run the app normally.',
+        'Sign up / Sign in — verification context: login-only. Minting an identity (signup) is refused in packaged-smoke/verification runs; run the app normally.',
       )
     }
     const signup = await run(signupArgv(options.signupWaitSeconds ?? CONNECT_SIGNUP_WAIT_SECONDS))
