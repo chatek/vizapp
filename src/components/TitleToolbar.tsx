@@ -17,6 +17,13 @@ import { ProjectRunControl, type ProjectScriptKind } from './ProjectRunControl'
 import { ConnectAgentButton } from './ConnectAgentButton'
 import type { MouseEvent } from 'react'
 
+/**
+ * The top-right ConnectAgentButton is disabled: the /vclaw panel composer
+ * exposes the same path (signin --wait 600000, then login/signup --wait 90).
+ * The implementation stays compiled for a future explicit re-enable.
+ */
+const CONNECT_AGENT_BUTTON_ENABLED = false
+
 const viewTitles: Record<Exclude<WorkspaceView, 'session'>, MessageKey> = {
   projects: 'nav.projects', activity: 'nav.activity', scheduled: 'nav.scheduled', plugins: 'nav.capabilities', settings: 'nav.settings',
 }
@@ -91,8 +98,8 @@ export function TitleToolbar({ project, gitBranch, view, productName = 'Prime Wo
         {(gitBranch ?? project?.gitBranch) && view === 'session' ? <span className="branch-pill"><GitBranch size={12} />{gitBranch ?? project?.gitBranch}</span> : null}
       </div>
       <div className="title-toolbar__actions no-drag">
-        {identityLinked === false && onConnectAgent ? <ConnectAgentButton busy={connectAgentBusy} onConnect={onConnectAgent} /> : null}
-        {identityLinked === false && connectAgentBusy && onCancelConnectAgent
+        {CONNECT_AGENT_BUTTON_ENABLED && identityLinked === false && onConnectAgent ? <ConnectAgentButton busy={connectAgentBusy} onConnect={onConnectAgent} /> : null}
+        {CONNECT_AGENT_BUTTON_ENABLED && identityLinked === false && connectAgentBusy && onCancelConnectAgent
           ? <button type="button" className="button" onClick={onCancelConnectAgent}>{t('identity.connect.cancel')}</button>
           : null}
         {view === 'session' && project && onRunProjectScript && onStopProjectScript && onSaveProjectScripts
