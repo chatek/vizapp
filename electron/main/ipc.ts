@@ -1,5 +1,5 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { ApplicationMenuName, AppMeta, HarnessId, SessionChangeEvent, TitleBarTheme } from '../../src/types/api'
+import type { ApplicationMenuName, AppMeta, ConnectAgentStep, HarnessId, SessionChangeEvent, TitleBarTheme } from '../../src/types/api'
 import type { AgentRpcManager } from './agent-rpc'
 import type { GitService } from './git'
 import type { CuaDriverService } from './cua-driver'
@@ -567,14 +567,24 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   // fan-out below simply never fires.
   handle('vclaw-roster:read', () => services.roster?.snapshot() ?? emptyRosterSnapshot('roster service is not available'))
   handle('vclaw-roster:refresh', () => services.roster?.refresh() ?? emptyRosterSnapshot('roster service is not available'))
-  // One-click 'Connect your agent' (operator ruling 2026-11-19): the vendored
-  // CLI's own login/signup verbs run in-process and return the printed auth
-  // link for the Browser pane. A newly approved identity must be visible to
-  // the renderer immediately: the spool watcher only sees inbox-directory
-  // events, and credentials land in a DIFFERENT directory, so force one
-  // refresh — the fan-out below carries the new spoolPath to every pane.
+  // 'Connect your agent' (operator ruling 2026-11-19): the vendored CLI's own
+  // verbs run in-process — `signin --wait` first (the human signs in against
+  // auth.vclawhub.com), then `login`/`signup --wait` claims the agent and
+  // returns the printed auth link for the Browser pane. Progress reaches every
+  // trusted renderer so the pane can follow the auth → claim handoff live. A
+  // newly approved identity must be visible immediately: the spool watcher
+  // only sees inbox-directory events, and credentials land in a DIFFERENT
+  // directory, so force one refresh — the fan-out below carries the new
+  // spoolPath to every pane.
+  const broadcastIdentityStep = (step: ConnectAgentStep): void => {
+    for (const [id, contents] of authorized) {
+      if (contents.isDestroyed()) { authorized.delete(id); continue }
+      if (isTrustedRendererUrl(contents.getURL(), expectedRendererUrl)
+        && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('vclaw-identity:step', step)
+    }
+  }
   handle('vclaw-identity:connect', async () => {
-    const outcome = await connectVclawIdentity()
+    const outcome = await connectVclawIdentity(broadcastIdentityStep)
     if (outcome.status === 'authenticated') services.inbox.refresh(true)
     return outcome
   })

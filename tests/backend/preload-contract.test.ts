@@ -134,6 +134,7 @@ const SUBSCRIPTION_CASES: Array<[domain: string, method: string, channel: string
   ['sessions', 'onChanged', 'sessions:changed'],
   ['inbox', 'onChanged', 'vclaw-inbox:changed'],
   ['roster', 'onChanged', 'vclaw-roster:changed'],
+  ['vclawIdentity', 'onStep', 'vclaw-identity:step'],
   ['fabricIntents', 'onResult', 'fabric-intent:result'],
   ['vizshow', 'onChanged', 'vclaw-vizshow:changed'],
   ['vizshow', 'onShowsChanged', 'vclaw-vizshow:shows-changed'],

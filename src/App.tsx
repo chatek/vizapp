@@ -16,6 +16,7 @@ import { activityNotificationSignature, readClearedActivity, readClearedAttentio
 import { errorMessage } from '@/lib/errors'
 import { I18nProvider } from '@/lib/i18n'
 import { setVizshowNavigator } from '@/lib/vizshow-open'
+import { connectStepError, connectStepTarget } from '@/lib/connect-agent'
 import { openExternalUrl, revealPath } from '@/lib/desktop-actions'
 import { dismissSplashOverlay, primeSplashOverlayCap } from '@/lib/splash-overlay'
 import { availableCommandsFromEvent, availableCommandsFromResponse } from '@/lib/available-commands'
@@ -766,6 +767,23 @@ export default function App() {
     const unsubscribe = inbox.onChanged(apply)
     return () => { active = false; unsubscribe() }
   }, [bridge])
+  // Every step of the 'Connect your agent' flow lands here while the bridge lives:
+  // the sign-in link and the later claim link both open in-pane — pane navigation,
+  // never the system browser — and a mid-flow error is the only toast. Terminal
+  // outcomes still come back from `connect()` itself.
+  useEffect(() => {
+    const identity = bridge?.vclawIdentity
+    if (!identity?.onStep) return
+    return identity.onStep((step) => {
+      const target = connectStepTarget(step)
+      if (target !== null) {
+        openTerminalLink(target, false)
+        return
+      }
+      const message = connectStepError(step)
+      if (message !== null) setToast(message)
+    })
+  }, [bridge, openTerminalLink, setToast])
   const handleConnectAgent = useCallback(() => {
     const identity = bridge?.vclawIdentity
     if (!identity || connectAgentBusy) return

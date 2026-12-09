@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ConnectAgentStep } from '../../src/types/api'
+
 import { PACKAGED_SMOKE_FLAG } from './packaged-smoke'
 import { findSpoolPath, readOwnNkey, selfPrefix } from './inbox-spool'
 import { vclawCredentialsPath, vclawSdkRootDirectory } from './vclaw-sdk-root'
@@ -119,13 +121,13 @@ export interface VclawVerbOutcome {
   text: string
 }
 
-export type VclawVerbRunner = (argv: string[]) => Promise<VclawVerbOutcome>
+export type VclawVerbRunner = (argv: string[], onProgress?: (line: string) => void) => Promise<VclawVerbOutcome>
 
 export interface ConnectAgentOutcome {
   /** `link` = navigate the pane to claimUrl; `authenticated` = identity ready now. */
   status: 'link' | 'authenticated' | 'error'
-  /** Typed refusal reason: credentials shape-invalid, or signup refused in a verification context. */
-  code?: 'credentials_invalid' | 'signup_refused_in_verification'
+  /** Typed refusal reason: credentials shape-invalid, sign-in failed/timed out, or signup refused in a verification context. */
+  code?: 'credentials_invalid' | 'signin_failed' | 'signin_timeout' | 'signup_refused_in_verification'
   claimUrl?: string
   /** The verb's own human text, for the toast/console — never a parsed claim secret. */
   message: string
@@ -150,61 +152,113 @@ export interface ConnectFlowGuards {
    * specifically (forced false there — a packaged-smoke run never mints).
    */
   allowUnapproved?: boolean
+  /** Live flow progress: the sign-in link first, then the claim link or the terminal step. */
+  onStep?: (step: ConnectAgentStep) => void
+  /** `signin --wait` budget in ms (default: the SDK's own 600 s cap). */
+  signinWaitMs?: number
   /** Diagnostic sink for guard decisions; defaults to console.log in main. */
   log?: (message: string) => void
 }
 
 export const CONNECT_WAIT_SECONDS = 90
+export const CONNECT_SIGNIN_WAIT_MS = 600_000
 
 function claimUrlOf(outcome: VclawVerbOutcome): string | null {
   const url = outcome.data?.claimUrl
   return typeof url === 'string' && url.length > 0 ? url : null
 }
 
+/**
+ * The authorize URL in a `signin` progress line. Every authorize URL carries a
+ * `code_challenge=` PKCE parameter, which is what identifies it among the
+ * listener line and the banner.
+ */
+function authorizeUrlOf(line: string): string | null {
+  const match = line.match(/https?:\/\/[^\s"'<>]+/)
+  if (!match) return null
+  return match[0].includes('code_challenge=') ? match[0] : null
+}
+
 export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFlowGuards = {}, waitSeconds = CONNECT_WAIT_SECONDS): Promise<ConnectAgentOutcome> {
   const log = options.log ?? (() => undefined)
+  const onStep = options.onStep ?? (() => undefined)
+  const fail = (code: ConnectAgentOutcome['code'], message: string): ConnectAgentOutcome => {
+    onStep({ step: 'error', message })
+    return { status: 'error', code, message }
+  }
   if (options.credentialsState === 'invalid') {
     log('vizshare connect: refusing — agent-sdk credentials file exists but fails shape validation')
-    return {
-      status: 'error',
-      code: 'credentials_invalid',
-      message:
-        'Connect your agent — the agent-sdk credentials file on this host exists but is malformed (bad public key or seed shape). ' +
+    return fail(
+      'credentials_invalid',
+      'Connect your agent — the agent-sdk credentials file on this host exists but is malformed (bad public key or seed shape). ' +
         'Refusing to run the connect flow over it: fixing or discarding it is a deliberate local action, never a silent re-mint.',
-    }
+    )
+  }
+  // Step 1: the human signs in against auth.vclawhub.com. The `signin` verb
+  // prints its authorize link on a progress line and listens on loopback for
+  // the callback; only the first link (the one carrying code_challenge=) is
+  // surfaced. A verification run never blocks for ten minutes on a human.
+  if (options.verificationContext !== true) {
+    const signinWaitMs = options.signinWaitMs ?? CONNECT_SIGNIN_WAIT_MS
+    let authUrlEmitted = false
+    const signin = await runner(['signin', '--wait', String(signinWaitMs)], (line) => {
+      if (authUrlEmitted) return
+      const url = authorizeUrlOf(line)
+      if (!url) return
+      authUrlEmitted = true
+      onStep({ step: 'auth', url })
+    })
+    if (signin.exit !== 0) return fail('signin_failed', signin.text)
+    if (signin.data?.human !== 'signed-in') return fail('signin_timeout', signin.text)
+  } else {
+    log('vizshare connect: verification context — human sign-in skipped')
   }
   const wait = String(waitSeconds)
-  const verificationSignupRefusal = (): ConnectAgentOutcome => ({
-    status: 'error',
-    code: 'signup_refused_in_verification',
-    message:
-      'Connect your agent — verification context: login-only. Minting an identity (signup) is refused in packaged-smoke/verification runs; ' +
-      'run the app normally, or explicitly pass --allow-unapproved outside a smoke run.',
-  })
   const login = await runner(['login', '--wait', wait])
   const link = claimUrlOf(login)
   // A link in `data` wins even over a non-zero exit: signup's
   // approved-but-local-write-failed class keeps the URL in `data` on purpose,
   // so the caller can still finish in the browser without minting a new claim.
-  if (link) return { status: 'link', claimUrl: link, message: login.text }
-  if (login.data?.claim === 'approved') return { status: 'authenticated', message: login.text }
-  if (login.exit === 0) return { status: 'authenticated', message: login.text }
+  if (link) {
+    onStep({ step: 'claim', url: link })
+    return { status: 'link', claimUrl: link, message: login.text }
+  }
+  if (login.data?.claim === 'approved') {
+    onStep({ step: 'authenticated' })
+    return { status: 'authenticated', message: login.text }
+  }
+  if (login.exit === 0) {
+    onStep({ step: 'authenticated' })
+    return { status: 'authenticated', message: login.text }
+  }
   // Fabric-level fault (exit 3): re-running signup would hit the same wall.
-  if (login.exit !== 4) return { status: 'error', message: login.text }
+  if (login.exit !== 4) return fail(undefined, login.text)
   // No identity (or nothing pending to re-issue): signup is the next step —
   // but in a verification context it is refused unless the escape hatch is
   // explicitly set, and the hatch taking effect is ALWAYS logged.
   if (options.verificationContext === true) {
-    if (options.allowUnapproved !== true) return verificationSignupRefusal()
+    if (options.allowUnapproved !== true) {
+      return fail(
+        'signup_refused_in_verification',
+        'Connect your agent — verification context: login-only. Minting an identity (signup) is refused in packaged-smoke/verification runs; ' +
+          'run the app normally, or explicitly pass --allow-unapproved outside a smoke run.',
+      )
+    }
     log('vizshare connect: --allow-unapproved — verification-context signup EXPLICITLY ALLOWED; a fabric identity will be minted')
   }
   // No identity (or nothing pending to re-issue): `signup` mints the identity
   // and prints its auth link — the exact next step login's text prescribes.
   const signup = await runner(['signup', '--wait', wait])
   const signupLink = claimUrlOf(signup)
-  if (signupLink) return { status: 'link', claimUrl: signupLink, message: signup.text }
-  if (signup.data?.claimed === true || signup.exit === 0) return { status: 'authenticated', message: signup.text }
-  return { status: 'error', message: signup.text || login.text }
+  if (signupLink) {
+    onStep({ step: 'claim', url: signupLink })
+    return { status: 'link', claimUrl: signupLink, message: signup.text }
+  }
+  if (signup.data?.claimed === true || signup.exit === 0) {
+    onStep({ step: 'authenticated' })
+    return { status: 'authenticated', message: signup.text }
+  }
+  return fail(undefined, signup.text || login.text)
 }
 
 /* ── Vendored CLI adapter ────────────────────────────────────────────────────
@@ -216,7 +270,7 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
  */
 
 type VclawRunModule = {
-  runVclaw(argv: string[]): Promise<{ result: { state: string; data?: Record<string, unknown> }; exit: number; text: string }>
+  runVclaw(argv: string[], onProgress?: (line: string) => void): Promise<{ result: { state: string; data?: Record<string, unknown> }; exit: number; text: string }>
 }
 
 let verbRunnerPromise: Promise<VclawVerbRunner> | null = null
@@ -237,8 +291,8 @@ async function loadVclawVerbRunner(): Promise<VclawVerbRunner> {
     // beside the resolved dist entry.
     const entryUrl = import.meta.resolve('@vclawhub/agent')
     const module = await import(new URL('./vclaw/run.js', entryUrl).href) as VclawRunModule
-    return async (argv) => {
-      const { result, exit, text } = await module.runVclaw(argv)
+    return async (argv, onProgress) => {
+      const { result, exit, text } = await module.runVclaw(argv, onProgress)
       return { state: result.state, exit, data: result.data ?? {}, text }
     }
   })()
@@ -299,7 +353,7 @@ export function connectFlowContextFromArgv(argv: readonly string[] = process.arg
   return { verificationContext: false, allowUnapproved: false }
 }
 
-export function connectVclawIdentity(): Promise<ConnectAgentOutcome> {
+export function connectVclawIdentity(onStep?: (step: ConnectAgentStep) => void): Promise<ConnectAgentOutcome> {
   connectInFlight ??= withProfileSdkEnvironment(() => loadVclawVerbRunner().then((runner) => {
     const context = connectFlowContextFromArgv()
     const credentialsState = inspectCredentialsState((path) => readFileSync(path, 'utf8'), homedir())
@@ -307,6 +361,7 @@ export function connectVclawIdentity(): Promise<ConnectAgentOutcome> {
       credentialsState,
       verificationContext: context.verificationContext,
       allowUnapproved: context.allowUnapproved,
+      onStep,
       log: (message) => console.log(message),
     })
   }))

@@ -26,11 +26,25 @@ export type SessionStatus = 'idle' | 'running' | 'waiting' | 'complete' | 'faile
  */
 export type VclawInboxState = 'live' | 'cached' | 'unavailable'
 
-/** Outcome of the one-click 'Connect your agent' flow (vclaw-identity.ts is the source). */
+/**
+ * One progress step of the 'Connect your agent' flow (`vclaw-identity.ts` is the
+ * source). Steps are pushed while the flow still runs, because the human OIDC
+ * sign-in can take minutes: `auth` must be opened in the pane the moment the
+ * verb prints it, and the `claim` link only exists after sign-in succeeds.
+ */
+export type ConnectAgentStep =
+  | { step: 'auth'; url: string }
+  | { step: 'claim'; url: string }
+  | { step: 'authenticated' }
+  | { step: 'error'; message: string }
+
+/** Outcome of the 'Connect your agent' flow: human sign-in, then agent claim. */
 export interface ConnectAgentOutcome {
   /** `link` = open claimUrl in the Browser pane; `authenticated` = identity ready now. */
   status: 'link' | 'authenticated' | 'error'
   claimUrl?: string
+  /** Typed stop code (`signin_timeout`, `signin_failed`, …), absent on success. */
+  code?: string
   /** The verb's own human text, for toasts/console. */
   message: string
 }
@@ -1321,8 +1335,13 @@ export interface PrimeWorkApi {
    * 'unavailable'`); this section is the one-click bind affordance only.
    */
   vclawIdentity: {
-    /** Runs the vendored CLI's login/signup verbs; a link outcome must be opened in-pane. */
+    /**
+     * Runs human sign-in first, then the vendored CLI's claim verbs; a link
+     * outcome must be opened in-pane.
+     */
     connect(): Promise<ConnectAgentOutcome>
+    /** Live flow progress: `auth` and `claim` carry a URL to open in the Browser pane. */
+    onStep(callback: (step: ConnectAgentStep) => void): () => void
   }
   /**
    * Shared prompt auto-complete (VIZREGISTRY_PROMPT_COLLAB_2026-11-06 §8). The renderer never

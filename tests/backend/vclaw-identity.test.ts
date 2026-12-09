@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CONNECT_SIGNIN_WAIT_MS,
   CONNECT_WAIT_SECONDS,
   connectFlowContextFromArgv,
   inspectCredentialsState,
@@ -8,6 +9,7 @@ import {
   type VclawVerbOutcome,
   type VclawVerbRunner,
 } from '../../electron/main/vclaw-identity'
+import type { ConnectAgentStep } from '../../src/types/api'
 
 // The agentic-identity contract (operator ruling 2026-11-19, Q1): the agent
 // NKey is the desktop's ONLY identity. "Linked" is a filesystem fact — an nkey
@@ -43,51 +45,120 @@ describe('linked/not detection', () => {
 
 const verb = (partial: Partial<VclawVerbOutcome>): VclawVerbOutcome => ({ state: 'ok', exit: 0, data: {}, text: '', ...partial })
 
-function scriptedRunner(script: Array<{ argv: string[]; answer: VclawVerbOutcome }>): { runner: VclawVerbRunner; calls: string[][] } {
+function scriptedRunner(script: Array<{ argv: string[]; answer: VclawVerbOutcome; progress?: string[] }>): { runner: VclawVerbRunner; calls: string[][] } {
   const calls: string[][] = []
   return {
     calls,
-    runner: async (argv) => {
+    runner: async (argv, onProgress) => {
       calls.push(argv)
       const match = script.find((step) => step.argv[0] === argv[0])
       if (!match) throw new Error(`unexpected verb: ${argv.join(' ')}`)
+      for (const line of match.progress ?? []) onProgress?.(line)
       return match.answer
     },
   }
 }
 
+const SIGNED_IN = verb({ data: { human: 'signed-in' }, text: 'signed in' })
+const SIGNIN_ARGV = ['signin', '--wait', '600000']
+const LOGIN_ARGV = ['login', '--wait', '90']
+
 describe('connect flow — login first, signup only when login prescribes it', () => {
   it('returns the printed auth link from login for a pending claim', async () => {
     const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'degraded', data: { claim: 'pending', claimUrl: 'https://claim/a/1?proof=x' }, text: 'waiting for approval' }) },
     ])
     const outcome = await runConnectFlow(runner)
     expect(outcome).toEqual({ status: 'link', claimUrl: 'https://claim/a/1?proof=x', message: 'waiting for approval' })
-    expect(calls).toEqual([['login', '--wait', '90']])
+    expect(calls).toEqual([SIGNIN_ARGV, LOGIN_ARGV])
   })
 
-  it('reports authenticated when login already carries an approved identity', async () => {
+  it('emits the human sign-in URL once from the progress stream, then the claim link', async () => {
+    const steps: ConnectAgentStep[] = []
+    const authorizeUrl = 'https://auth.vclawhub.com/oauth2/authorize?client_id=vizmaster&code_challenge=abc123&state=s1'
+    const { runner } = scriptedRunner([
+      {
+        argv: ['signin'],
+        answer: SIGNED_IN,
+        progress: [
+          'vclaw signin — open this link in a browser and sign in:',
+          `  <${authorizeUrl}>`,
+          `  ${authorizeUrl}&duplicate=1`,
+          'listening on http://localhost:41720/callback (up to 600s)',
+        ],
+      },
+      { argv: ['login'], answer: verb({ state: 'degraded', data: { claim: 'pending', claimUrl: 'https://login.vclawhub.com/a/hash' }, text: 'waiting for approval' }) },
+    ])
+    const outcome = await runConnectFlow(runner, { onStep: (step) => steps.push(step) })
+    expect(steps).toEqual([
+      { step: 'auth', url: authorizeUrl },
+      { step: 'claim', url: 'https://login.vclawhub.com/a/hash' },
+    ])
+    expect(outcome).toEqual({ status: 'link', claimUrl: 'https://login.vclawhub.com/a/hash', message: 'waiting for approval' })
+  })
+
+  it('reports signin_timeout when signin exits 0 with a pending human, and never runs login', async () => {
+    const steps: ConnectAgentStep[] = []
     const { runner, calls } = scriptedRunner([
-      { argv: ['login'], answer: verb({ data: { claim: 'approved', nkey: NKEY }, text: 'already authenticated' }) },
+      { argv: ['signin'], answer: verb({ data: { human: 'pending' }, text: 'human sign-in timed out' }) },
+      { argv: ['login'], answer: verb({ data: { claim: 'approved', nkey: NKEY } }) },
+    ])
+    const outcome = await runConnectFlow(runner, { onStep: (step) => steps.push(step) })
+    expect(outcome).toEqual({ status: 'error', code: 'signin_timeout', message: 'human sign-in timed out' })
+    expect(calls).toEqual([SIGNIN_ARGV])
+    expect(steps).toEqual([{ step: 'error', message: 'human sign-in timed out' }])
+  })
+
+  it('reports signin_failed when the signin listener cannot bind', async () => {
+    const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: verb({ state: 'unavailable', exit: 3, data: { reason: 'EADDRINUSE' }, text: 'cannot listen on loopback' }) },
+      { argv: ['login'], answer: verb({ data: { claim: 'approved', nkey: NKEY } }) },
     ])
     const outcome = await runConnectFlow(runner)
+    expect(outcome).toEqual({ status: 'error', code: 'signin_failed', message: 'cannot listen on loopback' })
+    expect(calls).toEqual([SIGNIN_ARGV])
+  })
+
+  it('runs login without an auth step when the human is already signed in', async () => {
+    const steps: ConnectAgentStep[] = []
+    const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
+      { argv: ['login'], answer: verb({ data: { claim: 'approved', nkey: NKEY }, text: 'already authenticated' }) },
+    ])
+    const outcome = await runConnectFlow(runner, { onStep: (step) => steps.push(step) })
     expect(outcome.status).toBe('authenticated')
-    expect(calls).toHaveLength(1)
+    expect(calls).toEqual([SIGNIN_ARGV, LOGIN_ARGV])
+    expect(steps).toEqual([{ step: 'authenticated' }])
   })
 
   it('falls through to signup when login classifies the host as needsSignup, and surfaces signup link', async () => {
     const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'unavailable', exit: 4, data: { needsSignup: true }, text: 'no identity on this host' }) },
       { argv: ['signup'], answer: verb({ state: 'degraded', data: { claimed: false, claimUrl: 'https://claim/a/2?proof=y' }, text: 'claim link for anon' }) },
     ])
     const outcome = await runConnectFlow(runner)
     expect(outcome.status).toBe('link')
     expect(outcome.claimUrl).toBe('https://claim/a/2?proof=y')
-    expect(calls.map((argv) => argv[0])).toEqual(['login', 'signup'])
+    expect(calls.map((argv) => argv[0])).toEqual(['signin', 'login', 'signup'])
+  })
+
+  it('emits the claim step for the signup fallback link', async () => {
+    const steps: ConnectAgentStep[] = []
+    const { runner } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
+      { argv: ['login'], answer: verb({ state: 'unavailable', exit: 4, data: { needsSignup: true }, text: 'no identity on this host' }) },
+      { argv: ['signup'], answer: verb({ state: 'degraded', data: { claimed: false, claimUrl: 'https://login.vclawhub.com/a/signup' }, text: 'claim link' }) },
+    ])
+    const outcome = await runConnectFlow(runner, { onStep: (step) => steps.push(step) })
+    expect(outcome.claimUrl).toBe('https://login.vclawhub.com/a/signup')
+    expect(steps).toEqual([{ step: 'claim', url: 'https://login.vclawhub.com/a/signup' }])
   })
 
   it('reports authenticated when signup completes the claim inside its wait', async () => {
     const { runner } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'unavailable', exit: 4, data: { needsSignup: true } }) },
       { argv: ['signup'], answer: verb({ data: { claimed: true, steward: 'op' }, text: 'approved ✓' }) },
     ])
@@ -99,6 +170,7 @@ describe('connect flow — login first, signup only when login prescribes it', (
     // signup's approved-but-local-write-failed class keeps claimUrl in data so
     // the caller can still finish in the browser without minting a new claim.
     const { runner } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'unavailable', exit: 4, data: { needsSignup: true } }) },
       { argv: ['signup'], answer: verb({ state: 'unavailable', exit: 3, data: { sessionId: 's', claimUrl: 'https://claim/a/3' }, text: 'local write failed' }) },
     ])
@@ -108,15 +180,17 @@ describe('connect flow — login first, signup only when login prescribes it', (
 
   it('does not run signup on a fabric fault (exit 3) — the same wall would meet it', async () => {
     const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'unavailable', exit: 3, text: 'cannot reach the fabric' }) },
     ])
     const outcome = await runConnectFlow(runner)
     expect(outcome.status).toBe('error')
-    expect(calls).toHaveLength(1)
+    expect(calls).toEqual([SIGNIN_ARGV, LOGIN_ARGV])
   })
 
   it('reports error when signup fails too, carrying signup text', async () => {
     const { runner } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: verb({ state: 'unavailable', exit: 4, data: { needsSignup: true }, text: 'no identity' }) },
       { argv: ['signup'], answer: verb({ state: 'unavailable', exit: 4, text: 'signup was refused' }) },
     ])
@@ -126,6 +200,7 @@ describe('connect flow — login first, signup only when login prescribes it', (
 
   it('waits the documented number of seconds', () => {
     expect(CONNECT_WAIT_SECONDS).toBe(90)
+    expect(CONNECT_SIGNIN_WAIT_MS).toBe(600_000)
   })
 })
 
@@ -193,12 +268,24 @@ describe('connect flow guards', () => {
 
   it('keeps the interactive path unchanged: signup still runs outside verification contexts', async () => {
     const { runner, calls } = scriptedRunner([
+      { argv: ['signin'], answer: SIGNED_IN },
       { argv: ['login'], answer: needsSignup },
       { argv: ['signup'], answer: signupLink },
     ])
     const outcome = await runConnectFlow(runner)
     expect(outcome.status).toBe('link')
-    expect(calls.map((argv) => argv[0])).toEqual(['login', 'signup'])
+    expect(calls.map((argv) => argv[0])).toEqual(['signin', 'login', 'signup'])
+  })
+
+  it('skips human sign-in in a verification context — no signin call, no auth step', async () => {
+    const steps: ConnectAgentStep[] = []
+    const { runner, calls } = scriptedRunner([
+      { argv: ['login'], answer: verb({ data: { claim: 'approved', nkey: NKEY } }) },
+    ])
+    const outcome = await runConnectFlow(runner, { verificationContext: true, onStep: (step) => steps.push(step) })
+    expect(outcome.status).toBe('authenticated')
+    expect(calls).toEqual([LOGIN_ARGV])
+    expect(steps).toEqual([{ step: 'authenticated' }])
   })
 
   it('escape hatch (--allow-unapproved) logs and proceeds with signup in a verification context', async () => {

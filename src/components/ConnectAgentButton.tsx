@@ -8,10 +8,11 @@ interface ConnectAgentButtonProps {
 
 /**
  * The un-linked shell affordance (operator ruling 2026-11-19): one click runs
- * the vendored CLI's login/signup verbs and the printed auth link opens in the
- * Browser pane — never the system browser, and deliberately NOT a sign-in
- * form: the agent NKey is the desktop's only identity, the human just approves
- * the binding once.
+ * the vendored CLI's flow — the human signs in first (`signin --wait`, OIDC in
+ * the Browser pane), then approves the agent claim (`login`/`signup`), whose
+ * link opens in that same pane — never the system browser, and deliberately
+ * NOT a sign-in form: the agent NKey is the desktop's only identity, the human
+ * only approves the binding.
  */
 export function ConnectAgentButton({ busy, onConnect }: ConnectAgentButtonProps) {
   const { t } = useI18n()
