@@ -43,8 +43,9 @@ export interface ConnectAgentOutcome {
   /** `link` = open claimUrl in the Browser pane; `authenticated` = identity ready now. */
   status: 'link' | 'authenticated' | 'error'
   claimUrl?: string
-  /** Typed stop code (`signin_timeout`, `signin_failed`, …), absent on success. */
-  code?: string
+  /** Typed stop code, absent on success. `cancelled` is user-requested, never a toast. */
+  code?: 'credentials_invalid' | 'signin_failed' | 'signin_timeout' | 'signin_listener_busy'
+    | 'signup_refused_in_verification' | 'signup_incomplete' | 'claim_unconfirmed' | 'cancelled'
   /** The verb's own human text, for toasts/console. */
   message: string
 }
@@ -1340,6 +1341,12 @@ export interface PrimeWorkApi {
      * outcome must be opened in-pane.
      */
     connect(): Promise<ConnectAgentOutcome>
+    /**
+     * Stops waiting on an in-flight connect (bounded cancel for the 10-minute
+     * human sign-in). The in-process verb cannot be interrupted, but the UI is
+     * released and the flow returns `code: 'cancelled'`.
+     */
+    cancel(): void
     /** Live flow progress: `auth` and `claim` carry a URL to open in the Browser pane. */
     onStep(callback: (step: ConnectAgentStep) => void): () => void
   }

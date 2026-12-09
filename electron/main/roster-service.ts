@@ -1,7 +1,5 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import type { VclawInboxMessage, VclawInboxSnapshot } from './inbox-spool'
-import { vclawSdkRootDirectory } from './vclaw-sdk-root'
+import { withProfileSdkEnvironment } from './vclaw-profile-env'
 import { isRecord } from './validation'
 import type { ConsentReading } from './consent-client'
 import type { IdentityResolver } from './identity-resolver'
@@ -275,29 +273,6 @@ type VclawRunModule = {
 }
 
 let defaultRunnerPromise: Promise<VclawRosterRunner> | null = null
-
-/**
- * Pins the member-profile agent-sdk root around an in-process verb run, exactly
- * as the identity flow does: a member profile must not let the CLI's default
- * `~/.config/vclaw` paths win over `<root>/config`.
- */
-async function withProfileSdkEnvironment<T>(run: () => Promise<T>): Promise<T> {
-  const sdkRoot = vclawSdkRootDirectory()
-  if (!sdkRoot) return run()
-  const root = join(homedir(), sdkRoot)
-  const previousHome = process.env.VCLAW_HOME
-  const previousCredsDir = process.env.VCLAW_CREDS_DIR
-  process.env.VCLAW_HOME = root
-  process.env.VCLAW_CREDS_DIR = join(root, 'config')
-  try {
-    return await run()
-  } finally {
-    if (previousHome === undefined) delete process.env.VCLAW_HOME
-    else process.env.VCLAW_HOME = previousHome
-    if (previousCredsDir === undefined) delete process.env.VCLAW_CREDS_DIR
-    else process.env.VCLAW_CREDS_DIR = previousCredsDir
-  }
-}
 
 function loadDefaultRunner(): Promise<VclawRosterRunner> {
   defaultRunnerPromise ??= (async () => {

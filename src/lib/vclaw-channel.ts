@@ -45,10 +45,14 @@ function contentText(content: unknown): string {
  * `/vclaw signin` without `--wait` prints an authorization URL but never starts
  * the SDK's loopback listener, so the IdP redirect to
  * `http://localhost:41720/callback` fails with "localhost refused to connect".
- * Every interactive sign-in this channel dispatches therefore carries a
- * listener window; `--wait` / `--wait=N` invocations are left exactly as typed.
+ * `signin --wait` is in MILLISECONDS (cap 600 000 = the SDK's 10-minute
+ * window), so the appended value is the cap itself, never a seconds-shaped
+ * `600`. The vendored extension also rewrites any signin wait to 600000 before
+ * its background run; spelling the real unit here keeps that rewrite an
+ * optimisation, not the only thing preventing a 0.6 s listener.
+ * `--wait` / `--wait=N` invocations typed by the operator are left as typed.
  */
-const SIGNIN_LISTEN_WINDOW = '--wait 600'
+const SIGNIN_LISTEN_WINDOW = '--wait 600000'
 const SIGNIN_WAIT_FLAG = /(?:^|\s)--wait(?:=|\s|$)/
 const SIGNIN_VERB = /^\/vclaw\s+signin(?:\s|$)/
 

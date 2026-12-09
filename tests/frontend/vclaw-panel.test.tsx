@@ -74,7 +74,7 @@ describe('VclawPanel quick commands', () => {
     const buttons = $('.inspector-vclaw__action') as HTMLButtonElement[]
     expect(buttons.map((button) => button.textContent)).toEqual(['Status', 'Who', 'Doctor', 'Sign in'])
 
-    const expected = ['/vclaw status', '/vclaw who', '/vclaw doctor', '/vclaw signin --wait 600']
+    const expected = ['/vclaw status', '/vclaw who', '/vclaw doctor', '/vclaw signin --wait 600000']
     for (const [index, command] of expected.entries()) {
       await act(async () => {
         buttons[index].click()
@@ -203,7 +203,7 @@ describe('VclawPanel composer', () => {
     await pressKey('Enter')
 
     expect(onRunCommand).toHaveBeenCalledTimes(1)
-    expect(onRunCommand).toHaveBeenCalledWith('/vclaw signin --wait 600')
+    expect(onRunCommand).toHaveBeenCalledWith('/vclaw signin --wait 600000')
   })
 
   it('dispatches an already-slashed non-vclaw command unchanged on Enter', async () => {

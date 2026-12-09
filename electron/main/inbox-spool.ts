@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { VclawInboxMessage, VclawInboxSnapshot, VclawInboxState } from '../../src/types/api'
 import { describeInboxState, INBOX_STATE_LABEL } from '../../src/lib/inbox-state'
-import { inboxSpoolDirectory, vclawCredentialsPath } from './vclaw-sdk-root'
+import { inboxSpoolDirectory, vclawConfigDirectory, vclawCredentialsPath, vclawPendingFlagPath } from './vclaw-sdk-root'
 
 export type { VclawInboxMessage, VclawInboxSnapshot, VclawInboxState }
 export { describeInboxState, INBOX_STATE_LABEL }
@@ -77,6 +77,37 @@ function readNkeyAt(readFile: (path: string) => string, path: string): string | 
     return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
   } catch {
     return null
+  }
+}
+
+/**
+ * True while the SDK's pending-claim flag names THIS identity. `beginSignup`
+ * persists the seed and the flag BEFORE the human approves, so credentials
+ * alone are not evidence of a usable identity: an unlinked shell must keep the
+ * connect affordance until the approval poll clears the flag.
+ *
+ * The flag is identity-keyed (`signup.js` writes the public key; `status` is
+ * conservative for an empty/unreadable flag). A flag naming a DIFFERENT key is
+ * stale and does not describe this identity.
+ */
+export function hasPendingClaim(
+  readFile: (path: string) => string,
+  listDirectory: (path: string) => string[],
+  home: string,
+  nkey: string,
+): boolean {
+  let entries: string[]
+  try {
+    entries = listDirectory(vclawConfigDirectory(home))
+  } catch {
+    return false
+  }
+  if (!entries.includes('.pending')) return false
+  try {
+    const body = readFile(vclawPendingFlagPath(home)).trim()
+    return body.length === 0 || body === nkey
+  } catch {
+    return true
   }
 }
 

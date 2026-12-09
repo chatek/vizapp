@@ -54,6 +54,7 @@ interface TitleToolbarProps {
   identityLinked?: boolean | null
   connectAgentBusy?: boolean
   onConnectAgent?(): void
+  onCancelConnectAgent?(): void
   voiceOpen?: boolean
   onToggleVoice?(): void
   activeProjectScriptKind?: ProjectScriptKind
@@ -63,7 +64,7 @@ interface TitleToolbarProps {
   platform?: NodeJS.Platform
 }
 
-export function TitleToolbar({ project, gitBranch, view, productName = 'Prime Work', sidebarOpen, inspectorOpen, terminalOpen, voiceOpen = false, activeProjectScriptKind, identityLinked = null, connectAgentBusy = false, onConnectAgent, theme, onSetTheme, onToggleSidebar, onToggleInspector, onToggleTerminal, onOpenBrowser, onToggleVoice, onRunProjectScript, onStopProjectScript, onSaveProjectScripts, platform = 'darwin' }: TitleToolbarProps) {
+export function TitleToolbar({ project, gitBranch, view, productName = 'Prime Work', sidebarOpen, inspectorOpen, terminalOpen, voiceOpen = false, activeProjectScriptKind, identityLinked = null, connectAgentBusy = false, onConnectAgent, onCancelConnectAgent, theme, onSetTheme, onToggleSidebar, onToggleInspector, onToggleTerminal, onOpenBrowser, onToggleVoice, onRunProjectScript, onStopProjectScript, onSaveProjectScripts, platform = 'darwin' }: TitleToolbarProps) {
   const { t } = useI18n()
   const sidebarShortcut = shortcutLabel(platform, ['Primary', 'B'])
   const terminalShortcut = shortcutLabel(platform, ['Primary', 'J'])
@@ -91,6 +92,9 @@ export function TitleToolbar({ project, gitBranch, view, productName = 'Prime Wo
       </div>
       <div className="title-toolbar__actions no-drag">
         {identityLinked === false && onConnectAgent ? <ConnectAgentButton busy={connectAgentBusy} onConnect={onConnectAgent} /> : null}
+        {identityLinked === false && connectAgentBusy && onCancelConnectAgent
+          ? <button type="button" className="button" onClick={onCancelConnectAgent}>{t('identity.connect.cancel')}</button>
+          : null}
         {view === 'session' && project && onRunProjectScript && onStopProjectScript && onSaveProjectScripts
           ? <ProjectRunControl project={project} activeKind={activeProjectScriptKind} onRun={onRunProjectScript} onStop={onStopProjectScript} onSave={onSaveProjectScripts} />
           : null}

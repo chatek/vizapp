@@ -560,7 +560,10 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   handle('schedules:resume', (_event, id) => services.schedules.resume(id))
   handle('schedules:delete', (_event, id) => services.schedules.delete(id))
   handle('schedules:run-now', (_event, id) => services.schedules.runNow(id))
-  handle('vclaw-inbox:read', () => services.inbox.snapshot())
+  // A read recomputes: the spool watcher only sees the inbox directory, while
+  // approval writes credentials in the config directory. A cached snapshot
+  // would keep reporting the pre-approval identity forever.
+  handle('vclaw-inbox:read', () => services.inbox.refresh())
   // The roster reads exactly like the inbox: a snapshot for `read`, a poll for
   // `refresh` (the renderer calls it after a `/vclaw join` completes; there is
   // no main-process join event to observe). Flag-off publishes nothing, so the
@@ -569,25 +572,40 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   handle('vclaw-roster:refresh', () => services.roster?.refresh() ?? emptyRosterSnapshot('roster service is not available'))
   // 'Connect your agent' (operator ruling 2026-11-19): the vendored CLI's own
   // verbs run in-process — `signin --wait` first (the human signs in against
-  // auth.vclawhub.com), then `login`/`signup --wait` claims the agent and
-  // returns the printed auth link for the Browser pane. Progress reaches every
-  // trusted renderer so the pane can follow the auth → claim handoff live. A
-  // newly approved identity must be visible immediately: the spool watcher
-  // only sees inbox-directory events, and credentials land in a DIFFERENT
-  // directory, so force one refresh — the fan-out below carries the new
-  // spoolPath to every pane.
+  // auth.vclawhub.com), then the no-wait `login` probe / `signup --wait 0`
+  // mint the claim link immediately and a bounded `login --wait` poll observes
+  // approval. Progress reaches every trusted renderer so the pane can follow
+  // the auth → claim handoff live. Identity changes land in the CONFIG
+  // directory (invisible to the spool watcher), so the claim and authenticated
+  // steps refresh the snapshot before the fan-out carries it to every pane.
   const broadcastIdentityStep = (step: ConnectAgentStep): void => {
+    // Identity is a filesystem fact that lands in the CONFIG directory, which
+    // the spool watcher never sees. A claim link means credentials exist but
+    // approval is pending (the pending-aware snapshot keeps reporting
+    // unlinked); the authenticated step means the flag cleared and the shell
+    // must flip WITHOUT a restart.
+    if (step.step === 'claim') services.inbox.refresh()
+    if (step.step === 'authenticated') services.inbox.refresh(true)
     for (const [id, contents] of authorized) {
       if (contents.isDestroyed()) { authorized.delete(id); continue }
       if (isTrustedRendererUrl(contents.getURL(), expectedRendererUrl)
         && isTrustedRendererUrl(contents.mainFrame.url, expectedRendererUrl)) contents.send('vclaw-identity:step', step)
     }
   }
+  let connectAbort: AbortController | null = null
   handle('vclaw-identity:connect', async () => {
-    const outcome = await connectVclawIdentity(broadcastIdentityStep)
-    if (outcome.status === 'authenticated') services.inbox.refresh(true)
-    return outcome
+    connectAbort?.abort()
+    const controller = new AbortController()
+    connectAbort = controller
+    try {
+      return await connectVclawIdentity(broadcastIdentityStep, controller.signal)
+    } finally {
+      if (connectAbort === controller) connectAbort = null
+    }
   })
+  // Bounded cancel for the 10-minute sign-in wait. The verb itself cannot be
+  // interrupted, but the renderer stops waiting and can retry immediately.
+  on('vclaw-identity:cancel', () => { connectAbort?.abort() })
   const unsubscribeInbox = services.inbox.onSnapshot((snapshot) => {
     for (const [id, contents] of authorized) {
       if (contents.isDestroyed()) { authorized.delete(id); continue }

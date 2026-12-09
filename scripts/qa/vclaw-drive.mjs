@@ -1,0 +1,1269 @@
+#!/usr/bin/env node
+/*
+ * vclaw-drive.mjs — drive the packaged VizMaster /vclaw panel over CDP.
+ *
+ * The hardened QA build has Electron fuses that make Playwright's
+ * `_electron.launch` hang, so the only automated door is Chromium's Remote
+ * Debugging Protocol. This driver launches a disposable packaged instance
+ * through scripts/qa/vclaw-panel-launch.sh, connects with `connectOverCDP`,
+ * and runs the six handoff probes, writing per-row evidence to a JSON report.
+ *
+ * It never touches the operator's default profile: the launch helper owns the
+ * isolated HOME/user-data-dir rules and this script only passes explicit
+ * --app/--profile-dir/--ud-dir/--port values through to it.
+ *
+ * Usage:
+ *   node scripts/qa/vclaw-drive.mjs --app <VizMaster.app> [options]
+ *
+ * Options:
+ *   --app <path>              packaged app bundle (default /Users/chance/Applications/VizMaster.app;
+ *                             the run FAILS if the bundle or its VizMaster binary is missing)
+ *   --profile-dir <dir>       throwaway HOME passed to the launch helper
+ *                             (default /tmp/vizqa-drive-home-<port>)
+ *   --ud-dir <dir>            throwaway Chromium user-data-dir
+ *                             (default /tmp/vizqa-drive-ud-<port>)
+ *   --port <n>                CDP port (default 9560; 14222 is refused by the helper)
+ *   --probes <list|all>       comma-separated probe numbers (default 1,2,3,4,5,6
+ *                             when --commands is absent; none when --commands is present)
+ *   --commands "<a>|<b>"      additionally dispatch panel commands and record their rows
+ *   --human-wait <seconds>    how long to wait for the human IdP sign-in + claim approval
+ *                             in probes 4/5 (default 0: record the prerequisite and move on)
+ *   --listener-timeout <s>    max wait for the loopback listener/panel line (default 60)
+ *   --connect-timeout <s>     max wait for the auth URL after clicking Connect (default 60)
+ *   --negative-timeout <s>    max wait for a `signin --wait 1` attempt to finish (default 120)
+ *   --command-timeout <s>     max wait per extra --commands entry (default 180)
+ *   --out <file>              JSON report path (default /tmp/vizqa-drive-report.json)
+ *   --shots <dir>             screenshot directory (default /tmp/vizqa-shots)
+ *   --no-launch               attach to an existing instance (requires --cdp)
+ *   --cdp <url>               existing CDP endpoint, e.g. http://127.0.0.1:9560
+ *   --keep                    leave the launched app running (and print the stop command)
+ *   -h, --help                print this help
+ *
+ * The six probes (matrix rows in docs/lanes/2026-12-09-connect-agent-handoff-qa-build.md):
+ *   1. Sign in quick action: panel listener line + 127.0.0.1:41720 listener, and the
+ *      listener's owner PID must descend from this run's app (a foreign PID FAILS).
+ *   2. Composer `signin` normalizes to `> /vclaw signin --wait 600` in the command echo.
+ *   3. Connect your agent: auth URL in the pane/targets + an app-owned listener.
+ *   4. Claim step: `https://login.vclawhub.com/a/<hash>` in the pane or the IPC step
+ *      (needs the human IdP login; without --human-wait it is recorded BLOCKED).
+ *   5. Identity refresh: inbox state flips to linked and the Connect button disappears
+ *      after leaving the focus pane (again needs the human approval).
+ *   6. Negative timeout/replay: `signin --wait 1` twice (the second replays the expired
+ *      pending attempt); each must terminate with the verb's own text and never surface
+ *      a claim URL.
+ *
+ * Exit codes: 0 every selected row PASS, 1 any FAIL/fatal, 2 no FAIL but BLOCKED/SKIP
+ * rows (normally probes 4/5 without --human-wait).
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/**
+ * Renderer-side probe store. `page.evaluate` runs these functions in the page,
+ * so the store lives on `window`; these typedefs keep that access typed without
+ * pretending the real app's Window interface owns a QA-only field.
+ * @typedef {Object} VclawDriveStep
+ * @property {string} step
+ * @property {string} [url]
+ * @property {string} [message]
+ * @property {number} at
+ *
+ * @typedef {Object} VclawDriveInbox
+ * @property {string} [state]
+ * @property {string | null} [identitySource]
+ * @property {string} [spoolPath]
+ * @property {number} [unread]
+ * @property {boolean} [sessionOpen]
+ * @property {string} [observedAt]
+ * @property {number} at
+ *
+ * @typedef {Object} VclawDriveProbeStore
+ * @property {VclawDriveStep[]} steps
+ * @property {VclawDriveInbox | null} inbox
+ * @property {number} installedAt
+ *
+ * @typedef {Window & { __vclawDriveProbe?: VclawDriveProbeStore }} VclawDriveWindow
+ */
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..')
+const LAUNCH_HELPER = join(SCRIPT_DIR, 'vclaw-panel-launch.sh')
+const LISTENER_PORT = 41720
+const LISTENER_LINE = /listening on https?:\/\/(?:localhost|127\.0\.0\.1):41720\/callback/
+const AUTH_URL = /https:\/\/auth\.vclawhub\.com\/oauth2\/authorize/
+const CLAIM_URL = /https:\/\/login\.vclawhub\.com\/a\//
+const CONNECT_SELECTOR =
+  'button[aria-label*="approve this agent"], button[aria-label*="确认此智能体"]'
+const FOCUS_BACK_SELECTOR = 'button[aria-label="Back to VizShows (Esc)"]'
+const VCLAW_TAB_SELECTOR = '#inspector-tab-vclaw'
+const VCLAW_PANEL_SELECTOR = '.inspector-vclaw'
+const COMPOSER_SELECTOR = 'textarea[aria-label="VClaw command"]'
+const INSPECTOR_TOGGLE_SELECTOR = 'button[aria-label="Toggle inspector"]'
+
+const PROBE_NAMES = {
+  1: 'sign-in listener + owner PID',
+  2: 'composer signin argv',
+  3: 'Connect auth step',
+  4: 'claim step',
+  5: 'identity refresh + button disappearance',
+  6: 'negative timeout/replay',
+}
+
+const USAGE = `vclaw-drive.mjs — drive the packaged VizMaster /vclaw panel over CDP.
+
+Launches a disposable packaged instance through scripts/qa/vclaw-panel-launch.sh
+and runs the six handoff probes with per-row evidence.
+
+Usage:
+  node scripts/qa/vclaw-drive.mjs --app <VizMaster.app> [options]
+
+Options:
+  --app <path>            packaged app bundle (default /Users/chance/Applications/VizMaster.app)
+  --profile-dir <dir>     throwaway HOME (default /tmp/vizqa-drive-home-<port>)
+  --ud-dir <dir>          throwaway Chromium user-data-dir (default /tmp/vizqa-drive-ud-<port>)
+  --port <n>              CDP port (default 9560)
+  --probes <list|all>     comma-separated probe numbers (default 1,2,3,4,5,6;
+                          none when --commands is present)
+  --commands "<a>|<b>"    additionally dispatch panel commands and record their rows
+  --human-wait <seconds>  wait for the human IdP sign-in + claim approval in probes 4/5
+                          (default 0: record the prerequisite and move on)
+  --listener-timeout <s>  max wait for the listener/panel line (default 60)
+  --connect-timeout <s>   max wait for the auth URL after clicking Connect (default 60)
+  --negative-timeout <s>  max wait for a signin --wait 1 attempt (default 120)
+  --command-timeout <s>   max wait per extra --commands entry (default 180)
+  --out <file>            JSON report (default /tmp/vizqa-drive-report.json)
+  --shots <dir>           screenshots (default /tmp/vizqa-shots)
+  --no-launch             attach to an existing instance (requires --cdp)
+  --cdp <url>             existing CDP endpoint, e.g. http://127.0.0.1:9560
+  --keep                  leave the launched app running
+  -h, --help              print this help
+
+Probes:
+  1  Sign in quick action: listener line + 127.0.0.1:41720 listener owned by this app.
+  2  Composer \`signin\` normalizes to \`> /vclaw signin --wait 600\`.
+  3  Connect your agent: auth URL surfaced + app-owned loopback listener.
+  4  Claim step: login.vclawhub.com/a/<hash> (needs the human IdP login).
+  5  Identity refresh: inbox becomes linked and the Connect button disappears.
+  6  Negative timeout/replay: two \`signin --wait 1\` attempts, no claim URL surfaced.
+
+Exit codes: 0 all PASS, 1 any FAIL/fatal, 2 BLOCKED/SKIP rows and no FAIL.
+`
+
+const sleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+const now = () => new Date().toISOString()
+const log = (...parts) => console.error('[vclaw-drive]', ...parts)
+const tail = (text, max = 2000) => (typeof text === 'string' && text.length > max ? `…${text.slice(-max)}` : text)
+
+function usageError(message) {
+  console.error(`vclaw-drive: ${message}\n`)
+  console.error(USAGE)
+  process.exit(64)
+}
+
+function parseArgs(argv) {
+  const args = {
+    app: '/Users/chance/Applications/VizMaster.app',
+    profileDir: null,
+    udDir: null,
+    port: 9560,
+    probes: null,
+    commands: null,
+    humanWait: 0,
+    listenerTimeout: 60,
+    connectTimeout: 60,
+    negativeTimeout: 120,
+    commandTimeout: 180,
+    out: '/tmp/vizqa-drive-report.json',
+    shots: '/tmp/vizqa-shots',
+    noLaunch: false,
+    cdp: null,
+    keep: false,
+  }
+  const valueFlags = {
+    app: 'app',
+    'profile-dir': 'profileDir',
+    'ud-dir': 'udDir',
+    port: 'port',
+    probes: 'probes',
+    commands: 'commands',
+    'human-wait': 'humanWait',
+    'listener-timeout': 'listenerTimeout',
+    'connect-timeout': 'connectTimeout',
+    'negative-timeout': 'negativeTimeout',
+    'command-timeout': 'commandTimeout',
+    out: 'out',
+    shots: 'shots',
+    cdp: 'cdp',
+  }
+  const boolFlags = { 'no-launch': 'noLaunch', keep: 'keep' }
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index]
+    if (token === '-h' || token === '--help') {
+      console.log(USAGE)
+      process.exit(0)
+    }
+    if (!token.startsWith('--')) usageError(`unexpected argument: ${token}`)
+    const equals = token.indexOf('=')
+    const name = equals >= 0 ? token.slice(2, equals) : token.slice(2)
+    let value = equals >= 0 ? token.slice(equals + 1) : undefined
+    if (Object.hasOwn(valueFlags, name)) {
+      if (value === undefined) {
+        value = argv[index + 1]
+        index += 1
+      }
+      if (value === undefined) usageError(`--${name} needs a value`)
+      args[valueFlags[name]] = value
+      continue
+    }
+    if (Object.hasOwn(boolFlags, name)) {
+      if (value !== undefined) usageError(`--${name} takes no value`)
+      args[boolFlags[name]] = true
+      continue
+    }
+    usageError(`unknown option: --${name}`)
+  }
+
+  const positiveInteger = (key, label, { min = 1, max = 86_400 } = {}) => {
+    const value = Number(args[key])
+    if (!Number.isInteger(value) || value < min || value > max) {
+      usageError(`--${label} must be an integer ${min}..${max}, got '${args[key]}'`)
+    }
+    args[key] = value
+  }
+
+  if (args.port !== null) positiveInteger('port', 'port', { min: 1, max: 65_535 })
+  if (args.port === 14_222) usageError('port 14222 is the operator NATS listener; pick a unique CDP port')
+  positiveInteger('humanWait', 'human-wait', { min: 0, max: 3600 })
+  positiveInteger('listenerTimeout', 'listener-timeout', { min: 1, max: 600 })
+  positiveInteger('connectTimeout', 'connect-timeout', { min: 1, max: 600 })
+  positiveInteger('negativeTimeout', 'negative-timeout', { min: 1, max: 600 })
+  positiveInteger('commandTimeout', 'command-timeout', { min: 1, max: 1800 })
+
+  if (!args.profileDir) args.profileDir = `/tmp/vizqa-drive-home-${args.port}`
+  if (!args.udDir) args.udDir = `/tmp/vizqa-drive-ud-${args.port}`
+  if (!args.noLaunch && args.cdp) usageError('--cdp requires --no-launch')
+  if (args.noLaunch && !args.cdp) usageError('--no-launch requires --cdp <url>')
+
+  const defaultProbes = args.commands === null ? '1,2,3,4,5,6' : ''
+  const probeSpec = args.probes === null ? defaultProbes : args.probes
+  if (probeSpec === '') {
+    args.probeIds = []
+  } else if (probeSpec === 'all') {
+    args.probeIds = [1, 2, 3, 4, 5, 6]
+  } else {
+    const ids = probeSpec.split(',').map((part) => part.trim()).filter(Boolean).map((part) => Number(part))
+    if (ids.some((id) => !Number.isInteger(id) || !Object.hasOwn(PROBE_NAMES, id))) {
+      usageError(`--probes must be a subset of 1,2,3,4,5,6 or 'all', got '${probeSpec}'`)
+    }
+    args.probeIds = [...new Set(ids)].sort((a, b) => a - b)
+  }
+  if (args.probeIds.length === 0 && args.commands === null) {
+    usageError('nothing to do: select --probes and/or --commands')
+  }
+  return args
+}
+
+function validateApp(args) {
+  const bundle = resolve(args.app)
+  if (!existsSync(bundle)) {
+    throw new Error(`app bundle not found: ${bundle} (pass --app pointing at VizMaster.app)`)
+  }
+  let stat
+  try {
+    stat = statSync(bundle)
+  } catch (error) {
+    throw new Error(`cannot stat app bundle ${bundle}: ${error.message}`)
+  }
+  if (!stat.isDirectory()) throw new Error(`--app must be a .app bundle, got ${bundle}`)
+  const binary = join(bundle, 'Contents', 'MacOS', 'VizMaster')
+  if (!existsSync(binary)) throw new Error(`packaged app has no VizMaster binary at ${binary}`)
+  const mode = statSync(binary).mode
+  if ((mode & 0o111) === 0) throw new Error(`VizMaster binary is not executable: ${binary}`)
+  args.app = bundle
+  return binary
+}
+
+const report = {
+  schema: 1,
+  script: 'scripts/qa/vclaw-drive.mjs',
+  startedAt: now(),
+  launch: null,
+  baseline: null,
+  rows: {},
+  commands: null,
+  summary: null,
+  endedAt: null,
+  error: null,
+}
+
+function writeReport(out) {
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
+}
+
+function runCapture(command, args, options = {}) {
+  return spawnSync(command, args, { encoding: 'utf8', timeout: 180_000, ...options })
+}
+
+function parseEnv(text) {
+  const values = {}
+  for (const line of String(text || '').split('\n')) {
+    const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim())
+    if (match) values[match[1]] = match[2]
+  }
+  return values
+}
+
+function launchApp(args) {
+  if (!existsSync(LAUNCH_HELPER)) throw new Error(`launch helper not found: ${LAUNCH_HELPER}`)
+  const helperArgs = [
+    '--app', args.app,
+    '--port', String(args.port),
+    '--profile-dir', args.profileDir,
+    '--ud-dir', args.udDir,
+  ]
+  log(`launching ${args.app} on CDP port ${args.port}`)
+  const result = runCapture('bash', [LAUNCH_HELPER, ...helperArgs], { timeout: 180_000 })
+  if (result.error) throw new Error(`launch helper failed to run: ${result.error.message}`)
+  if (result.status !== 0) {
+    const cleanup = stopApp(args)
+    throw new Error(
+      `launch helper exited ${result.status}\n` +
+        `stdout:\n${tail(result.stdout, 4000)}\n` +
+        `stderr:\n${tail(result.stderr, 4000)}\n` +
+        `cleanup: ${tail(JSON.stringify(cleanup), 1000)}`,
+    )
+  }
+  const env = parseEnv(result.stdout)
+  if (!env.CDP_URL || !env.APP_PID) {
+    const cleanup = stopApp(args)
+    throw new Error(
+      `launch helper printed no ${env.CDP_URL ? 'APP_PID' : 'CDP_URL'} ` +
+        `(cleanup: ${tail(JSON.stringify(cleanup), 1000)})\nstdout:\n${tail(result.stdout, 4000)}`,
+    )
+  }
+  return {
+    helper: LAUNCH_HELPER,
+    helperArgs,
+    cdpUrl: env.CDP_URL,
+    appPid: Number(env.APP_PID),
+    paneTargetUrl: env.PANE_TARGET_URL ?? null,
+    stdout: tail(result.stdout, 4000),
+    stderr: tail(result.stderr, 4000),
+  }
+}
+
+function stopApp(args) {
+  if (!existsSync(LAUNCH_HELPER)) return { status: null, stderr: 'launch helper missing' }
+  const result = runCapture(
+    'bash',
+    [LAUNCH_HELPER, '--stop', '--port', String(args.port), '--profile-dir', args.profileDir, '--ud-dir', args.udDir],
+    { timeout: 30_000 },
+  )
+  return { status: result.status, stdout: tail(result.stdout, 2000), stderr: tail(result.stderr, 2000) }
+}
+
+/* ── process / listener attribution ───────────────────────────────────────── */
+
+const procCache = new Map()
+function readProc(pid) {
+  if (procCache.has(pid)) return procCache.get(pid)
+  const result = runCapture('ps', ['-o', 'ppid=', '-o', 'command=', '-p', String(pid)], { timeout: 5000 })
+  const line = result.status === 0 ? result.stdout.trim() : ''
+  const match = /^(\d+)\s+([\s\S]*)$/.exec(line)
+  const info = match ? { ppid: Number(match[1]), command: match[2] } : { ppid: null, command: '' }
+  procCache.set(pid, info)
+  return info
+}
+
+function ancestry(pid) {
+  const chain = []
+  let current = pid
+  for (let depth = 0; depth < 40 && current > 1; depth += 1) {
+    chain.push(current)
+    const { ppid } = readProc(current)
+    if (!ppid || ppid === current) break
+    current = ppid
+  }
+  return chain
+}
+
+function resolveAppRoot(appPid, appBundle) {
+  if (!appPid) return null
+  const mainBinary = `${appBundle}/Contents/MacOS/VizMaster`
+  const chain = ancestry(appPid)
+  for (const pid of chain) {
+    const { command } = readProc(pid)
+    if (command.includes(mainBinary) && !command.includes('Helper') && !command.includes('--type=')) return pid
+  }
+  return chain[chain.length - 1] ?? appPid
+}
+
+function listenersOn(port) {
+  const result = runCapture('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], { timeout: 10_000 })
+  const lines = String(result.stdout || '').split('\n').filter(Boolean)
+  const entries = []
+  for (const line of lines.slice(1)) {
+    const match = /^(\S+)\s+(\d+)\s+.*\s+TCP\s+(\S+)\s+\(LISTEN\)$/.exec(line)
+    if (!match) continue
+    entries.push({ command: match[1], pid: Number(match[2]), name: match[3], raw: line })
+  }
+  return { entries, raw: lines.slice(1) }
+}
+
+function attributeListener(entry, context) {
+  const { command } = readProc(entry.pid)
+  const chain = ancestry(entry.pid)
+  const reasons = []
+  if (context.appRootPid && chain.includes(context.appRootPid)) {
+    reasons.push(`descends-from-app-root(${context.appRootPid})`)
+  }
+  if (command.includes(`${context.app}/Contents/`)) reasons.push('command-in-app-bundle')
+  if (command.includes(`--user-data-dir=${context.udDir}`)) reasons.push('command-carries-isolated-ud')
+  if (command.includes(context.profileDir)) reasons.push('command-carries-isolated-home')
+  return { ...entry, command, chain, owned: reasons.length > 0, ownership: reasons }
+}
+
+function checkListener(context) {
+  const { entries, raw } = listenersOn(LISTENER_PORT)
+  if (entries.length === 0) {
+    return { present: false, ok: false, reason: `no listener on 127.0.0.1:${LISTENER_PORT}`, entries: [], raw }
+  }
+  const attributed = entries.map((entry) => attributeListener(entry, context))
+  const foreign = attributed.filter((entry) => !entry.owned)
+  if (foreign.length > 0) {
+    return {
+      present: true,
+      ok: false,
+      reason:
+        `listener on 127.0.0.1:${LISTENER_PORT} is owned by foreign pid(s) ` +
+        `${foreign.map((entry) => entry.pid).join(', ')} — not this run's app (${context.appRootPid ?? 'unknown root'})`,
+      entries: attributed,
+      foreign,
+      raw,
+    }
+  }
+  return {
+    present: true,
+    ok: true,
+    ownerPid: attributed[0].pid,
+    entries: attributed,
+    raw,
+  }
+}
+
+async function waitForListener(context, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let last = checkListener(context)
+  while (Date.now() < deadline) {
+    if (last.ok) return last
+    await sleep(500)
+    last = checkListener(context)
+  }
+  return last
+}
+
+/* ── CDP / DOM helpers ────────────────────────────────────────────────────── */
+
+async function cdpTargets(cdpUrl) {
+  try {
+    const response = await fetch(`${cdpUrl}/json/list`, { signal: AbortSignal.timeout(3000) })
+    if (!response.ok) return []
+    return await response.json()
+  } catch {
+    return []
+  }
+}
+
+async function collectUrls(browser, page, cdpUrl) {
+  const urls = new Set()
+  for (const context of browser.contexts()) {
+    for (const candidate of context.pages()) {
+      if (candidate.url()) urls.add(candidate.url())
+    }
+  }
+  for (const target of await cdpTargets(cdpUrl)) {
+    if (target?.url) urls.add(target.url)
+  }
+  if (page.url()) urls.add(page.url())
+  return [...urls]
+}
+
+async function findPrimePage(browser) {
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    const pages = browser.contexts().flatMap((context) => context.pages())
+    const page = pages.find((candidate) => candidate.url().startsWith('prime-work://'))
+    if (page) return page
+    await sleep(500)
+  }
+  const pages = browser.contexts().flatMap((context) => context.pages())
+  throw new Error(`no prime-work:// page; targets: ${pages.map((candidate) => candidate.url()).join(', ') || '(none)'}`)
+}
+
+async function panelText(page) {
+  const panel = page.locator(VCLAW_PANEL_SELECTOR)
+  if ((await panel.count()) === 0) return ''
+  return (await panel.innerText()).trim()
+}
+
+async function commandRows(page) {
+  return (await page.locator('.inspector-vclaw__command').allInnerTexts()).map((text) => text.trim())
+}
+
+async function outputRows(page) {
+  return page.locator('.inspector-vclaw__row--output').evaluateAll((rows) =>
+    rows.map((row) => ({
+      verb: row.querySelector('.inspector-vclaw__verb')?.textContent?.trim() ?? '',
+      chip: row.querySelector('[class*="__chip"]')?.textContent?.trim() ?? '',
+      body: row.querySelector('.inspector-vclaw__body')?.textContent?.trim() ?? '',
+    })),
+  )
+}
+
+async function noticeRows(page) {
+  return (await page.locator('.inspector-vclaw__notice').allInnerTexts()).map((text) => text.trim())
+}
+
+function snapshotOutputs(rows) {
+  const last = rows.length > 0 ? JSON.stringify(rows[rows.length - 1]) : ''
+  return { count: rows.length, last }
+}
+
+async function waitForNewOutput(page, baseline, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let rows = []
+  while (Date.now() < deadline) {
+    rows = await outputRows(page)
+    if (rows.length > baseline.count) return { rows, last: rows[rows.length - 1], seen: true }
+    if (rows.length > 0 && JSON.stringify(rows[rows.length - 1]) !== baseline.last) {
+      return { rows, last: rows[rows.length - 1], seen: true }
+    }
+    await sleep(250)
+  }
+  rows = await outputRows(page)
+  return { rows, last: rows[rows.length - 1] ?? null, seen: false }
+}
+
+async function exitFocusIfPresent(page) {
+  const back = page.locator(FOCUS_BACK_SELECTOR)
+  if ((await back.count()) === 0) return false
+  await back.first().click()
+  await sleep(400)
+  return true
+}
+
+async function ensureVclawPanel(page) {
+  // In the VizShow focus pane the inspector takes over the window and its tab
+  // strip is CSS-hidden (tabs still mounted). Leave focus with the app's own
+  // Back control before looking for the VClaw tab.
+  await exitFocusIfPresent(page)
+  if ((await page.locator(VCLAW_TAB_SELECTOR).count()) === 0) {
+    const toggle = page.locator(INSPECTOR_TOGGLE_SELECTOR)
+    if ((await toggle.count()) > 0) {
+      await toggle.first().click()
+      await sleep(500)
+    }
+  }
+  const deadline = Date.now() + 10_000
+  while ((await page.locator(VCLAW_TAB_SELECTOR).count()) === 0 && Date.now() < deadline) {
+    await sleep(250)
+  }
+  const tab = page.locator(VCLAW_TAB_SELECTOR)
+  if ((await tab.count()) === 0) throw new Error('VClaw inspector tab is not rendered (no project open?)')
+  await tab.first().click()
+  await page.locator(VCLAW_PANEL_SELECTOR).waitFor({ state: 'visible', timeout: 10_000 })
+}
+
+async function waitComposerReady(page, timeoutMs = 20_000) {
+  const input = page.locator(COMPOSER_SELECTOR)
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if ((await input.count()) > 0 && (await input.isVisible())) {
+      const disabled = await input.isDisabled()
+      const busy = (await page.locator('.inspector-vclaw__send[aria-busy="true"]').count()) > 0
+      if (!disabled && !busy) return
+      if (disabled) {
+        const hint = (await page.locator('.inspector-vclaw__hint').allInnerTexts()).join(' ').trim()
+        if (hint) throw new Error(`VClaw composer is disabled: ${hint}`)
+      }
+    }
+    await sleep(250)
+  }
+  throw new Error('VClaw composer did not become ready')
+}
+
+function expectedEcho(input) {
+  const trimmed = String(input).trim()
+  if (!trimmed) return null
+  let message = trimmed.startsWith('/') ? trimmed : `/vclaw ${trimmed}`
+  if (/^\/vclaw\s+signin(?:\s|$)/.test(message) && !/(?:^|\s)--wait(?:=|\s|$)/.test(message)) {
+    message = `${message} --wait 600`
+  }
+  return `> ${message}`
+}
+
+async function waitForCommandEcho(page, expected, beforeCount, beforeLast, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const rows = await commandRows(page)
+    if (rows.length > beforeCount && rows.slice(beforeCount).includes(expected)) return true
+    if (rows.length === beforeCount && rows[rows.length - 1] === expected && beforeLast !== expected) return true
+    await sleep(200)
+  }
+  return false
+}
+
+async function dispatchPanelCommand(page, command, { timeoutMs = 20_000, echo = null } = {}) {
+  await ensureVclawPanel(page)
+  await waitComposerReady(page, timeoutMs)
+  const input = page.locator(COMPOSER_SELECTOR)
+  const beforeRows = await commandRows(page)
+  const beforeCount = beforeRows.length
+  const beforeLast = beforeRows[beforeRows.length - 1] ?? null
+  const expected = echo ?? expectedEcho(command)
+  await input.fill(command)
+  await input.press('Enter')
+  const echoed = await waitForCommandEcho(page, expected, beforeCount, beforeLast, timeoutMs)
+  return { expected, echoed, commands: await commandRows(page), beforeCount }
+}
+
+async function installProbe(page) {
+  await page.evaluate(() => {
+    const probeWindow = /** @type {VclawDriveWindow} */ (window)
+    if (!probeWindow.__vclawDriveProbe) {
+      /** @type {VclawDriveProbeStore} */
+      const store = { steps: [], inbox: null, installedAt: Date.now() }
+      probeWindow.__vclawDriveProbe = store
+      try {
+        window.prime?.vclawIdentity?.onStep?.((step) => {
+          store.steps.push({ ...step, at: Date.now() })
+        })
+      } catch {
+        /* instrumentation is best-effort; probe rows report missing steps as evidence */
+      }
+      try {
+        window.prime?.inbox?.onChanged?.((snapshot) => {
+          store.inbox = {
+            state: snapshot?.state,
+            identitySource: snapshot?.identitySource ?? null,
+            spoolPath: snapshot?.spoolPath ?? '',
+            unread: snapshot?.unread,
+            sessionOpen: snapshot?.sessionOpen,
+            observedAt: snapshot?.observedAt,
+            at: Date.now(),
+          }
+        })
+      } catch {
+        /* same */
+      }
+    }
+  })
+}
+
+async function probeState(page) {
+  return page.evaluate(() => {
+    const probeWindow = /** @type {VclawDriveWindow} */ (window)
+    return {
+      steps: probeWindow.__vclawDriveProbe?.steps ?? [],
+      inbox: probeWindow.__vclawDriveProbe?.inbox ?? null,
+    }
+  })
+}
+
+async function inboxSnapshot(page) {
+  return page.evaluate(async () => {
+    try {
+      const snapshot = await window.prime?.inbox?.read?.()
+      if (!snapshot) return null
+      return {
+        state: snapshot.state,
+        identitySource: snapshot.identitySource ?? null,
+        spoolPath: snapshot.spoolPath ?? '',
+        unread: snapshot.unread,
+        sessionOpen: snapshot.sessionOpen,
+        observedAt: snapshot.observedAt,
+      }
+    } catch (error) {
+      return { error: String(error) }
+    }
+  })
+}
+
+function isLinked(snapshot) {
+  return Boolean(snapshot && typeof snapshot === 'object' && snapshot.state && snapshot.state !== 'unavailable')
+}
+
+async function connectButtonCount(page) {
+  return page.locator(CONNECT_SELECTOR).count()
+}
+
+async function waitForPanelListenerLine(page, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let text = ''
+  while (Date.now() < deadline) {
+    text = await panelText(page)
+    const match = LISTENER_LINE.exec(text)
+    if (match) return { seen: true, line: match[0], text }
+    await sleep(500)
+  }
+  return { seen: false, line: null, text }
+}
+
+async function screenshot(page, args, name) {
+  try {
+    const file = join(args.shots, name)
+    await page.screenshot({ path: file })
+    return file
+  } catch (error) {
+    return `screenshot failed: ${error.message}`
+  }
+}
+
+const lastStep = (steps, name) => steps.filter((step) => step.step === name).at(-1) ?? null
+
+async function waitForStep(page, name, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const step = lastStep((await probeState(page)).steps, name)
+    if (step) return step
+    await sleep(500)
+  }
+  return null
+}
+
+/* ── probes ───────────────────────────────────────────────────────────────── */
+
+async function probe1SignIn(context) {
+  const { page, args } = context
+  await ensureVclawPanel(page)
+  await waitComposerReady(page)
+  const before = { commands: await commandRows(page), outputs: await outputRows(page) }
+  const button = page.locator('.inspector-vclaw__action', { hasText: /^Sign in$/ })
+  const buttonCount = await button.count()
+  if (buttonCount === 0) throw new Error('VClaw panel has no "Sign in" quick action')
+  await button.first().click()
+
+  const [line, listener] = await Promise.all([
+    waitForPanelListenerLine(page, args.listenerTimeout * 1000),
+    waitForListener(context, args.listenerTimeout * 1000),
+  ])
+  const commands = await commandRows(page)
+  const outputs = await outputRows(page)
+  const evidence = {
+    buttonCount,
+    commandEcho: commands.find((row) => row === '> /vclaw signin --wait 600') ?? null,
+    commands,
+    listenerLine: { seen: line.seen, line: line.line, text: tail(line.text) },
+    outputsTail: outputs.slice(-3),
+    panelText: tail(await panelText(page)),
+    listener,
+    screenshot: await screenshot(page, args, '01-row1-signin.png'),
+    baseline: before,
+  }
+  if (!listener.present) {
+    return { status: 'FAIL', reason: `no listener on 127.0.0.1:${LISTENER_PORT} after clicking Sign in`, ...evidence }
+  }
+  if (!listener.ok) {
+    return { status: 'FAIL', reason: listener.reason, ...evidence }
+  }
+  if (!line.seen) {
+    return {
+      status: 'FAIL',
+      reason: `listener is up (pid ${listener.ownerPid}) but the panel never showed the "listening on …:41720/callback" line`,
+      ...evidence,
+    }
+  }
+  return {
+    status: 'PASS',
+    reason: `panel listener line present; PID ${listener.ownerPid} is owned by this app`,
+    ownerPid: listener.ownerPid,
+    ...evidence,
+  }
+}
+
+async function probe2ComposerSignin(context) {
+  const { page, args } = context
+  await ensureVclawPanel(page)
+  await waitComposerReady(page)
+  const dispatched = await dispatchPanelCommand(page, 'signin', { timeoutMs: 20_000 })
+  const listener = await waitForListener(context, Math.min(args.listenerTimeout, 15) * 1000)
+  const evidence = {
+    expected: '> /vclaw signin --wait 600',
+    dispatched: dispatched.expected,
+    echoSeen: dispatched.echoed,
+    commands: dispatched.commands,
+    listener,
+    panelText: tail(await panelText(page)),
+    screenshot: await screenshot(page, args, '02-row2-composer.png'),
+  }
+  if (!dispatched.echoed) {
+    return {
+      status: 'FAIL',
+      reason: `composer did not dispatch the normalized echo ${JSON.stringify(dispatched.expected)}`,
+      ...evidence,
+    }
+  }
+  if (listener.present && !listener.ok) {
+    return { status: 'FAIL', reason: listener.reason, ...evidence }
+  }
+  return {
+    status: 'PASS',
+    reason: `composer dispatched ${JSON.stringify(dispatched.expected)}` +
+      (listener.ok ? `; listener owned by PID ${listener.ownerPid}` : '; listener not observed within the short window'),
+    ...evidence,
+  }
+}
+
+async function startConnect(context) {
+  const { page } = context
+  const steps = (await probeState(page)).steps
+  if (steps.some((step) => ['auth', 'claim', 'authenticated'].includes(step.step))) {
+    return { started: true, already: true, reason: 'connect flow already in flight or complete' }
+  }
+  await ensureVclawPanel(page)
+  const buttons = page.locator(CONNECT_SELECTOR)
+  const count = await buttons.count()
+  if (count === 0) {
+    return { started: false, blocked: true, reason: 'Connect your agent button is absent (identity may already be linked)' }
+  }
+  const button = buttons.first()
+  if (await button.isDisabled()) return { started: true, already: true, reason: 'Connect your agent is busy' }
+  await button.click()
+  return { started: true, already: false }
+}
+
+async function probe3ConnectAuth(context) {
+  const { page, args } = context
+  const start = await startConnect(context)
+  if (!start.started) {
+    const inbox = await inboxSnapshot(page)
+    return {
+      status: start.blocked ? 'BLOCKED' : 'FAIL',
+      reason: start.reason,
+      inbox,
+      connectButtonCount: await connectButtonCount(page),
+    }
+  }
+
+  const auth = await waitForConnectUrl(context, AUTH_URL, 'auth', args.connectTimeout * 1000)
+  const steps = auth.steps ?? []
+  const authStep = auth.step ?? null
+  const listener = await waitForListener(context, args.listenerTimeout * 1000)
+  const evidence = {
+    connectButtonCount: await connectButtonCount(page),
+    authUrl: authStep?.url ?? auth.hit,
+    authSource: auth.source,
+    urls: auth.urls,
+    authStep,
+    errorStep: auth.errorStep ?? null,
+    stepsTail: steps.slice(-4),
+    listener,
+    panelText: tail(await panelText(page)),
+    screenshot: await screenshot(page, args, '03-row3-connect.png'),
+  }
+  if (!authStep && !auth.hit) {
+    const errorText = auth.errorStep?.message ? ` (${auth.errorStep.message})` : ''
+    return {
+      status: 'FAIL',
+      reason: `Connect your agent never surfaced an auth.vclawhub.com authorize URL within ${args.connectTimeout}s${errorText}`,
+      ...evidence,
+    }
+  }
+  if (!listener.present) {
+    return { status: 'FAIL', reason: `auth URL surfaced but no listener on 127.0.0.1:${LISTENER_PORT}`, ...evidence }
+  }
+  if (!listener.ok) return { status: 'FAIL', reason: listener.reason, ...evidence }
+  return {
+    status: 'PASS',
+    reason: `auth URL surfaced from ${evidence.authSource}; listener owned by PID ${listener.ownerPid}`,
+    ownerPid: listener.ownerPid,
+    ...evidence,
+  }
+}
+
+async function waitForConnectUrl(context, pattern, stepName, timeoutMs) {
+  const { page, args } = context
+  const deadline = Date.now() + timeoutMs
+  let urls = []
+  while (Date.now() < deadline) {
+    const steps = (await probeState(page)).steps
+    const step = lastStep(steps, stepName)
+    if (step?.url) return { hit: step.url, source: 'ipc-step', step, urls, steps }
+    urls = await collectUrls(context.browser, page, context.launch.cdpUrl)
+    const hit = urls.find((url) => pattern.test(url))
+    if (hit) return { hit, source: 'cdp-target', step: null, urls, steps }
+    if (lastStep(steps, 'error')) return { hit: null, source: null, errorStep: lastStep(steps, 'error'), urls, steps }
+    await sleep(500)
+  }
+  return { hit: null, source: null, urls, steps: (await probeState(page)).steps }
+}
+
+async function probe4Claim(context) {
+  const { page, args } = context
+  const start = await startConnect(context)
+  if (!start.started) {
+    return {
+      status: 'BLOCKED',
+      reason: start.reason,
+      humanWaitSeconds: args.humanWait,
+      inbox: await inboxSnapshot(page),
+    }
+  }
+  const claim = await waitForConnectUrl(context, CLAIM_URL, 'claim', args.humanWait * 1000)
+  const evidence = {
+    humanWaitSeconds: args.humanWait,
+    claimUrl: claim.hit,
+    claimSource: claim.source,
+    claimStep: claim.step ?? null,
+    errorStep: claim.errorStep ?? null,
+    urls: claim.urls,
+    stepsTail: (claim.steps ?? []).slice(-5),
+    inbox: await inboxSnapshot(page),
+    screenshot: await screenshot(page, args, '04-row4-claim.png'),
+  }
+  if (claim.hit) {
+    return { status: 'PASS', reason: `claim URL surfaced from ${claim.source}`, ...evidence }
+  }
+  if (claim.errorStep) {
+    const message = String(claim.errorStep.message ?? '')
+    const timedOut = /time(?:d)?[\s-]?out|expired/i.test(message)
+    return {
+      status: timedOut && args.humanWait > 0 ? 'BLOCKED' : 'FAIL',
+      reason: `connect flow reported an error step: ${message || '(no message)'}`,
+      ...evidence,
+    }
+  }
+  return {
+    status: 'BLOCKED',
+    reason:
+      args.humanWait > 0
+        ? `no claim URL within ${args.humanWait}s of human wait (sign-in pending or still at the IdP)`
+        : 'needs the human IdP sign-in; re-run with --human-wait <seconds> and complete the login',
+    ...evidence,
+  }
+}
+
+async function probe5IdentityRefresh(context) {
+  const { page, args } = context
+  const initial = context.initialInbox
+  if (isLinked(initial)) {
+    return {
+      status: 'SKIP',
+      reason: 'identity was already linked before this run; the unlinked→linked refresh transition is not exercised',
+      initialInbox: initial,
+      connectButtonCount: context.initialConnectButtonCount,
+    }
+  }
+
+  let authenticated = lastStep((await probeState(page)).steps, 'authenticated')
+  if (!authenticated) authenticated = await waitForStep(page, 'authenticated', args.humanWait * 1000)
+  let finalInbox = await inboxSnapshot(page)
+  if (!authenticated && !isLinked(finalInbox) && args.humanWait > 0) {
+    const deadline = Date.now() + Math.max(0, args.humanWait * 1000 - 1)
+    while (!isLinked(finalInbox) && Date.now() < deadline) {
+      await sleep(1000)
+      finalInbox = await inboxSnapshot(page)
+    }
+  }
+
+  // The focus pane unmounts the title toolbar (and therefore the Connect button).
+  // Leaving it with the app's own Back control is what a user does before checking.
+  const focusExited = await exitFocusIfPresent(page)
+  try {
+    await ensureVclawPanel(page)
+  } catch {
+    /* evidence below records the missing toolbar */
+  }
+  finalInbox = await inboxSnapshot(page)
+  const buttonCount = await connectButtonCount(page)
+  const toolbarVisible = (await page.locator(INSPECTOR_TOGGLE_SELECTOR).count()) > 0
+  const evidence = {
+    initialInbox: initial,
+    initialConnectButtonCount: context.initialConnectButtonCount,
+    authenticatedStep: authenticated,
+    finalInbox,
+    linked: isLinked(finalInbox),
+    connectButtonCount: buttonCount,
+    toolbarVisible,
+    focusExited,
+    stepsTail: (await probeState(page)).steps.slice(-5),
+    screenshot: await screenshot(page, args, '05-row5-identity.png'),
+  }
+  if (!isLinked(finalInbox)) {
+    return {
+      status: 'BLOCKED',
+      reason:
+        args.humanWait > 0
+          ? `identity did not become linked within ${args.humanWait}s (claim approval pending)`
+          : 'needs the human claim approval; re-run with --human-wait <seconds> and approve the claim',
+      ...evidence,
+    }
+  }
+  if (!toolbarVisible) {
+    return { status: 'FAIL', reason: 'identity is linked but the title toolbar never returned after leaving the focus pane', ...evidence }
+  }
+  if (buttonCount !== 0) {
+    return { status: 'FAIL', reason: `identity is linked but ${buttonCount} Connect button(s) are still rendered`, ...evidence }
+  }
+  return {
+    status: 'PASS',
+    reason: 'inbox refreshed to linked and the Connect your agent button disappeared',
+    ...evidence,
+  }
+}
+
+async function probe6Negative(context) {
+  const { page, args } = context
+  const cases = []
+  for (const label of ['timeout', 'replay']) {
+    await ensureVclawPanel(page)
+    await waitComposerReady(page, 20_000)
+    const beforeOutputs = await outputRows(page)
+    const beforeNotices = await noticeRows(page)
+    const urlsBefore = await collectUrls(context.browser, page, context.launch.cdpUrl)
+    const dispatched = await dispatchPanelCommand(page, 'signin --wait 1', { timeoutMs: 20_000 })
+    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.negativeTimeout * 1000)
+    const notices = await noticeRows(page)
+    const urlsAfter = await collectUrls(context.browser, page, context.launch.cdpUrl)
+    const claimUrls = urlsAfter.filter((url) => CLAIM_URL.test(url))
+    const newClaimUrls = claimUrls.filter((url) => !urlsBefore.includes(url))
+    const text = [output.last?.body ?? '', ...notices.slice(beforeNotices.length)].join('\n')
+    const timedOut = /time(?:d)?[\s-]?out|signin_timeout|expired/i.test(text)
+    cases.push({
+      case: label === 'replay' ? 'replay-expired-pending-attempt' : 'timeout',
+      dispatched: dispatched.expected,
+      echoed: dispatched.echoed,
+      completed: output.seen,
+      output: output.last,
+      notices: notices.slice(beforeNotices.length),
+      timedOut,
+      claimUrls,
+      newClaimUrls,
+      urlsBefore,
+      urlsAfter,
+    })
+    try {
+      await waitComposerReady(page, 15_000)
+    } catch {
+      /* the next row records the composer state as evidence */
+    }
+  }
+
+  const completed = cases.every((item) => item.echoed && item.completed)
+  const claimSurfaced = cases.some((item) => item.newClaimUrls.length > 0)
+  const timeoutTextSeen = cases.some((item) => item.timedOut)
+  const evidence = {
+    cases,
+    claimUrlSurfaced: claimSurfaced,
+    screenshot: await screenshot(page, args, '06-row6-negative.png'),
+  }
+  if (!completed) {
+    return {
+      status: 'FAIL',
+      reason: 'a signin --wait 1 attempt did not produce a completed output row within the timeout',
+      ...evidence,
+    }
+  }
+  if (claimSurfaced) {
+    return { status: 'FAIL', reason: 'a negative signin attempt surfaced a claim URL', ...evidence }
+  }
+  return {
+    status: 'PASS',
+    reason: timeoutTextSeen
+      ? 'both negative attempts terminated with timeout text and surfaced no claim URL'
+      : "both negative attempts terminated with the verb's own text and surfaced no claim URL",
+    ...evidence,
+  }
+}
+
+/* ── extra commands ───────────────────────────────────────────────────────── */
+
+async function runExtraCommands(context, spec) {
+  const { page, args } = context
+  const results = []
+  for (const raw of spec.split('|').map((part) => part.trim()).filter(Boolean)) {
+    await ensureVclawPanel(page)
+    await waitComposerReady(page, 30_000)
+    const beforeOutputs = await outputRows(page)
+    const dispatched = await dispatchPanelCommand(page, raw, { timeoutMs: 30_000 })
+    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.commandTimeout * 1000)
+    results.push({
+      input: raw,
+      expected: dispatched.expected,
+      echoSeen: dispatched.echoed,
+      output: output.last,
+      seen: output.seen,
+      screenshot: await screenshot(page, args, `cmd-${results.length + 1}.png`),
+    })
+  }
+  return results
+}
+
+/* ── main ─────────────────────────────────────────────────────────────────── */
+
+const args = parseArgs(process.argv.slice(2))
+report.args = {
+  app: args.app,
+  profileDir: args.profileDir,
+  udDir: args.udDir,
+  port: args.port,
+  probes: args.probeIds,
+  commands: args.commands,
+  humanWait: args.humanWait,
+  listenerTimeout: args.listenerTimeout,
+  connectTimeout: args.connectTimeout,
+  negativeTimeout: args.negativeTimeout,
+}
+
+let browser = null
+let launched = false
+
+try {
+  validateApp(args)
+  mkdirSync(args.shots, { recursive: true })
+
+  let launch
+  if (args.noLaunch) {
+    launch = {
+      helper: null,
+      helperArgs: null,
+      cdpUrl: args.cdp,
+      appPid: null,
+      paneTargetUrl: null,
+      stdout: '',
+      stderr: '',
+    }
+  } else {
+    launch = launchApp(args)
+    launched = true
+  }
+  report.launch = launch
+
+  let chromium
+  try {
+    const require = createRequire(import.meta.url)
+    ;({ chromium } = require('playwright'))
+  } catch (error) {
+    throw new Error(
+      `playwright is not resolvable from ${REPO_ROOT} (run npm ci): ${error.message}`,
+    )
+  }
+
+  browser = await chromium.connectOverCDP(launch.cdpUrl)
+  const page = await findPrimePage(browser)
+  await page.waitForLoadState('domcontentloaded')
+  await installProbe(page)
+  await ensureVclawPanel(page)
+
+  const appRootPid = resolveAppRoot(launch.appPid, args.app)
+  const context = {
+    page,
+    browser,
+    args,
+    launch,
+    app: args.app,
+    udDir: args.udDir,
+    profileDir: args.profileDir,
+    appRootPid,
+  }
+  report.launch.appRootPid = appRootPid
+
+  const initialInbox = await inboxSnapshot(page)
+  const initialConnectButtonCount = await connectButtonCount(page)
+  context.initialInbox = initialInbox
+  context.initialConnectButtonCount = initialConnectButtonCount
+  report.baseline = {
+    url: page.url(),
+    inbox: initialInbox,
+    identityLinked: isLinked(initialInbox),
+    connectButtonCount: initialConnectButtonCount,
+    vclawPanelText: tail(await panelText(page)),
+  }
+
+  const runners = {
+    1: probe1SignIn,
+    2: probe2ComposerSignin,
+    3: probe3ConnectAuth,
+    4: probe4Claim,
+    5: probe5IdentityRefresh,
+    6: probe6Negative,
+  }
+
+  for (const id of args.probeIds) {
+    const row = {
+      id,
+      name: PROBE_NAMES[id],
+      startedAt: now(),
+      status: 'FAIL',
+      reason: 'probe did not complete',
+    }
+    report.rows[`row${id}`] = row
+    log(`row${id} start: ${PROBE_NAMES[id]}`)
+    try {
+      const result = await runners[id](context)
+      Object.assign(row, result)
+      row.status = result.status ?? 'FAIL'
+    } catch (error) {
+      row.status = 'FAIL'
+      row.error = String(error?.stack ?? error)
+      row.reason = error?.message ?? String(error)
+    }
+    row.endedAt = now()
+    log(`row${id} ${row.status}: ${row.reason}`)
+    writeReport(args.out)
+  }
+
+  if (args.commands !== null) {
+    report.commands = await runExtraCommands(context, args.commands)
+  }
+
+  const rows = Object.values(report.rows)
+  const summary = { PASS: 0, FAIL: 0, BLOCKED: 0, SKIP: 0 }
+  for (const row of rows) summary[row.status] = (summary[row.status] ?? 0) + 1
+  report.summary = summary
+  report.endedAt = now()
+  writeReport(args.out)
+
+  log(`report: ${args.out}`)
+  console.log(JSON.stringify(report, null, 2))
+  if (summary.FAIL > 0) process.exitCode = 1
+  else if (summary.BLOCKED > 0 || summary.SKIP > 0) process.exitCode = 2
+  else process.exitCode = 0
+} catch (error) {
+  report.error = String(error?.stack ?? error)
+  report.endedAt = now()
+  log(`fatal: ${error?.message ?? error}`)
+  try {
+    writeReport(args.out)
+  } catch {
+    /* nothing else we can do */
+  }
+  process.exitCode = 1
+} finally {
+  if (browser) {
+    try {
+      await browser.close()
+    } catch {
+      /* closing a CDP connection is best-effort */
+    }
+  }
+  if (launched) {
+    if (args.keep) {
+      log(`keeping the launched app alive; stop it with: bash ${LAUNCH_HELPER} --stop --profile-dir ${args.profileDir}`)
+    } else {
+      const stopped = stopApp(args)
+      report.stop = stopped
+      if (stopped.status !== 0) log(`warning: stop helper exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+      try {
+        writeReport(args.out)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}

@@ -216,6 +216,12 @@ describe('preload bridge contract', () => {
     expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith(channel, ...args)
   })
 
+  it('sends vclawIdentity.cancel fire-and-forget through vclaw-identity:cancel', () => {
+    const api = electronMocks.api as BridgeApi
+    api.vclawIdentity.cancel()
+    expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith('vclaw-identity:cancel')
+  })
+
   it.each(SUBSCRIPTION_CASES)('validates and filters %s.%s payloads', (domain, method, channel) => {
     const api = electronMocks.api as BridgeApi
     const callback = vi.fn()

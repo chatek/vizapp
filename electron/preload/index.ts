@@ -209,6 +209,7 @@ const api: PrimeWorkApi = {
   },
   vclawIdentity: {
     connect: () => invoke<ConnectAgentOutcome>('vclaw-identity:connect'),
+    cancel: () => { ipcRenderer.send('vclaw-identity:cancel') },
     onStep: (callback) => subscribe<ConnectAgentStep>('vclaw-identity:step', callback),
   },
   registry: {

@@ -33,11 +33,28 @@ export function inboxSpoolDirectory(home: string): string {
   return sdkRootDir ? join(home, sdkRootDir, 'inbox') : join(home, '.vclaw', 'inbox')
 }
 
+/** Canonical agent-sdk config directory for the active profile. */
+export function vclawConfigDirectory(home: string): string {
+  return sdkRootDir ? join(home, sdkRootDir, 'config') : join(home, '.config', 'vclaw')
+}
+
 /** Path of the agent-sdk credentials file for the active profile. */
 export function vclawCredentialsPath(home: string): string {
-  return sdkRootDir
-    ? join(home, sdkRootDir, 'config', 'credentials.json')
-    : join(home, '.config', 'vclaw', 'credentials.json')
+  return join(vclawConfigDirectory(home), 'credentials.json')
+}
+
+/** Path of the agent-sdk `config.json` (holds `oidc.signin-port`). */
+export function vclawConfigPath(home: string): string {
+  return join(vclawConfigDirectory(home), 'config.json')
+}
+
+/**
+ * The pending-claim flag the SDK writes when an identity is minted but not yet
+ * approved. It sits beside credentials, NOT in the inbox spool directory, which
+ * is why the spool watcher never sees approval state change.
+ */
+export function vclawPendingFlagPath(home: string): string {
+  return join(vclawConfigDirectory(home), '.pending')
 }
 
 /**
@@ -48,7 +65,5 @@ export function vclawCredentialsPath(home: string): string {
  * pinned here, so callers pass `homedir()` and get the same path the verbs see.
  */
 export function vclawHumanStorePath(home: string): string {
-  return sdkRootDir
-    ? join(home, sdkRootDir, 'config', 'human.json')
-    : join(home, '.config', 'vclaw', 'human.json')
+  return join(vclawConfigDirectory(home), 'human.json')
 }
