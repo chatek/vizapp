@@ -7,6 +7,16 @@ export { MAX_CATALOG_PROVIDERS } from './model-catalog-cli'
 export const OMP_NOT_INSTALLED_WARNING = 'OMP is not installed. Install the omp CLI to load its model catalog.'
 
 /**
+ * A cold harness (fresh HOME/profile, first `omp models --json` of the day) can
+ * spend the whole initial budget on CLI warm-up, so a timed-out catalog probe
+ * is retried once with a larger budget. Only timeouts retry: output overflow,
+ * non-zero exit, malformed JSON, and invalid entries are real faults and
+ * surface on the first attempt. With the 15 s default this is 15 s + 45 s,
+ * i.e. 60 s worst case.
+ */
+const CATALOG_TIMEOUT_RETRY_FACTOR = 3
+
+/**
  * OMP reports the per-model thinking vocabulary as `thinking: string[] | null`
  * using the same level names as Prime, except `off` is implicit (never listed
  * by `omp models --json`). Mirror Prime's `getSupportedThinkingLevels`
@@ -48,11 +58,14 @@ export class OmpModelCatalogService extends CliModelCatalogService {
   }
 
   protected async fetchModelEntries(executable: string): Promise<unknown[]> {
-    const result = await runProcess(executable, ['models', '--json'], {
-      timeoutMs: this.timeoutMs,
+    const argv = ['models', '--json']
+    const probe = (timeoutMs: number) => runProcess(executable, argv, {
+      timeoutMs,
       maxBytes: this.maxOutputBytes,
       env: safeChildEnvironment(),
     })
+    let result = await probe(this.timeoutMs)
+    if (result.timedOut && !result.outputExceeded) result = await probe(this.timeoutMs * CATALOG_TIMEOUT_RETRY_FACTOR)
     if (result.outputExceeded) throw new Error(`OMP model catalog output exceeded ${this.maxOutputBytes.toLocaleString()} bytes`)
     if (result.timedOut) throw new Error('The OMP model catalog request timed out')
     if (result.code !== 0) throw new Error(`omp models exited with status ${result.code}`)
