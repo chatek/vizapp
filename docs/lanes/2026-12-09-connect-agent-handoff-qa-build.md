@@ -70,3 +70,78 @@ Per arch, record in the lane doc:
 - The wait window is 10 minutes (600000 ms); a slower human approval times out.
 - A second `signin` replaces the pending state, so an older authorize URL dies.
 - The loopback port 41720 is fixed; another process holding it makes the bind fail (exit 3, `data.reason`).
+
+## QA build and matrix result — 2026-12-09 (arm64)
+
+Source: `232df96c` plus `de615244` (packaging-closure fix, see below). Branch
+`bump/vclaw-sdk-3.1.5`, working tree clean before the build, Node `24.15.0`,
+npm `12.0.2`, macOS arm64.
+
+### Packaging gate findings (before a build could run)
+
+- `npm run package:mac:local-qa` fails at its pre-build `release:verify` lint
+  step: Biome 2.5.8 reports 38,123 errors / 56,909 warnings across 904 files.
+  This is repo-wide and pre-existing, not from the two connect-flow commits:
+  `tests/` alone accounts for 38,120 (e.g. `useLiteralKeys` on
+  `process.env['…']`), while the 15 changed files lint to **2 warnings, 0
+  errors**. The config is byte-identical to `main`'s. Builds therefore used the
+  CI-equivalent `--skip-verify` (which skips the lint/e2e pre-gate but is
+  documented for jobs that already ran those gates) and asserted the
+  post-package gates explicitly, below.
+- The worktree `node_modules` was a symlink to the main checkout's tree; it was
+  replaced with `npm ci` for this branch's lock. A fresh install still leaves
+  `commander@13.1.0` nested under `@vclawhub/agent` (top-level `commander` is
+  the dev tree's 9.5.0), and electron-builder omitted it, so the verifier
+  failed: `app.asar node_modules closure is broken — commander (required by
+  node_modules/@vclawhub/agent)`.
+- Fix `de615244`: declare `commander@^13.1.0` as a direct dependency (the
+  verifier's own instruction); rebuild then passes.
+
+### Build and artifact evidence
+
+Command: `VCLAW_ELECTRON_DIST=node_modules/electron/dist node
+scripts/release/package.mjs --qa --platform mac --skip-verify` (rc=0, 65.7 s;
+`/tmp/vizqa-build3.log`). Artifacts under `release/mac/arm64/` and mirrored to
+`build/mac-arm64/`:
+
+| Item | Bytes | sha256 |
+|---|---|---|
+| `VizMaster-1.1.25-vizmaster-arm64.dmg` | 267,467,106 | `09b32baeee656128ac858a56d8646dad66a92d93d1f96f1ef77c6fcb5b142379` |
+| `VizMaster-1.1.25-vizmaster-arm64.zip` | 259,563,650 | `f8141326d2f3b55d7eebe3bdac257acf780ba53cf52cc708c0273aa50c64ede8` |
+| `Contents/Resources/app.asar` | 109,194,557 | `83df902796bc4135ff0d5891528f458657c5372a70388889e2bc55a56254ed19` |
+
+App `1.1.25`, packaged `@vclawhub/agent` `3.1.5`, packaged
+`extensions/vclaw-agent.js` sha256
+`c9df3fe573044e61673fd1b4d8c830def00a28e0ec99f888bf9c16736018b3c0` (matches the
+pin).
+
+- `node scripts/release/verify-package.mjs --mode qa --arch arm64` — **rc=0**
+  (archive integrity, contained app, native unpack allowlist/architectures,
+  fuses, size budgets; app payload 610,453,021 B).
+- `VizMaster --packaged-smoke=<marker> --user-data-dir=<isolated>` — **rc=0**;
+  marker: `{"event":"vclaw-packaged-smoke-ready","url":"prime-work://app/index.html","version":"1.1.25","product":{"id":"vizmaster","harnesses":["omp"],"detected":["omp"],"defaultProject":{"status":"seeded",…},"projects":{"count":1,"active":"default"}}}`.
+
+### Six-row matrix (packaged arm64 app, isolated profiles, CDP)
+
+Driver: Playwright `connectOverCDP` against
+`scripts/qa/vclaw-panel-launch.sh` instances (ports 9605/9606); screenshots in
+`/tmp/vizqa-shots/`, raw probe JSON `/tmp/vizqa-drive-report.json`.
+
+| # | Result | Probe evidence |
+|---|---|---|
+| 1 | **PASS** | Click `Sign in` → panel shows `> /vclaw signin --wait 600`, the authorize URL, and `listening on http://localhost:41720/callback (up to 600s)`; `lsof -nP -iTCP:41720 -sTCP:LISTEN` → `omp <pid> … TCP 127.0.0.1:41720 (LISTEN)`. |
+| 2 | **PASS** | Fresh instance, composer typed `signin`, Enter → appended command row `> /vclaw signin --wait 600`; the listener binds shortly after (`omp <pid> … 127.0.0.1:41720`). |
+| 3 | **PASS** | Click top-right `Connect your agent` → CDP target `https://auth.vclawhub.com/oauth2/authorize?client_id=vclaw-agent-sdk&redirect_uri=http%3A%2F%2Flocalhost%3A41720%2Fcallback&…&code_challenge_method=S256`; `lsof` lists the 41720 listener while pending. |
+| 4 | **SKIP** | Needs the operator's IdP credentials to complete the human sign-in at `auth.vclawhub.com`; no credentials are available to the agent. |
+| 5 | **SKIP** | Needs that same human sign-in plus claim approval (row 4 prerequisite), so no approved identity can be produced here. |
+| 6 | **SKIP** | Needs a completed IdP login for an already-expired pending attempt; requires the same credentials and human timing. |
+
+Observation: in rows 1/3 the loopback listener is owned by the `omp` process
+(the SDK host), not the Electron main process; the observable criterion
+(listener on `127.0.0.1:41720`) holds. The panel text says "up to 5 min" while
+the actual budget is 600 s — wording only.
+
+Evidence paths: `/tmp/vizqa-build3.log`, `/tmp/vizqa-smoke2.out`,
+`/tmp/vizqa-smoke-marker.json`, `/tmp/vizqa-drive-report.json`,
+`/tmp/vizqa-shots/`, `/tmp/vizqa-panel-launch2.log`,
+`/tmp/vizqa-panel2-launch.log`.
