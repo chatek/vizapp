@@ -122,17 +122,20 @@
       "anchor": "agent-sdk@1198dea (cite this, not \"3.1.5\": the manifest self-reports the version after the vendored rename)"
     },
     "omp": {
-      "release": "v19.2.1-vclaw.2",
+      "release": "v19.4.9-vclaw.2",
       "darwin-arm64": {
-        "sha256": "83eac6bbb914a4c12de903c3b6a7e0d9ab9b73fb7a827e414c45dfbe59f1a984"
+        "sha256": "ed141c10212420d54b5648db8aa6464c6e45784be8e773cace2f6db6299a2682",
+        "size": 294767920
       },
       "darwin-x64": {
-        "sha256": "58fe85cd9a733b6f100d4cd9668c01a578c9e86ab2bffd02b88fae2306f5d156"
+        "sha256": "52d2b2e6d6783ab2e68f829068b47ea60c428c17bd551c698ea3ae67924d5f82",
+        "size": 308231840
       },
       "win32-x64": {
-        "sha256": "444952eeeb23a63d64556b5cf3f1f68d2b25e2fa8efb61d088581399da9b86ef"
+        "sha256": "5651e9da8ddccff38579781dc08b9bcd9f8b5a9245698b3a53fd7966b4cffe2a",
+        "size": 323537664
       },
-      "note": "Harness binary bundled beside the app; vclaw.2 adds the session_command RPC verb + command-scoped abort (S4); SDK compatibility: agent-sdk 3.1.5 (source build at 1198deae); harness pin unchanged."
+      "note": "Harness binary bundled beside the app; release is the official 19.4.9 build with the vclaw patch level NOT applied — the additions from the prior vclaw.2 harness (--publish-kb flag, session_command RPC verb + command-scoped abort) are absent; SDK compatibility: agent-sdk 3.1.5 (source build at 1198deae)."
     }
   },
   "omp": {

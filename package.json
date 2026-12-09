@@ -145,7 +145,7 @@
       "category": "public.app-category.developer-tools",
       "extraResources": [
         {
-          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.2/omp-darwin-${arch}",
+          "from": "../vendors/oh-my-pi/releases/v19.4.9-vclaw.2/omp-darwin-${arch}",
           "to": "harness/bin/omp"
         }
       ],
@@ -225,7 +225,7 @@
       "icon": "assets/icon.png",
       "extraResources": [
         {
-          "from": "../vendors/oh-my-pi/releases/v19.2.1-vclaw.2/omp-windows-${arch}.exe",
+          "from": "../vendors/oh-my-pi/releases/v19.4.9-vclaw.2/omp-windows-${arch}.exe",
           "to": "harness/bin/omp.exe"
         }
       ],

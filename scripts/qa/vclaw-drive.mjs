@@ -12,6 +12,13 @@
  * isolated HOME/user-data-dir rules and this script only passes explicit
  * --app/--profile-dir/--ud-dir/--port values through to it.
  *
+ * B2 PER-ROW ISOLATION: every selected probe gets its own fresh launch/stop.
+ * The base profile/ud dirs gain a `-row<N>-a<attempt>` suffix and the CDP port
+ * is allocated from the supplied --port, so one row's dead window or crash can
+ * never fail the next row. A row whose page/browser closes mid-probe is
+ * relaunched once in a brand-new isolated instance; the failed attempt and the
+ * per-attempt launch.log/lifecycle evidence stay in the report.
+ *
  * Usage:
  *   node scripts/qa/vclaw-drive.mjs --app <VizMaster.app> [options]
  *
@@ -56,7 +63,8 @@
  * rows (normally probes 4/5 without --human-wait).
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -115,7 +123,9 @@ const PROBE_NAMES = {
 const USAGE = `vclaw-drive.mjs — drive the packaged VizMaster /vclaw panel over CDP.
 
 Launches a disposable packaged instance through scripts/qa/vclaw-panel-launch.sh
-and runs the six handoff probes with per-row evidence.
+and runs the six handoff probes with per-row evidence. Every selected probe gets
+its own fresh launch/stop (profile/ud suffixed -row<N>-a<attempt>, port allocated
+from --port); a row whose target closes mid-probe is relaunched once.
 
 Usage:
   node scripts/qa/vclaw-drive.mjs --app <VizMaster.app> [options]
@@ -138,7 +148,7 @@ Options:
   --shots <dir>           screenshots (default /tmp/vizqa-shots)
   --no-launch             attach to an existing instance (requires --cdp)
   --cdp <url>             existing CDP endpoint, e.g. http://127.0.0.1:9560
-  --keep                  leave the launched app running
+  --keep                  leave each launched row app running
   -h, --help              print this help
 
 Probes:
@@ -300,6 +310,9 @@ const report = {
   error: null,
 }
 
+/** Every opened row session, so a fatal error still stops what this driver launched. */
+const activeSessions = new Set()
+
 function writeReport(out) {
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
@@ -327,7 +340,13 @@ function launchApp(args) {
     '--ud-dir', args.udDir,
   ]
   log(`launching ${args.app} on CDP port ${args.port}`)
-  const result = runCapture('bash', [LAUNCH_HELPER, ...helperArgs], { timeout: 180_000 })
+  const result = runCapture('bash', [LAUNCH_HELPER, ...helperArgs], {
+    timeout: 180_000,
+    // The helper redirects the app's stdout+stderr to <profile>/launch.log.
+    // Enable Electron/Chromium logging so a renderer or main-process exit is
+    // visible in that per-row log instead of only in the system console.
+    env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' },
+  })
   if (result.error) throw new Error(`launch helper failed to run: ${result.error.message}`)
   if (result.status !== 0) {
     const cleanup = stopApp(args)
@@ -422,10 +441,15 @@ function attributeListener(entry, context) {
   if (context.appRootPid && chain.includes(context.appRootPid)) {
     reasons.push(`descends-from-app-root(${context.appRootPid})`)
   }
-  if (command.includes(`${context.app}/Contents/`)) reasons.push('command-in-app-bundle')
   if (command.includes(`--user-data-dir=${context.udDir}`)) reasons.push('command-carries-isolated-ud')
   if (command.includes(context.profileDir)) reasons.push('command-carries-isolated-home')
-  return { ...entry, command, chain, owned: reasons.length > 0, ownership: reasons }
+  const bundleMatch = command.includes(`${context.app}/Contents/`)
+  if (bundleMatch) reasons.push('command-in-app-bundle (supplemental)')
+  // The bundle match alone could be another instance of the same app. The row
+  // assertion needs ownership by THIS launch: its process tree or its isolated
+  // dirs. Attach mode has no launched PID, so the bundle match is the fallback.
+  const owned = reasons.some((reason) => !reason.includes('supplemental')) || (!context.appRootPid && bundleMatch)
+  return { ...entry, command, chain, owned, bundleMatch, ownership: reasons }
 }
 
 function checkListener(context) {
@@ -460,7 +484,20 @@ async function waitForListener(context, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   let last = checkListener(context)
   while (Date.now() < deadline) {
-    if (last.ok) return last
+    if (last.ok) {
+      if (context.session) context.session.listenerPid = last.ownerPid
+      return last
+    }
+    if (context.session?.lifecycle?.closeReason) {
+      return {
+        present: false,
+        ok: false,
+        closed: true,
+        reason: `target closed (${context.session.lifecycle.closeReason}) while waiting for the listener`,
+        entries: [],
+        raw: [],
+      }
+    }
     await sleep(500)
     last = checkListener(context)
   }
@@ -534,10 +571,13 @@ function snapshotOutputs(rows) {
   return { count: rows.length, last }
 }
 
-async function waitForNewOutput(page, baseline, timeoutMs) {
+async function waitForNewOutput(page, baseline, timeoutMs, session = null) {
   const deadline = Date.now() + timeoutMs
   let rows = []
   while (Date.now() < deadline) {
+    if (session?.lifecycle?.closeReason || page.isClosed()) {
+      return { rows: [], last: null, seen: false, closed: true }
+    }
     rows = await outputRows(page)
     if (rows.length > baseline.count) return { rows, last: rows[rows.length - 1], seen: true }
     if (rows.length > 0 && JSON.stringify(rows[rows.length - 1]) !== baseline.last) {
@@ -583,6 +623,7 @@ async function waitComposerReady(page, timeoutMs = 20_000) {
   const input = page.locator(COMPOSER_SELECTOR)
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (page.isClosed()) throw targetClosedError('page closed while waiting for the VClaw composer')
     if ((await input.count()) > 0 && (await input.isVisible())) {
       const disabled = await input.isDisabled()
       const busy = (await page.locator('.inspector-vclaw__send[aria-busy="true"]').count()) > 0
@@ -610,6 +651,7 @@ function expectedEcho(input) {
 async function waitForCommandEcho(page, expected, beforeCount, beforeLast, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (page.isClosed()) return false
     const rows = await commandRows(page)
     if (rows.length > beforeCount && rows.slice(beforeCount).includes(expected)) return true
     if (rows.length === beforeCount && rows[rows.length - 1] === expected && beforeLast !== expected) return true
@@ -629,7 +671,15 @@ async function dispatchPanelCommand(page, command, { timeoutMs = 20_000, echo = 
   await input.fill(command)
   await input.press('Enter')
   const echoed = await waitForCommandEcho(page, expected, beforeCount, beforeLast, timeoutMs)
-  return { expected, echoed, commands: await commandRows(page), beforeCount }
+  const commands = await commandRows(page)
+  return {
+    expected,
+    echoed,
+    commands,
+    beforeCount,
+    beforeLast,
+    newRows: commands.length > beforeCount ? commands.slice(beforeCount) : [],
+  }
 }
 
 async function installProbe(page) {
@@ -702,10 +752,13 @@ async function connectButtonCount(page) {
   return page.locator(CONNECT_SELECTOR).count()
 }
 
-async function waitForPanelListenerLine(page, timeoutMs) {
+async function waitForPanelListenerLine(page, timeoutMs, session = null) {
   const deadline = Date.now() + timeoutMs
   let text = ''
   while (Date.now() < deadline) {
+    if (session?.lifecycle?.closeReason || page.isClosed()) {
+      return { seen: false, line: null, text, closed: true }
+    }
     text = await panelText(page)
     const match = LISTENER_LINE.exec(text)
     if (match) return { seen: true, line: match[0], text }
@@ -726,14 +779,420 @@ async function screenshot(page, args, name) {
 
 const lastStep = (steps, name) => steps.filter((step) => step.step === name).at(-1) ?? null
 
-async function waitForStep(page, name, timeoutMs) {
+async function waitForStep(page, name, timeoutMs, session = null) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (session?.lifecycle?.closeReason || page.isClosed()) return null
     const step = lastStep((await probeState(page)).steps, name)
     if (step) return step
     await sleep(500)
   }
   return null
+}
+
+/* ── per-row sessions (B2 isolation) ──────────────────────────────────────── */
+
+const sessionLabel = (session) =>
+  `${typeof session.id === 'number' ? `row${session.id}` : String(session.id)} attempt ${session.attempt}`
+
+function pidAlive(pid) {
+  if (!pid) return null
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
+}
+
+/** Collects close/crash boundaries and the renderer's last messages for each row. */
+function attachLifecycle(browser, page) {
+  const lifecycle = {
+    closeReason: null,
+    pageClosedAt: null,
+    pageCrashAt: null,
+    browserDisconnectedAt: null,
+    console: [],
+    pageErrors: [],
+  }
+  const mark = (reason) => {
+    if (!lifecycle.closeReason) lifecycle.closeReason = reason
+  }
+  page.on('close', () => {
+    lifecycle.pageClosedAt = now()
+    mark('page-close')
+  })
+  page.on('crash', () => {
+    lifecycle.pageCrashAt = now()
+    mark('page-crash')
+  })
+  browser.on('disconnected', () => {
+    lifecycle.browserDisconnectedAt = now()
+    mark('browser-disconnected')
+  })
+  page.on('console', (message) => {
+    if (lifecycle.console.length < 25) {
+      lifecycle.console.push({ type: message.type(), text: tail(message.text(), 500), at: now() })
+    }
+  })
+  page.on('pageerror', (error) => {
+    if (lifecycle.pageErrors.length < 10) {
+      lifecycle.pageErrors.push({ message: tail(String(error), 1000), at: now() })
+    }
+  })
+  return lifecycle
+}
+
+function targetClosedError(reason) {
+  const error = /** @type {Error & { code: string }} */ (new Error(`CDP target closed: ${reason}`))
+  error.code = 'TARGET_CLOSED'
+  return error
+}
+
+function isTargetClosed(error) {
+  if (error?.code === 'TARGET_CLOSED') return true
+  return /Target page, context or browser has been closed|Target closed|page has been closed|browser has been closed|CDP target closed/i
+    .test(String(error?.message ?? error))
+}
+
+/** Races a row against the page/browser closing, so a dead app fails the row at once. */
+function closurePromise(session) {
+  return new Promise((_resolve, reject) => {
+    if (!session.page || session.page.isClosed()) {
+      reject(targetClosedError('page already closed'))
+      return
+    }
+    if (!session.browser || !session.browser.isConnected()) {
+      reject(targetClosedError('browser already disconnected'))
+      return
+    }
+    session.page.once('close', () => reject(targetClosedError('page-close')))
+    session.page.once('crash', () => reject(targetClosedError('page-crash')))
+    session.browser.once('disconnected', () => reject(targetClosedError('browser-disconnected')))
+  })
+}
+
+function canBindPort(port) {
+  return new Promise((resolvePort) => {
+    const server = createServer()
+    let settled = false
+    const finish = (available) => {
+      if (settled) return
+      settled = true
+      resolvePort(available)
+    }
+    server.once('error', () => finish(false))
+    server.once('listening', () => server.close(() => finish(true)))
+    server.listen({ port, host: '127.0.0.1', exclusive: true })
+  })
+}
+
+async function allocatePort(preferred) {
+  const start = Math.max(1, Number(preferred) || 1)
+  for (let port = start; port <= start + 80; port += 1) {
+    if (port === 14_222) continue
+    if (await canBindPort(port)) return port
+  }
+  throw new Error(`no free CDP port in ${start}..${start + 80}`)
+}
+
+function dirWithSuffix(base, suffix) {
+  return `${String(base).replace(/\/+$/, '')}${suffix}`
+}
+
+/** Per-row dirs/ports keep each launch independent; a retry gets a fresh set. */
+async function rowSessionArgs(args, id, attempt) {
+  if (args.noLaunch) return { ...args }
+  const label = typeof id === 'number' ? `row${id}` : String(id)
+  const offset = typeof id === 'number' ? id : 7
+  const port = await allocatePort(args.port + offset + (attempt - 1) * 10)
+  const suffix = `-${label}-a${attempt}`
+  return {
+    ...args,
+    port,
+    profileDir: dirWithSuffix(args.profileDir, suffix),
+    udDir: dirWithSuffix(args.udDir, suffix),
+  }
+}
+
+function readLaunchLog(logPath) {
+  if (!logPath || !existsSync(logPath)) return ''
+  try {
+    return readFileSync(logPath, 'utf8')
+  } catch (error) {
+    return `cannot read launch.log: ${error.message}`
+  }
+}
+
+function captureAppEvidence(session) {
+  const sessionArgs = session.sessionArgs
+  const logPath = session.launched && sessionArgs ? join(sessionArgs.profileDir, 'launch.log') : null
+  const logText = readLaunchLog(logPath)
+  const appPid = session.launch?.appPid ?? null
+  const alive = pidAlive(appPid)
+  const logLines = logText.split('\n').filter((line) => line.trim().length > 0)
+  let pageUrl = null
+  try {
+    pageUrl = session.page && !session.page.isClosed() ? session.page.url() : null
+  } catch {
+    pageUrl = null
+  }
+  return {
+    session: sessionArgs
+      ? {
+          id: session.id,
+          attempt: session.attempt,
+          port: sessionArgs.port,
+          profileDir: sessionArgs.profileDir,
+          udDir: sessionArgs.udDir,
+          cdpUrl: session.launch?.cdpUrl ?? null,
+          appPid,
+          appRootPid: session.appRootPid ?? null,
+          helperArgs: session.launch?.helperArgs ?? null,
+          launchStdout: session.launch?.stdout ?? null,
+          launchStderr: session.launch?.stderr ?? null,
+        }
+      : null,
+    appAlive: alive,
+    appExit:
+      alive === null
+        ? null
+        : {
+            pidGone: alive === false,
+            exitCode: null,
+            note:
+              alive === false
+                ? 'launch helper detaches the app; PID disappearance is the observed exit (no wait status is available)'
+                : 'app still alive when the row evidence was captured',
+          },
+    appStdoutStderr: { path: logPath, bytes: logText.length, tail: tail(logText, 8000), lastLines: logLines.slice(-10) },
+    pageUrl,
+    lifecycle: session.lifecycle
+      ? { ...session.lifecycle, console: [...session.lifecycle.console], pageErrors: [...session.lifecycle.pageErrors] }
+      : null,
+    pageClosed: session.page ? session.page.isClosed() : null,
+    browserConnected: session.browser ? session.browser.isConnected() : null,
+  }
+}
+
+/** Explains the closure from the per-row lifecycle + launch.log, never guesses past the evidence. */
+function diagnoseClosure(evidence) {
+  const reason = evidence.lifecycle?.closeReason ?? null
+  const alive = evidence.appAlive
+  const log = evidence.appStdoutStderr?.tail ?? ''
+  const notes = []
+  if (/downgrade is disallowed/i.test(log)) notes.push('updater: downgrade disallowed (informational)')
+  if (/VizMaster fatal (uncaughtException|unhandledRejection)|VizMaster failed to start/i.test(log)) {
+    return { code: 'app-fatal-logged', detail: 'launch.log carries a fatal/crash line', notes }
+  }
+  if (reason === 'page-crash') return { code: 'renderer-page-crash', detail: 'Playwright reported a page crash', notes }
+  if (reason === 'browser-disconnected' && alive === false) {
+    return {
+      code: 'app-exited-without-fatal-log',
+      detail: 'CDP disconnected and the app PID is gone; launch.log has no fatal/crash line',
+      notes,
+    }
+  }
+  if (reason === 'page-close' && alive !== false) {
+    return { code: 'window-closed-app-alive', detail: 'the page/window closed while the app process stayed alive', notes }
+  }
+  if (reason === 'browser-disconnected') {
+    return { code: 'cdp-disconnected-app-alive', detail: 'CDP disconnected while the app PID stayed alive', notes }
+  }
+  if (alive === false) {
+    return { code: 'app-pid-gone-no-close-event', detail: 'the app PID was gone without a Playwright close event', notes }
+  }
+  return null
+}
+
+async function openRowSession(chromium, id, attempt) {
+  const session = {
+    id,
+    attempt,
+    startedAt: now(),
+    sessionArgs: null,
+    launch: null,
+    browser: null,
+    page: null,
+    lifecycle: null,
+    appRootPid: null,
+    context: null,
+    baseline: null,
+    error: null,
+    launched: false,
+    closed: false,
+  }
+  activeSessions.add(session)
+  procCache.clear()
+  try {
+    session.sessionArgs = await rowSessionArgs(args, id, attempt)
+    if (args.noLaunch) {
+      session.launch = {
+        helper: null,
+        helperArgs: null,
+        cdpUrl: args.cdp,
+        appPid: null,
+        paneTargetUrl: null,
+        stdout: '',
+        stderr: '',
+      }
+    } else {
+      session.launch = launchApp(session.sessionArgs)
+      session.launched = true
+    }
+    if (!report.launch) report.launch = session.launch
+    log(`${sessionLabel(session)} launch: cdp=${session.launch.cdpUrl} profile=${session.sessionArgs.profileDir}`)
+    session.browser = await chromium.connectOverCDP(session.launch.cdpUrl)
+    session.page = await findPrimePage(session.browser)
+    session.lifecycle = attachLifecycle(session.browser, session.page)
+    await session.page.waitForLoadState('domcontentloaded')
+    await installProbe(session.page)
+    await ensureVclawPanel(session.page)
+
+    session.appRootPid = resolveAppRoot(session.launch.appPid, args.app)
+    if (report.launch && report.launch.appRootPid === undefined) report.launch.appRootPid = session.appRootPid
+    const initialInbox = await inboxSnapshot(session.page)
+    const initialConnectButtonCount = await connectButtonCount(session.page)
+    session.baseline = {
+      url: session.page.url(),
+      inbox: initialInbox,
+      identityLinked: isLinked(initialInbox),
+      connectButtonCount: initialConnectButtonCount,
+      vclawPanelText: tail(await panelText(session.page)),
+    }
+    if (!report.baseline) report.baseline = session.baseline
+    session.context = {
+      page: session.page,
+      browser: session.browser,
+      args: session.sessionArgs,
+      launch: session.launch,
+      app: args.app,
+      udDir: session.sessionArgs.udDir,
+      profileDir: session.sessionArgs.profileDir,
+      appRootPid: session.appRootPid,
+      initialInbox,
+      initialConnectButtonCount,
+      session,
+    }
+    return session
+  } catch (error) {
+    session.error = error
+    return session
+  }
+}
+
+async function waitForListenerClear(timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let state = listenersOn(LISTENER_PORT)
+  while (state.entries.length > 0 && Date.now() < deadline) {
+    await sleep(250)
+    state = listenersOn(LISTENER_PORT)
+  }
+  return state
+}
+
+async function closeRowSession(session) {
+  if (!session) return null
+  if (session.closed) return session.closeEvidence ?? null
+  session.closed = true
+  activeSessions.delete(session)
+
+  // Give a closing app a moment to finish exiting so the evidence can say
+  // whether the PID is actually gone (CDP disconnect can precede process exit).
+  if (session.lifecycle?.closeReason && session.launch?.appPid) {
+    const settleDeadline = Date.now() + 3000
+    while (pidAlive(session.launch.appPid) && Date.now() < settleDeadline) await sleep(250)
+  }
+
+  const evidence = captureAppEvidence(session)
+  evidence.diagnosis = diagnoseClosure(evidence)
+  if (session.browser) {
+    try {
+      await session.browser.close()
+    } catch (error) {
+      evidence.browserCloseError = String(error?.message ?? error)
+    }
+  }
+  if (session.launched) {
+    if (args.keep) {
+      evidence.stop = {
+        kept: true,
+        command: `bash ${LAUNCH_HELPER} --stop --profile-dir ${session.sessionArgs.profileDir}`,
+      }
+      log(`${sessionLabel(session)} keeping app PID ${session.launch?.appPid} (${session.sessionArgs.profileDir})`)
+    } else {
+      evidence.stop = stopApp(session.sessionArgs)
+      if (evidence.stop.status !== 0) {
+        log(`${sessionLabel(session)} stop warning: ${evidence.stop.stderr || evidence.stop.stdout}`)
+      }
+      if (pidAlive(session.launch?.appPid)) {
+        // The helper does not escalate; isolation needs this exact recorded PID
+        // gone before the next row launches. Never a pattern kill.
+        try {
+          process.kill(session.launch.appPid, 'SIGKILL')
+        } catch (error) {
+          log(`${sessionLabel(session)} SIGKILL of app PID ${session.launch.appPid} failed: ${error?.message ?? error}`)
+        }
+        const deadline = Date.now() + 3000
+        while (pidAlive(session.launch.appPid) && Date.now() < deadline) await sleep(100)
+        evidence.stopEscalation = {
+          pid: session.launch.appPid,
+          signal: 'SIGKILL',
+          aliveAfter: pidAlive(session.launch.appPid),
+        }
+      }
+
+      let listenerAfterStop = await waitForListenerClear(5000)
+      const ownedResidual = session.listenerPid
+        ? listenerAfterStop.entries.filter((entry) => entry.pid === session.listenerPid)
+        : []
+      if (ownedResidual.length > 0) {
+        // Only the listener PID this row already proved app-owned is a cleanup
+        // target; an unknown/foreign 41720 owner is never signalled.
+        for (const entry of ownedResidual) {
+          try {
+            process.kill(entry.pid, 'SIGTERM')
+          } catch {
+            /* already gone */
+          }
+        }
+        listenerAfterStop = await waitForListenerClear(3000)
+        const stillListening = listenerAfterStop.entries.filter((entry) => entry.pid === session.listenerPid)
+        for (const entry of stillListening) {
+          try {
+            process.kill(entry.pid, 'SIGKILL')
+          } catch {
+            /* already gone */
+          }
+        }
+        listenerAfterStop = await waitForListenerClear(1000)
+      }
+      evidence.listenerAfterStop = {
+        present: listenerAfterStop.entries.length > 0,
+        entries: listenerAfterStop.entries,
+        ownedListenerPid: session.listenerPid ?? null,
+        ownedResidualTerminated: ownedResidual.map((entry) => entry.pid),
+      }
+      if (listenerAfterStop.entries.length > 0) {
+        log(
+          `${sessionLabel(session)} warning: 127.0.0.1:${LISTENER_PORT} still has listener pid(s) ` +
+            `${listenerAfterStop.entries.map((entry) => entry.pid).join(', ')} after stop`,
+        )
+      }
+    }
+    const afterLog = evidence.appStdoutStderr?.path ? readLaunchLog(evidence.appStdoutStderr.path) : ''
+    evidence.appAliveAfterStop = pidAlive(session.launch?.appPid)
+    evidence.appExitAfterStop = {
+      pidGone: evidence.appAliveAfterStop === false,
+      exitCode: null,
+      note: 'observed after the row stop (or keep decision); the detached launch helper has no wait status',
+    }
+    if (evidence.appStdoutStderr?.path) {
+      evidence.appStdoutStderr.afterStopTail = tail(afterLog, 4000)
+    }
+  }
+  session.closeEvidence = evidence
+  return evidence
 }
 
 /* ── probes ───────────────────────────────────────────────────────────────── */
@@ -749,11 +1208,12 @@ async function probe1SignIn(context) {
   await button.first().click()
 
   const [line, listener] = await Promise.all([
-    waitForPanelListenerLine(page, args.listenerTimeout * 1000),
+    waitForPanelListenerLine(page, args.listenerTimeout * 1000, context.session),
     waitForListener(context, args.listenerTimeout * 1000),
   ])
   const commands = await commandRows(page)
   const outputs = await outputRows(page)
+  const owner = listener.ownerPid ? (listener.entries ?? []).find((entry) => entry.pid === listener.ownerPid) : null
   const evidence = {
     buttonCount,
     commandEcho: commands.find((row) => row === '> /vclaw signin --wait 600000') ?? null,
@@ -762,6 +1222,10 @@ async function probe1SignIn(context) {
     outputsTail: outputs.slice(-3),
     panelText: tail(await panelText(page)),
     listener,
+    ownerPid: listener.ownerPid ?? null,
+    ownerCommand: owner?.command ?? null,
+    ownerChain: owner?.chain ?? [],
+    ownerProof: owner?.ownership ?? [],
     screenshot: await screenshot(page, args, '01-row1-signin.png'),
     baseline: before,
   }
@@ -792,19 +1256,34 @@ async function probe2ComposerSignin(context) {
   await waitComposerReady(page)
   const dispatched = await dispatchPanelCommand(page, 'signin', { timeoutMs: 20_000 })
   const listener = await waitForListener(context, Math.min(args.listenerTimeout, 15) * 1000)
+  // "New row" means the list actually grew, or (at the 100-row cap) the tail
+  // changed to the expected row. A stale matching row from earlier is not proof.
+  const appendedRows = dispatched.newRows.includes(dispatched.expected) ? dispatched.newRows : []
+  const tailChanged =
+    dispatched.commands.length === dispatched.beforeCount &&
+    dispatched.commands.at(-1) === dispatched.expected &&
+    dispatched.beforeLast !== dispatched.expected
+  const newCommandRow = appendedRows.length > 0 || tailChanged
   const evidence = {
     expected: '> /vclaw signin --wait 600000',
     dispatched: dispatched.expected,
     echoSeen: dispatched.echoed,
+    beforeCount: dispatched.beforeCount,
+    beforeLast: dispatched.beforeLast,
+    afterCount: dispatched.commands.length,
+    newCommandRows: appendedRows.length > 0 ? appendedRows : tailChanged ? [dispatched.expected] : [],
+    newCommandRow,
     commands: dispatched.commands,
     listener,
     panelText: tail(await panelText(page)),
     screenshot: await screenshot(page, args, '02-row2-composer.png'),
   }
-  if (!dispatched.echoed) {
+  if (!dispatched.echoed || !newCommandRow) {
     return {
       status: 'FAIL',
-      reason: `composer did not dispatch the normalized echo ${JSON.stringify(dispatched.expected)}`,
+      reason:
+        `composer did not append a new ${JSON.stringify(dispatched.expected)} command row ` +
+        `(before=${dispatched.beforeCount}, after=${dispatched.commands.length})`,
       ...evidence,
     }
   }
@@ -813,7 +1292,7 @@ async function probe2ComposerSignin(context) {
   }
   return {
     status: 'PASS',
-    reason: `composer dispatched ${JSON.stringify(dispatched.expected)}` +
+    reason: `composer appended a new ${JSON.stringify(dispatched.expected)} row` +
       (listener.ok ? `; listener owned by PID ${listener.ownerPid}` : '; listener not observed within the short window'),
     ...evidence,
   }
@@ -891,6 +1370,9 @@ async function waitForConnectUrl(context, pattern, stepName, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   let urls = []
   while (Date.now() < deadline) {
+    if (context.session?.lifecycle?.closeReason || page.isClosed()) {
+      return { hit: null, source: null, closed: true, urls, steps: [] }
+    }
     const steps = (await probeState(page)).steps
     const step = lastStep(steps, stepName)
     if (step?.url) return { hit: step.url, source: 'ipc-step', step, urls, steps }
@@ -960,8 +1442,22 @@ async function probe5IdentityRefresh(context) {
     }
   }
 
+  let connectStarted = null
+  if (!lastStep((await probeState(page)).steps, 'authenticated')) {
+    connectStarted = await startConnect(context)
+    if (!connectStarted.started) {
+      return {
+        status: 'BLOCKED',
+        reason: connectStarted.reason,
+        initialInbox: initial,
+        connectStarted,
+        connectButtonCount: await connectButtonCount(page),
+      }
+    }
+  }
+
   let authenticated = lastStep((await probeState(page)).steps, 'authenticated')
-  if (!authenticated) authenticated = await waitForStep(page, 'authenticated', args.humanWait * 1000)
+  if (!authenticated) authenticated = await waitForStep(page, 'authenticated', args.humanWait * 1000, context.session)
   let finalInbox = await inboxSnapshot(page)
   if (!authenticated && !isLinked(finalInbox) && args.humanWait > 0) {
     const deadline = Date.now() + Math.max(0, args.humanWait * 1000 - 1)
@@ -985,6 +1481,7 @@ async function probe5IdentityRefresh(context) {
   const evidence = {
     initialInbox: initial,
     initialConnectButtonCount: context.initialConnectButtonCount,
+    connectStarted,
     authenticatedStep: authenticated,
     finalInbox,
     linked: isLinked(finalInbox),
@@ -1027,7 +1524,7 @@ async function probe6Negative(context) {
     const beforeNotices = await noticeRows(page)
     const urlsBefore = await collectUrls(context.browser, page, context.launch.cdpUrl)
     const dispatched = await dispatchPanelCommand(page, 'signin --wait 1', { timeoutMs: 20_000 })
-    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.negativeTimeout * 1000)
+    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.negativeTimeout * 1000, context.session)
     const notices = await noticeRows(page)
     const urlsAfter = await collectUrls(context.browser, page, context.launch.cdpUrl)
     const claimUrls = urlsAfter.filter((url) => CLAIM_URL.test(url))
@@ -1091,7 +1588,7 @@ async function runExtraCommands(context, spec) {
     await waitComposerReady(page, 30_000)
     const beforeOutputs = await outputRows(page)
     const dispatched = await dispatchPanelCommand(page, raw, { timeoutMs: 30_000 })
-    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.commandTimeout * 1000)
+    const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.commandTimeout * 1000, context.session)
     results.push({
       input: raw,
       expected: dispatched.expected,
@@ -1119,30 +1616,15 @@ report.args = {
   connectTimeout: args.connectTimeout,
   negativeTimeout: args.negativeTimeout,
 }
-
-let browser = null
-let launched = false
+report.isolation = {
+  perRow: true,
+  mode: args.noLaunch ? 'attach-existing' : 'launch-stop',
+  retry: 'one fresh relaunch when the row target closes mid-probe',
+}
 
 try {
   validateApp(args)
   mkdirSync(args.shots, { recursive: true })
-
-  let launch
-  if (args.noLaunch) {
-    launch = {
-      helper: null,
-      helperArgs: null,
-      cdpUrl: args.cdp,
-      appPid: null,
-      paneTargetUrl: null,
-      stdout: '',
-      stderr: '',
-    }
-  } else {
-    launch = launchApp(args)
-    launched = true
-  }
-  report.launch = launch
 
   let chromium
   try {
@@ -1152,37 +1634,6 @@ try {
     throw new Error(
       `playwright is not resolvable from ${REPO_ROOT} (run npm ci): ${error.message}`,
     )
-  }
-
-  browser = await chromium.connectOverCDP(launch.cdpUrl)
-  const page = await findPrimePage(browser)
-  await page.waitForLoadState('domcontentloaded')
-  await installProbe(page)
-  await ensureVclawPanel(page)
-
-  const appRootPid = resolveAppRoot(launch.appPid, args.app)
-  const context = {
-    page,
-    browser,
-    args,
-    launch,
-    app: args.app,
-    udDir: args.udDir,
-    profileDir: args.profileDir,
-    appRootPid,
-  }
-  report.launch.appRootPid = appRootPid
-
-  const initialInbox = await inboxSnapshot(page)
-  const initialConnectButtonCount = await connectButtonCount(page)
-  context.initialInbox = initialInbox
-  context.initialConnectButtonCount = initialConnectButtonCount
-  report.baseline = {
-    url: page.url(),
-    inbox: initialInbox,
-    identityLinked: isLinked(initialInbox),
-    connectButtonCount: initialConnectButtonCount,
-    vclawPanelText: tail(await panelText(page)),
   }
 
   const runners = {
@@ -1201,25 +1652,95 @@ try {
       startedAt: now(),
       status: 'FAIL',
       reason: 'probe did not complete',
+      attempts: [],
     }
     report.rows[`row${id}`] = row
-    log(`row${id} start: ${PROBE_NAMES[id]}`)
-    try {
-      const result = await runners[id](context)
-      Object.assign(row, result)
-      row.status = result.status ?? 'FAIL'
-    } catch (error) {
-      row.status = 'FAIL'
-      row.error = String(error?.stack ?? error)
-      row.reason = error?.message ?? String(error)
+    writeReport(args.out)
+    let finalAttempt = null
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      log(`row${id} start attempt ${attempt}: ${PROBE_NAMES[id]}`)
+      const session = await openRowSession(chromium, id, attempt)
+      let result = null
+      let error = session.error
+
+      if (!error) {
+        const closure = closurePromise(session)
+        const run = Promise.resolve().then(() => runners[id](session.context))
+        // If the closure wins the race, this rejection must not become unhandled.
+        run.catch(() => {})
+        try {
+          result = await Promise.race([run, closure])
+        } catch (caught) {
+          error = caught
+        }
+      }
+
+      const sessionEvidence = await closeRowSession(session)
+      const attemptRow = {
+        attempt,
+        startedAt: session.startedAt,
+        endedAt: now(),
+        status: 'FAIL',
+        reason: 'probe did not complete',
+        ...sessionEvidence,
+      }
+      if (error) {
+        attemptRow.status = 'FAIL'
+        attemptRow.reason = error?.message ?? String(error)
+        attemptRow.error = String(error?.stack ?? error)
+        attemptRow.targetClosed = isTargetClosed(error)
+      } else {
+        const { status, reason, ...probeEvidence } = result
+        Object.assign(attemptRow, probeEvidence)
+        attemptRow.status = status ?? 'FAIL'
+        attemptRow.reason = reason ?? ''
+      }
+      attemptRow.diagnosis = diagnoseClosure(attemptRow)
+      attemptRow.sessionBaseline = session.baseline
+
+      row.attempts.push(attemptRow)
+      finalAttempt = attemptRow
+      log(
+        `row${id} attempt ${attempt} ${attemptRow.status}: ${attemptRow.reason}` +
+          (attemptRow.diagnosis ? ` [closure: ${attemptRow.diagnosis.code}]` : '') +
+          ` appPid=${attemptRow.session?.appPid ?? 'n/a'} alive=${String(attemptRow.appAlive)}` +
+          ` log=${attemptRow.appStdoutStderr?.path ?? 'n/a'}`,
+      )
+
+      if (error && isTargetClosed(error) && attempt === 1) {
+        log(`row${id} target closed; relaunching a fresh isolated instance for retry`)
+        continue
+      }
+      break
     }
+
+    const originalStartedAt = row.startedAt
+    Object.assign(row, finalAttempt)
+    row.id = id
+    row.name = PROBE_NAMES[id]
+    row.startedAt = originalStartedAt
+    row.retriedAfterClosure = row.attempts.length > 1
     row.endedAt = now()
     log(`row${id} ${row.status}: ${row.reason}`)
     writeReport(args.out)
   }
 
   if (args.commands !== null) {
-    report.commands = await runExtraCommands(context, args.commands)
+    log(`commands start: ${args.commands}`)
+    const session = await openRowSession(chromium, 'cmd', 1)
+    if (session.error) {
+      report.commandsError = String(session.error?.stack ?? session.error)
+    } else {
+      try {
+        report.commands = await runExtraCommands(session.context, args.commands)
+      } catch (error) {
+        report.commandsError = String(error?.stack ?? error)
+      }
+    }
+    report.commandsSession = await closeRowSession(session)
+    report.commandsSession.diagnosis = diagnoseClosure(report.commandsSession)
+    log(`commands ${report.commandsError ? 'FAIL' : 'done'}: ${report.commands?.length ?? 0} command(s)`)
   }
 
   const rows = Object.values(report.rows)
@@ -1231,7 +1752,7 @@ try {
 
   log(`report: ${args.out}`)
   console.log(JSON.stringify(report, null, 2))
-  if (summary.FAIL > 0) process.exitCode = 1
+  if (summary.FAIL > 0 || report.commandsError) process.exitCode = 1
   else if (summary.BLOCKED > 0 || summary.SKIP > 0) process.exitCode = 2
   else process.exitCode = 0
 } catch (error) {
@@ -1245,25 +1766,16 @@ try {
   }
   process.exitCode = 1
 } finally {
-  if (browser) {
+  for (const session of [...activeSessions]) {
     try {
-      await browser.close()
-    } catch {
-      /* closing a CDP connection is best-effort */
+      await closeRowSession(session)
+    } catch (error) {
+      log(`cleanup warning: ${error?.message ?? error}`)
     }
   }
-  if (launched) {
-    if (args.keep) {
-      log(`keeping the launched app alive; stop it with: bash ${LAUNCH_HELPER} --stop --profile-dir ${args.profileDir}`)
-    } else {
-      const stopped = stopApp(args)
-      report.stop = stopped
-      if (stopped.status !== 0) log(`warning: stop helper exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
-      try {
-        writeReport(args.out)
-      } catch {
-        /* ignore */
-      }
-    }
+  try {
+    writeReport(args.out)
+  } catch {
+    /* ignore */
   }
 }
