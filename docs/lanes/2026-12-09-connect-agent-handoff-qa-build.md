@@ -71,11 +71,11 @@ Per arch, record in the lane doc:
 - A second `signin` replaces the pending state, so an older authorize URL dies.
 - The loopback port 41720 is fixed; another process holding it makes the bind fail (exit 3, `data.reason`).
 
-## QA build and matrix result — 2026-12-09 (arm64)
+## QA build and matrix result — 2026-12-09 (arm64 + x64)
 
 Source: `232df96c` plus `de615244` (packaging-closure fix, see below). Branch
-`bump/vclaw-sdk-3.1.5`, working tree clean before the build, Node `24.15.0`,
-npm `12.0.2`, macOS arm64.
+`bump/vclaw-sdk-3.1.5`, working tree clean before the builds, Node `24.15.0`,
+npm `12.0.2`, macOS arm64 host (x64 app exercised under Rosetta).
 
 ### Packaging gate findings (before a build could run)
 
@@ -99,39 +99,47 @@ npm `12.0.2`, macOS arm64.
 
 ### Build and artifact evidence
 
-Command: `VCLAW_ELECTRON_DIST=node_modules/electron/dist node
-scripts/release/package.mjs --qa --platform mac --skip-verify` (rc=0, 65.7 s;
-`/tmp/vizqa-build3.log`). Artifacts under `release/mac/arm64/` and mirrored to
-`build/mac-arm64/`:
+Commands:
+`VCLAW_ELECTRON_DIST=node_modules/electron/dist node
+scripts/release/package.mjs --qa --platform mac --skip-verify` (arm64, rc=0,
+65.7 s) and the same with `--arch x64` and
+`VCLAW_ELECTRON_DIST=/tmp/electron-x64-dist` (rc=0). Artifacts under
+`release/mac/<arch>/` and mirrored to `build/mac-<arch>/`:
 
-| Item | Bytes | sha256 |
-|---|---|---|
-| `VizMaster-1.1.25-vizmaster-arm64.dmg` | 267,467,106 | `09b32baeee656128ac858a56d8646dad66a92d93d1f96f1ef77c6fcb5b142379` |
-| `VizMaster-1.1.25-vizmaster-arm64.zip` | 259,563,650 | `f8141326d2f3b55d7eebe3bdac257acf780ba53cf52cc708c0273aa50c64ede8` |
-| `Contents/Resources/app.asar` | 109,194,557 | `83df902796bc4135ff0d5891528f458657c5372a70388889e2bc55a56254ed19` |
+| Arch | Item | Bytes | sha256 |
+|---|---|---|---|
+| arm64 | `VizMaster-1.1.25-vizmaster-arm64.dmg` | 267,467,106 | `09b32baeee656128ac858a56d8646dad66a92d93d1f96f1ef77c6fcb5b142379` |
+| arm64 | `VizMaster-1.1.25-vizmaster-arm64.zip` | 259,563,650 | `f8141326d2f3b55d7eebe3bdac257acf780ba53cf52cc708c0273aa50c64ede8` |
+| arm64 | `Contents/Resources/app.asar` | 109,194,557 | `83df902796bc4135ff0d5891528f458657c5372a70388889e2bc55a56254ed19` |
+| x64 | `VizMaster-1.1.25-vizmaster-x64.dmg` | 277,539,252 | `b930730ab9103e1355c1aad2224e0004b782d68903d3c7b9d623326f07dba18f` |
+| x64 | `VizMaster-1.1.25-vizmaster-x64.zip` | 269,594,197 | `40d76c823a9066d30a27a39ec01271de6b4ec73c01487467c3979df8ce8545b9` |
+| x64 | `Contents/Resources/app.asar` | 107,683,161 | `ca59180a779812badc14caab3c5b30a65615e9b208bf12dc5172bcfe7d44922e` |
 
-App `1.1.25`, packaged `@vclawhub/agent` `3.1.5`, packaged
+Both apps are `1.1.25`, package `@vclawhub/agent` `3.1.5`, and package
 `extensions/vclaw-agent.js` sha256
 `c9df3fe573044e61673fd1b4d8c830def00a28e0ec99f888bf9c16736018b3c0` (matches the
 pin).
 
-- `node scripts/release/verify-package.mjs --mode qa --arch arm64` — **rc=0**
-  (archive integrity, contained app, native unpack allowlist/architectures,
-  fuses, size budgets; app payload 610,453,021 B).
-- `VizMaster --packaged-smoke=<marker> --user-data-dir=<isolated>` — **rc=0**;
-  marker: `{"event":"vclaw-packaged-smoke-ready","url":"prime-work://app/index.html","version":"1.1.25","product":{"id":"vizmaster","harnesses":["omp"],"detected":["omp"],"defaultProject":{"status":"seeded",…},"projects":{"count":1,"active":"default"}}}`.
+- `node scripts/release/verify-package.mjs --mode qa --arch arm64|x64` — **rc=0**
+  for both (archive integrity, contained app, native unpack
+  allowlist/architectures, fuses, size budgets; app payloads 610,453,021 B
+  arm64 / 624,793,105 B x64).
+- `VizMaster --packaged-smoke=<marker> --user-data-dir=<isolated>` — **rc=0** on
+  both; marker: `{"event":"vclaw-packaged-smoke-ready","url":"prime-work://app/index.html","version":"1.1.25","product":{"id":"vizmaster","harnesses":["omp"],"detected":["omp"],"defaultProject":{"status":"seeded",…},"projects":{"count":1,"active":"default"}}}`.
 
-### Six-row matrix (packaged arm64 app, isolated profiles, CDP)
+### Six-row matrix (packaged arm64 + x64 apps, isolated profiles, CDP)
 
 Driver: Playwright `connectOverCDP` against
-`scripts/qa/vclaw-panel-launch.sh` instances (ports 9605/9606); screenshots in
-`/tmp/vizqa-shots/`, raw probe JSON `/tmp/vizqa-drive-report.json`.
+`scripts/qa/vclaw-panel-launch.sh` instances — arm64 ports 9605/9606, x64 ports
+9607/9608 (Rosetta); screenshots in `/tmp/vizqa-shots/`, raw probe JSON
+`/tmp/vizqa-drive-report.json` (arm64) and
+`/tmp/vizqa-drive-report-x64.json` (x64).
 
 | # | Result | Probe evidence |
 |---|---|---|
-| 1 | **PASS** | Click `Sign in` → panel shows `> /vclaw signin --wait 600`, the authorize URL, and `listening on http://localhost:41720/callback (up to 600s)`; `lsof -nP -iTCP:41720 -sTCP:LISTEN` → `omp <pid> … TCP 127.0.0.1:41720 (LISTEN)`. |
-| 2 | **PASS** | Fresh instance, composer typed `signin`, Enter → appended command row `> /vclaw signin --wait 600`; the listener binds shortly after (`omp <pid> … 127.0.0.1:41720`). |
-| 3 | **PASS** | Click top-right `Connect your agent` → CDP target `https://auth.vclawhub.com/oauth2/authorize?client_id=vclaw-agent-sdk&redirect_uri=http%3A%2F%2Flocalhost%3A41720%2Fcallback&…&code_challenge_method=S256`; `lsof` lists the 41720 listener while pending. |
+| 1 | **PASS (both)** | Click `Sign in` → panel shows `> /vclaw signin --wait 600`, the authorize URL, and `listening on http://localhost:41720/callback (up to 600s)`; `lsof -nP -iTCP:41720 -sTCP:LISTEN` → `omp <pid> … TCP 127.0.0.1:41720 (LISTEN)` (arm64 pid 78281, x64 pid 83035). |
+| 2 | **PASS (both)** | Fresh instance, composer typed `signin`, Enter → appended command row `> /vclaw signin --wait 600` (arm64 row appeared in ~3 s; x64 under Rosetta after ~2 min while the OMP catalog request timed out, then the same row). |
+| 3 | **PASS (both)** | Click top-right `Connect your agent` → CDP target `https://auth.vclawhub.com/oauth2/authorize?client_id=vclaw-agent-sdk&redirect_uri=http%3A%2F%2Flocalhost%3A41720%2Fcallback&…&code_challenge_method=S256`; `lsof` lists the 41720 listener while pending on both arches. |
 | 4 | **SKIP** | Needs the operator's IdP credentials to complete the human sign-in at `auth.vclawhub.com`; no credentials are available to the agent. |
 | 5 | **SKIP** | Needs that same human sign-in plus claim approval (row 4 prerequisite), so no approved identity can be produced here. |
 | 6 | **SKIP** | Needs a completed IdP login for an already-expired pending attempt; requires the same credentials and human timing. |
@@ -139,9 +147,14 @@ Driver: Playwright `connectOverCDP` against
 Observation: in rows 1/3 the loopback listener is owned by the `omp` process
 (the SDK host), not the Electron main process; the observable criterion
 (listener on `127.0.0.1:41720`) holds. The panel text says "up to 5 min" while
-the actual budget is 600 s — wording only.
+the actual budget is 600 s — wording only. Under Rosetta the first composer
+dispatch is slow (model-catalog timeout), but it still lands the exact
+normalized command.
 
-Evidence paths: `/tmp/vizqa-build3.log`, `/tmp/vizqa-smoke2.out`,
-`/tmp/vizqa-smoke-marker.json`, `/tmp/vizqa-drive-report.json`,
+Evidence paths: `/tmp/vizqa-build3.log`, `/tmp/vizqa-build-x64.log`,
+`/tmp/vizqa-smoke2.out`, `/tmp/vizqa-smoke-x64.out`,
+`/tmp/vizqa-smoke-marker.json`, `/tmp/vizqa-smoke-x64-marker.json`,
+`/tmp/vizqa-drive-report.json`, `/tmp/vizqa-drive-report-x64.json`,
 `/tmp/vizqa-shots/`, `/tmp/vizqa-panel-launch2.log`,
-`/tmp/vizqa-panel2-launch.log`.
+`/tmp/vizqa-panel2-launch.log`, `/tmp/vizqa-panel3-launch.log`,
+`/tmp/vizqa-panel4-launch.log`.
