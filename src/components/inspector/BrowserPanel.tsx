@@ -96,6 +96,9 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
   const [canForward, setCanForward] = useState(false)
   const [picking, setPicking] = useState(false)
   const [domReady, setDomReady] = useState(false)
+  /** True while a live `<webview>` element is attached; drives pending navigation delivery. */
+  const [viewReady, setViewReady] = useState(false)
+  const handledNavigationRequestRef = useRef<BrowserPanelProps['navigationRequest']>(undefined)
   /** Human portal session, mirrored by the site — pane chrome displays it. */
   const [paneAuthName, setPaneAuthName] = useState<string | null>(null)
   const [pendingElement, setPendingElement] = useState<BrowserAnnotationElement | null>(null)
@@ -291,7 +294,7 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
       view.removeEventListener('did-navigate-in-page', sync)
       view.removeEventListener('will-navigate', onWillNavigate)
     }
-  }, [home, appThemeMode, onOpenExternal])
+  }, [home, appThemeMode, onOpenExternal, viewReady])
 
   // While annotation mode is on, the picker runs inside the page; poll it for
   // the element the user clicked. Stopping cleans up the page-side listeners.
@@ -344,13 +347,16 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
   // The auth chip is meaningful only over the site's own origin.
   const paneOnSite = isVizmasterAppUrl(currentUrl)
 
-  const navigate = useCallback((value: string) => {
+  const navigate = useCallback((value: string): boolean => {
     const url = withEmbedHint(normalizeUrl(value))
+    const view = webviewRef.current
+    if (!view) return false
     setAddress(url)
     setCurrentUrl(url)
-    void webviewRef.current?.loadURL(url).catch((error: unknown) => {
+    void view.loadURL(url).catch((error: unknown) => {
       if (!String(error).includes('ERR_ABORTED')) console.error('Browser navigation failed', error)
     })
+    return true
   }, [])
 
   // Child-tab sign-in relies on the main process intercepting the guest's
@@ -360,16 +366,25 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
   const navigateInGuest = useCallback((value: string) => {
     const url = withEmbedHint(normalizeUrl(value))
     const view = webviewRef.current
-    if (!view) return navigate(value)
+    if (!view) {
+      navigate(value)
+      return
+    }
     setAddress(url)
     setCurrentUrl(url)
     void runInPage(view, `location.href = ${JSON.stringify(url)}`)
   }, [navigate])
   useEffect(() => {
-    if (!navigationRequest || !domReady) return
-    navigate(navigationRequest.url)
+    if (!navigationRequest || !domReady || !viewReady) return
+    // One delivery per request instance: ids are recycled by the parent once a
+    // request is cleared, so identity (not id) distinguishes a new request.
+    if (handledNavigationRequestRef.current === navigationRequest) return
+    // Only mark the request handled once loadURL was actually issued on the
+    // attached guest; a missing ref or an early dom-ready keeps it pending.
+    if (!navigate(navigationRequest.url)) return
+    handledNavigationRequestRef.current = navigationRequest
     onNavigationRequestHandled?.(navigationRequest.id)
-  }, [domReady, navigate, navigationRequest, onNavigationRequestHandled])
+  }, [domReady, viewReady, navigate, navigationRequest, onNavigationRequestHandled])
 
   const toggleAnnotation = () => {
     if (picking) {
@@ -408,10 +423,13 @@ export function BrowserPanel({ home, navigationRequest, onNavigationRequestHandl
     setAnnotationText('')
   }
 
+  const attachWebview = useCallback((node: WebviewElement | null) => {
+    webviewRef.current = node
+    setViewReady(node !== null)
+  }, [])
+
   const webview = createElement('webview' as never, {
-    ref: (node: WebviewElement | null) => {
-      webviewRef.current = node
-    },
+    ref: attachWebview,
     src: withEmbedHint(home),
     className: 'browser-webview',
     partition: BROWSER_PARTITION,

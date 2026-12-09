@@ -20,11 +20,15 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const entry = (overrides: Partial<FabricRosterEntry> = {}): FabricRosterEntry => ({
   nodeId: 'node-alice-0001',
+  key: 'node-alice-0001',
   handle: 'alice',
   displayName: 'Alice',
   kind: 'human',
+  presence: 'active',
   online: true,
   lastSeenMs: Date.now(),
+  claimedOnly: false,
+  source: 'room-roster-kv',
   consent: 'none',
   ...overrides,
 })
@@ -211,12 +215,12 @@ describe('roster CTA parity and identity gate (ruling answer 3)', () => {
     act(() =>
       publishFabricRoster([
         entry({ nodeId: 'n-mutual', handle: 'mutual', consent: 'mutual' }),
-        entry({ nodeId: 'n-out', handle: 'out', consent: 'pending_outgoing' }),
-        entry({ nodeId: 'n-in', handle: 'in', consent: 'pending_incoming' }),
+        entry({ nodeId: 'n-out', handle: 'out', consent: 'pending-outgoing' }),
+        entry({ nodeId: 'n-in', handle: 'in', consent: 'pending-incoming' }),
         entry({ nodeId: 'n-none', handle: 'none', consent: 'none' }),
         entry({ nodeId: 'n-blocked', handle: 'blocked', consent: 'blocked' }),
         entry({ nodeId: 'n-closed', handle: 'closed', consent: 'closed' }),
-        entry({ nodeId: 'n-curated', handle: 'curated', consent: 'pending_curated' }),
+        entry({ nodeId: 'n-curated', handle: 'curated', consent: 'pending-curated' }),
       ]),
     )
     const rowFor = (handle: string) =>
@@ -271,7 +275,7 @@ describe('roster CTA parity and identity gate (ruling answer 3)', () => {
       act(() =>
         publishFabricRoster([
           entry({ nodeId: 'n-connect', handle: 'conn', consent: 'none' }),
-          entry({ nodeId: 'n-accept', handle: 'acc', consent: 'pending_incoming' }),
+          entry({ nodeId: 'n-accept', handle: 'acc', consent: 'pending-incoming' }),
         ]),
       )
       act(() => {

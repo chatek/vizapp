@@ -1,3 +1,4 @@
+import { consentStateFromVerdict, type RosterConsentState, type RosterPeer } from '@vizmaster/schema'
 import type { FabricIntentResult, FabricIntentsApi } from '../types/fabric-intents'
 import type { VclawRosterApi, VclawRosterPeer, VclawRosterSnapshot } from '../types/roster'
 
@@ -59,43 +60,14 @@ export function publishFabricPresence(entries: FabricPresenceEntry[]): void {
 }
 
 /**
- * Registry-own consent UI state for one roster entry (review doc §1 — the
- * canonical verdict→state→CTA ruling). These names are VizRegistry vocabulary
- * mapped onto the social graph, explicitly NOT ARC vocabulary (UI_STYLE_GUIDE
- * §4): ARC implements `consent_mode` + directed edges; this projection is the
- * already-ruled UI view of a future consent read.
+ * One People-tab roster entry: the canonical `@vizmaster/schema` peer plus the
+ * two renderer-only projections. `nodeId` is the resolved identity key
+ * (node_id PK, or the `/claimed` resolution marker for an unresolved key);
+ * `handle` is a mutable display-only column and is never an edge or intent
+ * key. `online` is the advisory presence binary derived from `presence`. No
+ * secrets, NKeys, or raw routing subjects ever appear here.
  */
-export type FabricConsentState =
-  | 'mutual'
-  | 'pending_incoming'
-  | 'pending_outgoing'
-  | 'none'
-  | 'blocked'
-  | 'pending_curated'
-  | 'closed'
-  | 'unavailable'
-
-/** Human creator vs autonomous agent (display only; never an identity claim). */
-export type FabricPeerKind = 'human' | 'agent'
-
-/**
- * One People-tab roster entry from the `fabric:roster` typed event.
- * `nodeId` is the identity key (node_id PK); `handle` is a mutable
- * display-only column and is never an edge or intent key. Presence is the
- * same advisory binary as `FabricPresenceEntry`. No secrets, NKeys, or raw
- * routing subjects ever appear here.
- */
-export interface FabricRosterEntry {
-  nodeId: string
-  handle: string | null
-  displayName: string
-  kind: FabricPeerKind
-  online: boolean
-  lastSeenMs: number | null
-  consent: FabricConsentState
-  activeSegment?: string
-  currentActivity?: string
-}
+export type FabricRosterEntry = RosterPeer & { nodeId: string; online: boolean }
 
 /** Renderer→main consent intent, keyed by node_id only (never handle-keyed). */
 export interface FabricConsentIntent {
@@ -236,45 +208,28 @@ export function startFabricIntentBridge(
  */
 export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onChanged'>): () => void {
   /**
-   * Consent-READ ruling (D-1): the registry verdict rules the UI state instead
-   * of the forced 'none'. `null` on the row means the read was ATTEMPTED and
-   * FAILED — it maps to 'unavailable', never a healthy 'none'. A row with NO
-   * verdict field keeps today's forced 'none' (reader off / claimedOnly row).
+   * Canonical projection. `consentStateFromVerdict` owns the verdict→state
+   * ruling (D-1): `null` is a FAILED read and maps to 'unavailable', an absent
+   * field keeps the neutral 'none'. The renderer resolves the identity key and
+   * derives the advisory online binary; everything else is carried through.
    */
-  const CONSENT_VERDICT_TO_STATE: Record<NonNullable<VclawRosterPeer['consentVerdict']>, FabricConsentState> = {
-    'allowed': 'mutual',
-    'blocked': 'blocked',
-    'closed': 'closed',
-    'mutual-required': 'pending_outgoing',
-    'curated-required': 'pending_curated',
-    // G2: 'absent' (no principal) hides the row — apply() filters it before
-    // this map is reached, so no ninth-state UI is ever drawn.
-    'absent': 'none',
-  }
-  const consentState = (peer: VclawRosterPeer): FabricConsentState => {
-    if (peer.consentVerdict === null) return 'unavailable'
-    if (peer.consentVerdict === 'mutual-required') {
-      // G2 direction rule: only a peer→viewer (incoming) pending edge may
-      // offer Accept. Every other shape — outgoing, or no direction at all
-      // because the endpoint has not supplied one — falls back to the
-      // conservative 'pending_outgoing' (Requested/disabled). The fallback
-      // never fabricates an Accept; the endpoint MUST supply direction for
-      // the incoming branch to render.
-      return peer.consentDirection === 'incoming' ? 'pending_incoming' : 'pending_outgoing'
-    }
-    if (peer.consentVerdict !== undefined) return CONSENT_VERDICT_TO_STATE[peer.consentVerdict] ?? 'none'
-    return 'none'
-  }
   const toEntry = (peer: VclawRosterPeer): FabricRosterEntry => {
-    const online = peer.presence === 'active' || peer.presence === 'recent'
+    const nodeId = peer.nodeId ?? (peer.key.includes('/') ? peer.key : `${peer.key}/claimed`)
+    const presence = peer.presence
+    const online = presence === 'active' || presence === 'recent'
+    const consent: RosterConsentState = consentStateFromVerdict(peer.consentVerdict)
     return {
-      nodeId: peer.nodeId ?? (peer.key.includes('/') ? peer.key : `${peer.key}/claimed`),
+      nodeId,
+      key: peer.key,
       handle: peer.handle,
       displayName: peer.displayName,
       kind: peer.kind,
+      presence,
       online,
       lastSeenMs: peer.lastSeenMs,
-      consent: consentState(peer),
+      claimedOnly: peer.claimedOnly,
+      source: peer.source,
+      consent,
     }
   }
   let appliedAt = ''
@@ -286,13 +241,9 @@ export function startFabricRosterBridge(api: Pick<VclawRosterApi, 'read' | 'onCh
     // the fail-closed banner) until a clean or fallback-bearing snapshot lands.
     if (snapshot.degraded !== undefined && snapshot.peers.length === 0) return
     appliedAt = snapshot.observedAt
-    // G2: 'absent' = no principal behind the row. Drop it BEFORE building
-    // entries, so counts, groups, the tab badge and presence all exclude it —
-    // hiding the row is the whole contract; there is no ninth-state rendering.
-    const renderedPeers = snapshot.peers.filter((peer) => peer.consentVerdict !== 'absent')
-    publishFabricRoster(renderedPeers.map(toEntry))
+    publishFabricRoster(snapshot.peers.map(toEntry))
     publishFabricPresence(
-      renderedPeers.flatMap((peer) => peer.nodeId === undefined
+      snapshot.peers.flatMap((peer) => peer.nodeId === undefined
         ? []
         : [{
             nodeId: peer.nodeId,

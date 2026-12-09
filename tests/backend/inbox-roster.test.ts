@@ -16,11 +16,15 @@ const NOW = Date.UTC(2026, 10, 30, 12, 0, 0)
 
 const entry = (overrides: Partial<FabricRosterEntry> = {}): FabricRosterEntry => ({
   nodeId: 'node-alice-0001',
+  key: 'node-alice-0001',
   handle: 'alice',
   displayName: 'Alice',
   kind: 'human',
+  presence: 'active',
   online: true,
   lastSeenMs: NOW,
+  claimedOnly: false,
+  source: 'room-roster-kv',
   consent: 'none',
   ...overrides,
 })
@@ -30,10 +34,10 @@ const FORBIDDEN = /offline|away|ttl/i
 describe('inbox roster (pure)', () => {
   it('ranks consent exactly as ruled, actionable rows first and refusals last', () => {
     expect(CONSENT_RANK.mutual).toBe(0)
-    expect(CONSENT_RANK.pending_incoming).toBe(1)
+    expect(CONSENT_RANK['pending-incoming']).toBe(1)
     expect(CONSENT_RANK.none).toBe(2)
-    expect(CONSENT_RANK.pending_outgoing).toBe(3)
-    expect(CONSENT_RANK.pending_curated).toBe(4)
+    expect(CONSENT_RANK['pending-outgoing']).toBe(3)
+    expect(CONSENT_RANK['pending-curated']).toBe(4)
     expect(CONSENT_RANK.blocked).toBe(5)
     expect(CONSENT_RANK.closed).toBe(6)
     expect(consentRank('blocked')).toBe(5)
@@ -43,11 +47,11 @@ describe('inbox roster (pure)', () => {
     const sorted = sortRosterEntries([
       entry({ nodeId: 'n-closed', consent: 'closed', lastSeenMs: NOW - 1000 }),
       entry({ nodeId: 'n-blocked', consent: 'blocked', lastSeenMs: NOW - 2000 }),
-      entry({ nodeId: 'n-curated', consent: 'pending_curated', lastSeenMs: NOW - 3000 }),
-      entry({ nodeId: 'n-outgoing', consent: 'pending_outgoing', lastSeenMs: NOW - 4000 }),
+      entry({ nodeId: 'n-curated', consent: 'pending-curated', lastSeenMs: NOW - 3000 }),
+      entry({ nodeId: 'n-outgoing', consent: 'pending-outgoing', lastSeenMs: NOW - 4000 }),
       entry({ nodeId: 'n-none-old', consent: 'none', lastSeenMs: NOW - 9000 }),
       entry({ nodeId: 'n-none-new', consent: 'none', lastSeenMs: NOW - 5000 }),
-      entry({ nodeId: 'n-incoming', consent: 'pending_incoming', lastSeenMs: NOW - 6000 }),
+      entry({ nodeId: 'n-incoming', consent: 'pending-incoming', lastSeenMs: NOW - 6000 }),
       entry({ nodeId: 'n-mutual', consent: 'mutual', lastSeenMs: NOW - 7000 }),
     ])
     expect(sorted.map((item) => item.nodeId)).toEqual([

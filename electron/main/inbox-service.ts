@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import {
   buildSnapshot,
   findSpoolPath,
+  hasPendingClaim,
   lastSeqOf,
   listInboxDirectory,
   mergeSpool,
@@ -150,9 +151,12 @@ export class VclawInboxService {
     }
     // Union by seq: a replaced or truncated file must never erase a row we showed.
     this.seen = mergeSpool(this.seen, next)
+    // Credentials are written BEFORE approval; a spool is proof an identity
+    // already worked, so it wins over a stale/live pending flag.
+    const hasIdentity = spoolPath !== null || (nkey !== null && !hasPendingClaim(this.readFileImpl, this.listDirectoryImpl, this.home, nkey))
     return buildSnapshot({
-      hasIdentity: nkey !== null,
-      identitySource: identity?.identitySource ?? null,
+      hasIdentity,
+      identitySource: hasIdentity ? identity?.identitySource ?? null : null,
       sessionOpen: this.isSessionOpen(),
       spoolPath: spoolPath ?? '',
       messages: this.seen,

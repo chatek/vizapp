@@ -61,6 +61,8 @@ Live rows (all real, nothing faked):
 | Manage | Copy build id | clipboard (`127.0.0.1` is a secure context) |
 | Profile | `This device · vclaw · linked / not connected` + `local · 127.0.0.1:<port>` | reads the local NKey state (`vclawIdentityState().linked`); no account, no login form |
 
+> Superseded 2026-12-09: 'Connect your agent' now signs the human in (OIDC) before the agent claim — docs/lanes/2026-12-09-connect-agent-two-step.md.
+
 Also (ii): the status page (`/__status/…`) wears the same topbar and drawer, so *broken*,
 *unfinished* and *missing* states no longer look like a different program; only the body
 differs (the diagnostic table). The status badge became the page's `<h1>`, so the chrome and

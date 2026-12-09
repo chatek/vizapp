@@ -4,6 +4,15 @@ All notable changes to Vizmaster are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.25] - 2026-12-09
+
+### Changed
+- Vendored `@vclawhub/agent` (vclaw-sdk) 3.1.5 from agent-sdk tag
+  `agent-sdk-v3.1.5` (commit `1198deae`): an unexpected fabric close is non-fatal,
+  and `AGENT_CARDS` read grants are mirrored for claimed agents. The app version
+  moves to 1.1.25; the vendored archive and shipped extension bundle stay pinned
+  by revision and digest.
+
 ## [1.1.23] - 2026-12-05
 
 ### Added

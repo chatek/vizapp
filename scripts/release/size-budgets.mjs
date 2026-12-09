@@ -53,10 +53,14 @@ export const PACKAGE_SIZE_BUDGETS = Object.freeze({
   asarBytes: 165 * MIB,
   // 2026-12-07 QA arm64: measured app 641.25 MiB (next 5 MiB step: 645) after
   // the production deps above were materialised into the package.
-  appBytes: 645 * MIB,
+  // 2026-12-09 x64 OMP 19.4.9: measured app 651.29 MiB (step 655), dmg 281.60 MiB
+  // (step 285), zip 273.82 MiB (step 275). Cause: the official OMP 19.4.9 x64
+  // harness is larger than the 19.2.1-vclaw.2 fork; arm64 remains under the old
+  // ceilings. Raise only to the next 5 MiB step above the measured x64 package.
+  appBytes: 655 * MIB,
   // x64 distributables: measured dmg 270.41 MiB (step 275), zip 262.61 MiB (265).
-  dmgBytes: 275 * MIB,
-  zipBytes: 265 * MIB,
+  dmgBytes: 285 * MIB,
+  zipBytes: 275 * MIB,
 })
 
 const BUNDLE_LABELS = {

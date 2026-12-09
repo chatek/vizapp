@@ -134,6 +134,7 @@ const SUBSCRIPTION_CASES: Array<[domain: string, method: string, channel: string
   ['sessions', 'onChanged', 'sessions:changed'],
   ['inbox', 'onChanged', 'vclaw-inbox:changed'],
   ['roster', 'onChanged', 'vclaw-roster:changed'],
+  ['vclawIdentity', 'onStep', 'vclaw-identity:step'],
   ['fabricIntents', 'onResult', 'fabric-intent:result'],
   ['vizshow', 'onChanged', 'vclaw-vizshow:changed'],
   ['vizshow', 'onShowsChanged', 'vclaw-vizshow:shows-changed'],
@@ -213,6 +214,12 @@ describe('preload bridge contract', () => {
     const api = electronMocks.api as BridgeApi
     api[domain][method](...args)
     expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith(channel, ...args)
+  })
+
+  it('sends vclawIdentity.cancel fire-and-forget through vclaw-identity:cancel', () => {
+    const api = electronMocks.api as BridgeApi
+    api.vclawIdentity.cancel()
+    expect(electronMocks.ipcRenderer.send).toHaveBeenCalledWith('vclaw-identity:cancel')
   })
 
   it.each(SUBSCRIPTION_CASES)('validates and filters %s.%s payloads', (domain, method, channel) => {

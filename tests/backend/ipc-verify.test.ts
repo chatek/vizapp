@@ -44,11 +44,11 @@ function serviceStub(): Record<string, unknown> {
 // `Services.inbox` is REQUIRED, and these suites exercise other channels. The stub provides
 // exactly what `registerIpc` touches: a snapshot, and a subscription that returns an
 // unsubscribe. Ownership rule: a required service arrives with the fixtures that construct it.
-function inboxStub(): Pick<VclawInboxService, 'snapshot' | 'onSnapshot'> {
+function inboxStub(): Pick<VclawInboxService, 'snapshot' | 'refresh' | 'onSnapshot'> {
   // Typed, not inferred: `state` widens to `string` otherwise, which is exactly the drift a
   // narrowed view is meant to stop.
   const snapshot: VclawInboxSnapshot = { state: 'unavailable', identitySource: null, spoolPath: '', messages: [], lastSeq: 0, unread: 0, sessionOpen: false, observedAt: '1970-01-01T00:00:00.000Z' }
-  return { snapshot: vi.fn(() => snapshot), onSnapshot: vi.fn(() => () => undefined) }
+  return { snapshot: vi.fn(() => snapshot), refresh: vi.fn(() => snapshot), onSnapshot: vi.fn(() => () => undefined) }
 }
 
 function harnessStub(): Record<string, unknown> {

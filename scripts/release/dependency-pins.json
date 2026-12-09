@@ -14,10 +14,14 @@
       "integrity": "sha512-mbypMOaUYrrQCBc59YZ34RQHWmsnzJNhd1ISF5E39L9qEKpVU5ZpctTqrA9Dhdo7IGDk0WfSnppNls/uyAcMjw=="
     },
     "node_modules/@vclawhub/agent": {
-      "version": "3.1.4",
-      "resolved": "file:vendor/vclawhub-agent-3.1.4.tgz",
-      "integrity": "sha512-o26lKwdaF9mRHIMWwjcTRLQo4JKfPUOJFP0hkhlUNq43O+T9ZKnNzkYnX3TXP7k0hSzYUuAvSlN5ty9VgyJBYg==",
+      "version": "3.1.5",
+      "resolved": "file:vendor/vclawhub-agent-3.1.5.tgz",
+      "integrity": "sha512-6jzy6QSWKMOWpohrrHqXb8mETjjamxq+BhlN/TDrX/2Vyro4vSiUopNXhVRy76hriCI70Ta0kZWt+QLB9JpP5A==",
       "license": "MIT"
+    },
+    "node_modules/@vizmaster/schema": {
+      "resolved": "file:vendor/vizmaster-schema-0.1.0.tgz",
+      "integrity": "sha512-L2ELrGdzNAtOaNtDmE1NswmssqxAv/I1ARSxinxGugq7uT4JrMDrbjvn51DaejCYpWFIAAmbpsykuRYA8V/BjA=="
     },
     "node_modules/@vizmaster/vizshow-contract": {
       "resolved": "file:vendor/vizmaster-vizshow-contract-0.2.0.tgz",
@@ -50,29 +54,36 @@
     "vclawhub-agent-1.5.0": {
       "path": "vendor/vclawhub-agent-1.5.0.tgz",
       "integrity": "sha512-W+wviKgOTicxtEnYNLsxLLjoz+Afwk7phNTn2S3oy/Gd+NTC8lFvTKZr5ZX0B52waWo9XypECN5OV92xBrdo+Q==",
-      "note": "Superseded archive documented by vendor/vclawhub-agent-2.5.0.md; package.json installs 3.1.4, kept on disk for provenance."
+      "note": "Superseded archive documented by vendor/vclawhub-agent-2.5.0.md; package.json installs 3.1.5, kept on disk for provenance."
     },
     "vclawhub-agent-2.5.0": {
       "path": "vendor/vclawhub-agent-2.5.0.tgz",
       "integrity": "sha512-iCgDYflvPHz+U6G2Q9KfVSJ1D5WGkMZQZouShqfDRV+zI4U7HZmBXBhccdBmBtzpxYmUJrV6pe3JtHxAbHfZtA==",
-      "note": "Superseded archive documented by vendor/vclawhub-agent-3.0.5.md; package.json installs 3.1.4, kept on disk for provenance."
+      "note": "Superseded archive documented by vendor/vclawhub-agent-3.0.5.md; package.json installs 3.1.5, kept on disk for provenance."
     },
     "vclawhub-agent-3.0.5-base": {
       "path": "vendor/vclawhub-agent-3.0.5.tgz",
       "integrity": "sha512-Ip9ZRH6MXUp2Vfy3x0T+E+g3rq7GCCgcXWPqVgd8RwDWhZ7FiYDe0qnrdvwH0H9j+LrAxJmCMGx7eaFfPZVJww==",
-      "note": "Unpatched 3.0.5 pack from agent-sdk 81a9ad5, documented by vendor/vclawhub-agent-3.0.5.md; the installed artifact moved through the patched vizmaster.2 repack, then 3.1.2, to 3.1.4 (artifacts.vclawhub-agent)."
+      "note": "Unpatched 3.0.5 pack from agent-sdk 81a9ad5, documented by vendor/vclawhub-agent-3.0.5.md; the installed artifact moved through the patched vizmaster.2 repack, then 3.1.2, then 3.1.4, to 3.1.5 (artifacts.vclawhub-agent)."
     },
     "vclawhub-agent-3.0.5-vizmaster.2": {
       "path": "vendor/vclawhub-agent-3.0.5-vizmaster.2.tgz",
       "integrity": "sha512-O2XFqzMw6IxQw56MtMCYZakht3Ombocdo5fTpBiN0WdPHI8MKhRTSkqhuDPFk7339BtHly8CCPKDoP1F4gXwgw==",
-      "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.2.md; package.json installs 3.1.4, kept on disk for provenance."
+      "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.2.md; package.json installs 3.1.5, kept on disk for provenance."
     },
     "vclawhub-agent-3.1.2": {
       "path": "vendor/vclawhub-agent-3.1.2.tgz",
       "size": 1310851,
       "sha256": "e419470195a292e0f2f714b35e227b841d50d3174b8d287fbfbbd0ea90939c91",
       "integrity": "sha512-xIblS53Bstsw5o9nHt2sri0th9tybAetE1BeYYdB1yrvmpswxo3IQMbTKegKaHWHU9aTSmJSlCHJw3AV1nf+cw==",
-      "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.2.md; package.json installs 3.1.4, kept on disk for provenance."
+      "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.2.md; package.json installs 3.1.5, kept on disk for provenance."
+    },
+    "vclawhub-agent-3.1.4": {
+      "path": "vendor/vclawhub-agent-3.1.4.tgz",
+      "size": 1343072,
+      "sha256": "de518f8ef9b7e0d0ce9e196b3573eba05277f3f29dba47fedae398a068f14729",
+      "integrity": "sha512-o26lKwdaF9mRHIMWwjcTRLQo4JKfPUOJFP0hkhlUNq43O+T9ZKnNzkYnX3TXP7k0hSzYUuAvSlN5ty9VgyJBYg==",
+      "note": "Superseded archive documented by vendor/vclawhub-agent-3.1.4.md; package.json installs 3.1.5, kept on disk for provenance."
     }
   },
   "handoff": {
@@ -94,34 +105,37 @@
       "license": "Artistic-2.0"
     },
     "vclawhub-agent": {
-      "version": "3.1.4",
-      "path": "vendor/vclawhub-agent-3.1.4.tgz",
-      "source": "agent-sdk npm pack of the clean-dist 3.1.4 build at tag agent-sdk-v3.1.4 (commit 0151e7d4; see vendor/vclawhub-agent-3.1.4.md)",
-      "sha256": "de518f8ef9b7e0d0ce9e196b3573eba05277f3f29dba47fedae398a068f14729",
-      "size": 1343072,
+      "version": "3.1.5",
+      "path": "vendor/vclawhub-agent-3.1.5.tgz",
+      "source": "agent-sdk source build at tag agent-sdk-v3.1.5 (commit 1198deae; see vendor/vclawhub-agent-3.1.5.md)",
+      "sha256": "70e6b2a5683fd52f58b188daa037c5a36277325e700382498f89ccf5dbcc82ae",
+      "size": 1343627,
       "license": "MIT",
       "shipped": {
         "path": "assets/extensions/vclaw-agent.js",
         "from": "package/dist/pi-extension/index.bundled.js",
-        "size": 1610092,
-        "sha256": "3e8b2944881e3fce5fabbc084547973431e042bad016048dcf83819ac3c5e956",
+        "size": 1610412,
+        "sha256": "c9df3fe573044e61673fd1b4d8c830def00a28e0ec99f888bf9c16736018b3c0",
         "note": "rename-only copy of the archive member; the vendor gate proves byte-identity"
       },
-      "revision": "0151e7d4d6ede477254a7ed2fe837aa4fefde966",
-      "anchor": "agent-sdk@0151e7d (cite this, not \"3.1.4\": the manifest self-reports the version after the vendored rename)"
+      "revision": "1198deae0bd244e11e546daa4ca19a1253362ff1",
+      "anchor": "agent-sdk@1198dea (cite this, not \"3.1.5\": the manifest self-reports the version after the vendored rename)"
     },
     "omp": {
-      "release": "v19.2.1-vclaw.2",
+      "release": "v19.4.9-vclaw.2",
       "darwin-arm64": {
-        "sha256": "83eac6bbb914a4c12de903c3b6a7e0d9ab9b73fb7a827e414c45dfbe59f1a984"
+        "sha256": "ed141c10212420d54b5648db8aa6464c6e45784be8e773cace2f6db6299a2682",
+        "size": 294767920
       },
       "darwin-x64": {
-        "sha256": "58fe85cd9a733b6f100d4cd9668c01a578c9e86ab2bffd02b88fae2306f5d156"
+        "sha256": "52d2b2e6d6783ab2e68f829068b47ea60c428c17bd551c698ea3ae67924d5f82",
+        "size": 308231840
       },
       "win32-x64": {
-        "sha256": "444952eeeb23a63d64556b5cf3f1f68d2b25e2fa8efb61d088581399da9b86ef"
+        "sha256": "5651e9da8ddccff38579781dc08b9bcd9f8b5a9245698b3a53fd7966b4cffe2a",
+        "size": 323537664
       },
-      "note": "Harness binary bundled beside the app; vclaw.2 adds the session_command RPC verb + command-scoped abort (S4); SDK compatibility: agent-sdk 3.1.2 (build 17129e2); harness pin unchanged."
+      "note": "Harness binary bundled beside the app; release is the official 19.4.9 build with the vclaw patch level NOT applied — the additions from the prior vclaw.2 harness (--publish-kb flag, session_command RPC verb + command-scoped abort) are absent; SDK compatibility: agent-sdk 3.1.5 (source build at 1198deae)."
     }
   },
   "omp": {

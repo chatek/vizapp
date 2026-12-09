@@ -16,6 +16,7 @@ import { activityNotificationSignature, readClearedActivity, readClearedAttentio
 import { errorMessage } from '@/lib/errors'
 import { I18nProvider } from '@/lib/i18n'
 import { setVizshowNavigator } from '@/lib/vizshow-open'
+import { connectStepError, connectStepTarget } from '@/lib/connect-agent'
 import { openExternalUrl, revealPath } from '@/lib/desktop-actions'
 import { dismissSplashOverlay, primeSplashOverlayCap } from '@/lib/splash-overlay'
 import { availableCommandsFromEvent, availableCommandsFromResponse } from '@/lib/available-commands'
@@ -766,16 +767,49 @@ export default function App() {
     const unsubscribe = inbox.onChanged(apply)
     return () => { active = false; unsubscribe() }
   }, [bridge])
+  // Every step of the 'Sign up / Sign in' flow lands here while the bridge lives:
+  // the sign-in link and the later claim link both open in-pane — pane navigation,
+  // never the system browser — and a mid-flow error is the only toast. Terminal
+  // outcomes still come back from `connect()` itself.
+  //
+  // A URL is opened at most ONCE per attempt: the claim step and the resolved
+  // `link` outcome carry the same URL, and the approval page carries a bearer
+  // proof, so a second navigation must never happen.
+  const openedConnectTargetsRef = useRef<Set<string> | null>(null)
+  const openConnectTarget = useCallback((url: string) => {
+    let opened = openedConnectTargetsRef.current
+    if (!opened) {
+      opened = new Set<string>()
+      openedConnectTargetsRef.current = opened
+    }
+    if (opened.has(url)) return
+    opened.add(url)
+    openTerminalLink(url, false)
+  }, [openTerminalLink])
+  useEffect(() => {
+    const identity = bridge?.vclawIdentity
+    if (!identity?.onStep) return
+    return identity.onStep((step) => {
+      const target = connectStepTarget(step)
+      if (target !== null) {
+        openConnectTarget(target)
+        return
+      }
+      const message = connectStepError(step)
+      if (message !== null) setToast(message)
+    })
+  }, [bridge, openConnectTarget, setToast])
   const handleConnectAgent = useCallback(() => {
     const identity = bridge?.vclawIdentity
     if (!identity || connectAgentBusy) return
+    openedConnectTargetsRef.current?.clear()
     setConnectAgentBusy(true)
     void identity.connect().then((outcome) => {
       if (outcome.status === 'link' && outcome.claimUrl) {
         // The bind dance stays in-pane (D5 amendment 2): the approval page is
         // pane navigation, never the system browser.
-        openTerminalLink(outcome.claimUrl, false)
-      } else if (outcome.status === 'error') {
+        openConnectTarget(outcome.claimUrl)
+      } else if (outcome.status === 'error' && outcome.code !== 'cancelled') {
         setToast(outcome.message)
       }
       // 'authenticated': the main process refreshed the spool, the push lands,
@@ -785,7 +819,13 @@ export default function App() {
     }).finally(() => {
       setConnectAgentBusy(false)
     })
-  }, [bridge, connectAgentBusy, openTerminalLink, setToast, reportError])
+  }, [bridge, connectAgentBusy, openConnectTarget, setToast, reportError])
+  const handleCancelConnect = useCallback(() => {
+    // Bounded cancel for the 10-minute sign-in wait: release the UI; the main
+    // process returns `code: 'cancelled'` and the button re-enables on settle.
+    bridge?.vclawIdentity?.cancel()
+  }, [bridge])
+  useEffect(() => () => { bridge?.vclawIdentity?.cancel() }, [bridge])
   const handleBrowserNavigationRequest = useCallback((id: number) => {
     setBrowserNavigationRequest((current) => current?.id === id ? undefined : current)
   }, [])
@@ -1105,7 +1145,7 @@ export default function App() {
     {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={handleUpdateAction} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
     {sidebarVisible && initialized && !vizFocusActive ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
     <div className="workbench" inert={!vizFocusActive && layout.compactLayout && sidebarVisible ? true : undefined}>
-      {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openWebHome} platform={platform} />}
+      {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onCancelConnectAgent={handleCancelConnect} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openWebHome} platform={platform} />}
       <div className="workbench__content">{view === 'session' ? <div ref={layout.workspaceRowRef} className={`session-workspace${vizFocusActive ? ' is-viz-focus' : ''}`} style={{ '--inspector-width': `${layout.inspectorWidth}px`, '--terminal-height': `${layout.terminalHeight}px` } as CSSProperties}>
         <div ref={layout.sessionWorkspaceRef} className="conversation-column">
           <main className="conversation-pane">

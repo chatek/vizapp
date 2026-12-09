@@ -133,6 +133,7 @@ describe('profile-scoped agent-sdk root', () => {
         ? JSON.stringify({ nkey: NKEY })
         : `${JSON.stringify(record(1))}\n`),
       listDirectory: (p) => {
+        if (p === '/home/test/.vizmaster/config') return []
         expect(p).toBe('/home/test/.vizmaster/inbox')
         return [`vclaw__${SELF8}.jsonl`]
       },
@@ -142,6 +143,26 @@ describe('profile-scoped agent-sdk root', () => {
     const snapshot = service.refresh()
     expect(snapshot.spoolPath).toBe(`/home/test/.vizmaster/inbox/vclaw__${SELF8}.jsonl`)
     expect(snapshot.state).toBe('live')
+    service.stop()
+  })
+
+  it('reports unavailable while the SDK pending-claim flag names this identity', () => {
+    pinSdkRoot('vizmaster')
+    const service = new VclawInboxService({
+      home: '/home/test',
+      isSessionOpen: () => false,
+      readFile: (p) => {
+        if (p === '/home/test/.vizmaster/config/credentials.json') return JSON.stringify({ nkey: NKEY })
+        if (p === '/home/test/.vizmaster/config/.pending') return NKEY
+        throw new Error('ENOENT')
+      },
+      listDirectory: (p) => p === '/home/test/.vizmaster/config' ? ['.pending'] : [],
+      statFile: () => ({ mode: 0o100600 }),
+      now: () => new Date('2026-10-31T00:00:00.000Z'),
+    })
+    const snapshot = service.refresh()
+    expect(snapshot.state).toBe('unavailable')
+    expect(snapshot.identitySource).toBeNull()
     service.stop()
   })
 })

@@ -1,3 +1,5 @@
+import { signinWaitFlag } from '@/types/vclaw-auth'
+
 import { record, string } from './events/parse'
 
 /**
@@ -42,6 +44,25 @@ function contentText(content: unknown): string {
 }
 
 /**
+ * `/vclaw signin` without `--wait` prints an authorization URL but never starts
+ * the SDK's loopback listener, so the IdP redirect to
+ * `http://localhost:41720/callback` fails with "localhost refused to connect".
+ * `signin --wait` is in MILLISECONDS (cap 600 000 = the SDK's 10-minute
+ * window), so the appended value is the cap itself, never a seconds-shaped
+ * `600`. The vendored extension also rewrites any signin wait to 600000 before
+ * its background run; spelling the real unit here keeps that rewrite an
+ * optimisation, not the only thing preventing a 0.6 s listener.
+ * `--wait` / `--wait=N` invocations typed by the operator are left as typed.
+ */
+const SIGNIN_WAIT_FLAG = /(?:^|\s)--wait(?:=|\s|$)/
+const SIGNIN_VERB = /^\/vclaw\s+signin(?:\s|$)/
+
+function withSigninListener(message: string): string {
+  if (!SIGNIN_VERB.test(message) || SIGNIN_WAIT_FLAG.test(message)) return message
+  return `${message} ${signinWaitFlag()}`
+}
+
+/**
  * Trim a composer line. A leading slash is already an operator command (and
  * `/vclaw ...` must not become `/vclaw /vclaw ...`); bare text is promoted to
  * the `/vclaw` namespace.
@@ -49,8 +70,7 @@ function contentText(content: unknown): string {
 export function normalizeVclawCommand(input: string): string | null {
   const trimmed = input.trim()
   if (!trimmed) return null
-  if (trimmed.startsWith('/')) return trimmed
-  return `/vclaw ${trimmed}`
+  return withSigninListener(trimmed.startsWith('/') ? trimmed : `/vclaw ${trimmed}`)
 }
 
 function noticePayload(event: Record<string, unknown>): VclawChannelPayload | null {

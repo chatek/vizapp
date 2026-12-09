@@ -1,11 +1,21 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { ModelCatalogProvider } from '../../electron/main/model-catalog'
+import { runProcess, type ProcessResult } from '../../electron/main/process-utils'
+import type * as ProcessUtils from '../../electron/main/process-utils'
 import { OMP_NOT_INSTALLED_WARNING, OmpModelCatalogService, MAX_CATALOG_PROVIDERS } from '../../electron/main/providers-omp'
 import type { PrimeModelCatalog } from '../../src/types/api'
 import { waitUntil } from '../helpers/wait'
+
+vi.mock('../../electron/main/process-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof ProcessUtils>()
+  return { ...actual, runProcess: vi.fn(actual.runProcess) }
+})
+
+const actualProcessUtils = await vi.importActual<typeof ProcessUtils>('../../electron/main/process-utils')
+const processMock = runProcess as unknown as Mock<typeof actualProcessUtils.runProcess>
 
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -164,16 +174,25 @@ describe('OMP model catalog service', () => {
     await expect(service.catalog(true)).rejects.toThrow(/catalog output exceeded/)
   })
 
-  it('kills a hung CLI at the timeout', async () => {
+  it('kills a hung CLI at the timeout, then retries', async () => {
     const pidFile = join(tempDir(), 'omp.pid')
-    const executable = fakeOmp(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`)
-    const service = new OmpModelCatalogService(executable, { timeoutMs: 3_000 })
+    const counterFile = join(tempDir(), 'runs')
+    // First `models` call hangs until the timeout; the retry then succeeds.
+    const executable = fakeOmp(`
+const fs = require('node:fs')
+const runs = fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(runs + 1))
+if (runs > 0) {
+  process.stdout.write(${JSON.stringify(JSON.stringify(sampleCatalog))})
+  process.exit(0)
+}
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+setInterval(() => {}, 1000)
+`)
+    const service = new OmpModelCatalogService(executable, { timeoutMs: 2_000 })
 
-    const pending = expect(service.catalog(true)).rejects.toThrow(/timed out/)
-    // The pid file must exist before the timeout fires, or a slow test host
-    // could kill the child before it ever wrote the file.
-    await waitUntil(() => existsSync(pidFile))
-    await pending
+    const catalog = await service.catalog(true)
+    expect(catalog.models).toHaveLength(sampleCatalog.models.length)
     const pid = Number(readFileSync(pidFile, 'utf8'))
     expect(Number.isInteger(pid) && pid > 0).toBe(true)
     await waitUntil(() => !processExists(pid))
@@ -360,5 +379,84 @@ process.stdout.write(${JSON.stringify(JSON.stringify({ models: overflowModels })
   it('rejects a CLI that exits with a failure status', async () => {
     const service = new OmpModelCatalogService(fakeOmp('process.exit(3)'))
     await expect(service.catalog(true)).rejects.toThrow(/exited with status 3/)
+  })
+
+  describe('cold-harness timeouts', () => {
+    const proc = (overrides: Partial<ProcessResult> = {}): ProcessResult => ({
+      code: 0,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      outputExceeded: false,
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      ...overrides,
+    })
+    const modelCalls = () => processMock.mock.calls.filter(([, args]) => args[0] === 'models')
+
+    /** Serves `--version` from a stable fake and pops one queued result per `models --json` call. */
+    function scriptModelResults(results: ProcessResult[]): void {
+      const queue = [...results]
+      processMock.mockImplementation((_file, args) => {
+        if (args[0] === '--version') return Promise.resolve(proc({ stdout: 'omp/1.2.3\n' }))
+        const next = queue.shift()
+        if (!next) return Promise.reject(new Error('unexpected extra omp models call'))
+        return Promise.resolve(next)
+      })
+    }
+
+    beforeEach(() => { processMock.mockClear() })
+    afterEach(() => { processMock.mockImplementation(actualProcessUtils.runProcess) })
+
+    it('retries a timed-out cold load once and returns the catalog', async () => {
+      scriptModelResults([proc({ timedOut: true }), proc({ stdout: JSON.stringify(sampleCatalog) })])
+      const service = new OmpModelCatalogService('/opt/omp')
+
+      const catalog = await service.catalog(true)
+
+      expect(catalog.models.map((model) => model.key)).toEqual([
+        'anthropic/claude-fable-5',
+        'anthropic/claude-3-5-sonnet-20240620',
+        'openai-codex/gpt-5.6-luna',
+      ])
+      expect(modelCalls().map(([, args]) => args)).toEqual([
+        ['models', '--json'],
+        ['models', '--json'],
+      ])
+    })
+
+    it('surfaces the timeout unchanged after both attempts time out', async () => {
+      scriptModelResults([proc({ timedOut: true }), proc({ timedOut: true })])
+      const service = new OmpModelCatalogService('/opt/omp')
+
+      await expect(service.catalog(true)).rejects.toThrow('The OMP model catalog request timed out')
+      expect(modelCalls()).toHaveLength(2)
+    })
+
+    it('retries with a larger timeout on the second attempt', async () => {
+      scriptModelResults([proc({ timedOut: true }), proc({ stdout: JSON.stringify(sampleCatalog) })])
+      const service = new OmpModelCatalogService('/opt/omp')
+
+      await service.catalog(true)
+
+      expect(modelCalls().map(([, , options]) => options?.timeoutMs)).toEqual([15_000, 45_000])
+    })
+
+    it('does not retry a non-zero exit', async () => {
+      scriptModelResults([proc({ code: 7 })])
+      const service = new OmpModelCatalogService('/opt/omp')
+
+      await expect(service.catalog(true)).rejects.toThrow('omp models exited with status 7')
+      expect(modelCalls()).toHaveLength(1)
+    })
+
+    it('does not retry oversized output', async () => {
+      scriptModelResults([proc({ outputExceeded: true })])
+      const service = new OmpModelCatalogService('/opt/omp')
+
+      await expect(service.catalog(true)).rejects.toThrow(/catalog output exceeded/)
+      expect(modelCalls()).toHaveLength(1)
+    })
   })
 })

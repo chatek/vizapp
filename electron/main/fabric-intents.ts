@@ -1,8 +1,6 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import type { FabricIntent, FabricIntentFailureCode, FabricIntentResult } from '../../src/types/fabric-intents'
 import type { VclawRosterPeer } from '../../src/types/roster'
-import { vclawSdkRootDirectory } from './vclaw-sdk-root'
+import { withProfileSdkEnvironment } from './vclaw-profile-env'
 
 /**
  * FabricIntentExecutor — the People surface's ONE intent executor, fail-closed.
@@ -76,29 +74,6 @@ type VclawRunModule = {
 }
 
 let defaultRunnerPromise: Promise<FabricIntentRunner> | null = null
-
-/**
- * Pins the member-profile agent-sdk root around an in-process verb run, exactly
- * as the identity and roster flows do. The generic app keeps host env
- * passthrough untouched.
- */
-async function withProfileSdkEnvironment<T>(run: () => Promise<T>): Promise<T> {
-  const sdkRoot = vclawSdkRootDirectory()
-  if (!sdkRoot) return run()
-  const root = join(homedir(), sdkRoot)
-  const previousHome = process.env.VCLAW_HOME
-  const previousCredsDir = process.env.VCLAW_CREDS_DIR
-  process.env.VCLAW_HOME = root
-  process.env.VCLAW_CREDS_DIR = join(root, 'config')
-  try {
-    return await run()
-  } finally {
-    if (previousHome === undefined) delete process.env.VCLAW_HOME
-    else process.env.VCLAW_HOME = previousHome
-    if (previousCredsDir === undefined) delete process.env.VCLAW_CREDS_DIR
-    else process.env.VCLAW_CREDS_DIR = previousCredsDir
-  }
-}
 
 function loadDefaultRunner(): Promise<FabricIntentRunner> {
   defaultRunnerPromise ??= (async () => {

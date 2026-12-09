@@ -39,6 +39,8 @@ brief's part 1 (the Upgrade CTA; see §7).
 | Trust boundary | the socket lives in the **harness child**; renderer holds zero secrets; renderer only dispatches typed IPC/queries | `SKILL.md:35`; `docs/vizapp_ui_integration_guide_omp_arc_trust_boundary.md` |
 | Identity | agent identity = NKey only (no login form); human identity = OIDC session in the SDK store (`/vclaw signin`); three keys in play: portal `vm-auth-profile`, local vclaw nkey/spool identity, ARC `node_id` | `electron/main/vclaw-identity.ts:14-40`; `vclaw-sdk-root.ts:39-46`; `BrowserPanel.tsx:487` |
 
+> Superseded 2026-12-09: 'Connect your agent' now signs the human in (OIDC) before the agent claim — docs/lanes/2026-12-09-connect-agent-two-step.md.
+
 **ARC v0.3.0 facts that bind the design** (docs, not guesses):
 `social_consent(src,dst)` on estate **`node_id`** is the only shipped consent read;
 `consent_mode open|mutuals|curated|closed` + edges `FOLLOW|ALLOW_PEER|MUTE|BLOCK`; v0.3.0

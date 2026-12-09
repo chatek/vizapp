@@ -34,6 +34,26 @@ describe('normalizeVclawCommand', () => {
   })
 })
 
+describe('normalizeVclawCommand sign-in listener', () => {
+  it('adds the SDK millisecond cap, not a seconds-shaped 600 ms window', () => {
+    // `signin --wait` is MILLISECONDS (SDK cap 600000). The extension rewrites
+    // any signin wait to 600000; spelling it here keeps the listener alive even
+    // if a future SDK drops that rewrite.
+    const command = normalizeVclawCommand('signin')
+    expect(command).toBe('/vclaw signin --wait 600000')
+    expect(Number(command?.split('--wait ')[1])).toBeGreaterThanOrEqual(600_000)
+    expect(normalizeVclawCommand('/vclaw signin')).toBe('/vclaw signin --wait 600000')
+    expect(normalizeVclawCommand('/vclaw signin --json')).toBe('/vclaw signin --json --wait 600000')
+  })
+
+  it('leaves an explicit wait window and unrelated verbs untouched', () => {
+    expect(normalizeVclawCommand('/vclaw signin --wait 30')).toBe('/vclaw signin --wait 30')
+    expect(normalizeVclawCommand('/vclaw signin --wait=30')).toBe('/vclaw signin --wait=30')
+    expect(normalizeVclawCommand('/vclaw signout')).toBe('/vclaw signout')
+    expect(normalizeVclawCommand('/vclaw status')).toBe('/vclaw status')
+  })
+})
+
 describe('parseVclawChannelEvent notices', () => {
   it('parses an info notify from extension_ui_request', () => {
     expect(parseVclawChannelEvent({ type: 'extension_ui_request', method: 'notify', message: 'vclaw status: online', notifyType: 'info' }))
