@@ -6,7 +6,11 @@ const QUICK_COMMANDS = [
   { label: 'Status', command: '/vclaw status' },
   { label: 'Who', command: '/vclaw who' },
   { label: 'Doctor', command: '/vclaw doctor' },
-  { label: 'Sign in', command: '/vclaw signin' },
+  // Sign-in is only usable while the SDK's loopback listener is up: without
+  // `--wait` it prints an authorization URL whose redirect to
+  // http://localhost:41720/callback finds nothing. The extension turns a
+  // `--wait` run into a background listener (capped at 10 minutes).
+  { label: 'Sign in', command: '/vclaw signin --wait 600' },
 ] as const
 
 const MAX_INPUT_HEIGHT = 120

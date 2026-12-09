@@ -42,6 +42,22 @@ function contentText(content: unknown): string {
 }
 
 /**
+ * `/vclaw signin` without `--wait` prints an authorization URL but never starts
+ * the SDK's loopback listener, so the IdP redirect to
+ * `http://localhost:41720/callback` fails with "localhost refused to connect".
+ * Every interactive sign-in this channel dispatches therefore carries a
+ * listener window; `--wait` / `--wait=N` invocations are left exactly as typed.
+ */
+const SIGNIN_LISTEN_WINDOW = '--wait 600'
+const SIGNIN_WAIT_FLAG = /(?:^|\s)--wait(?:=|\s|$)/
+const SIGNIN_VERB = /^\/vclaw\s+signin(?:\s|$)/
+
+function withSigninListener(message: string): string {
+  if (!SIGNIN_VERB.test(message) || SIGNIN_WAIT_FLAG.test(message)) return message
+  return `${message} ${SIGNIN_LISTEN_WINDOW}`
+}
+
+/**
  * Trim a composer line. A leading slash is already an operator command (and
  * `/vclaw ...` must not become `/vclaw /vclaw ...`); bare text is promoted to
  * the `/vclaw` namespace.
@@ -49,8 +65,7 @@ function contentText(content: unknown): string {
 export function normalizeVclawCommand(input: string): string | null {
   const trimmed = input.trim()
   if (!trimmed) return null
-  if (trimmed.startsWith('/')) return trimmed
-  return `/vclaw ${trimmed}`
+  return withSigninListener(trimmed.startsWith('/') ? trimmed : `/vclaw ${trimmed}`)
 }
 
 function noticePayload(event: Record<string, unknown>): VclawChannelPayload | null {

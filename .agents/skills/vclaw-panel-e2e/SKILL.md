@@ -85,12 +85,16 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
    deltas (panel re-renders duplicate history).
 
 4. **Interactive auth** (`signin` / claim):
-   run `/vclaw signin --wait 600` in the panel, extract the
-   `https://auth.vclawhub.com/oauth2/authorize?...` URL from the newest output
-   row, verify `localhost:<port>` listener, and hand the URL to the operator.
-   Agent claim is a separate link (`https://login.vclawhub.com/a/<id>`) and is
-   required before `who`/`reauth`/`up` can mint a token. Re-run
-   `/vclaw status --deep` afterwards and assert the `claim approved` line.
+   the panel's `Sign in` quick action dispatches `/vclaw signin --wait 600`.
+   Extract the `https://auth.vclawhub.com/oauth2/authorize?...` URL from the
+   newest output row, verify a listener is live on `127.0.0.1:41720`
+   (`lsof -nP -iTCP:41720 -sTCP:LISTEN`), then hand the URL to the operator.
+   A `signin` output is only usable while that listener is live: the IdP
+   redirects to `http://localhost:41720/callback`. A background `--wait` run
+   is capped at 600000 ms. Agent claim is a separate link
+   (`https://login.vclawhub.com/a/<id>`) and is required before
+   `who`/`reauth`/`up` can mint a token. Re-run `/vclaw status --deep`
+   afterwards and assert the `claim approved` line.
 
 5. **Backend assertions**:
    - claim: `curl 'https://api.vclawhub.com/v1/agent/status?nkey=<U-form>'`
@@ -144,6 +148,12 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
   path; `--packaged-smoke` proves boot readiness only and never mints identity.
 - **`init` needs providers**: it stops at step 4 unless `models.yml` has ≥2
   providers incl. `glm`; `provider add --write-omp glm` fixes it.
+- **Plain `/vclaw signin` prints a dead link**: the SDK default is `--wait 0`,
+  which prints the authorize URL and returns without starting the loopback
+  listener; the IdP redirect to `http://localhost:41720/callback` is then
+  refused (`This site can't be reached / localhost refused to connect`). The
+  panel quick action and `normalizeVclawCommand` force `--wait 600`; keep an
+  explicit `--wait` on any `signin` you dispatch by hand.
 - **Cleanup**: stop only the instance you launched (`--stop` in the helper /
   recorded PID); never `pkill` patterns — other lanes run VizMaster too. Long-
   lived helper NATS processes must be registered with `o2ctl services add`.
