@@ -27,9 +27,15 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
 
 ## Dependencies
 
-- Packaged app (installed `/Users/chance/Applications/VizMaster.app`, or a QA
-  build under `release/mac/<arch>/`).
-- Node 24 (`~/.nvm`), `playwright` from `VizApp/node_modules`.
+- Packaged app built from the exact tip named in the handoff
+  (`4747d0e8` for the 2026-12-09 two-step fix: `cdc721d3` + corrected driver).
+  Always pass its bundle path explicitly; the installed
+  `/Users/chance/Applications/VizMaster.app` is only a fallback and is usually
+  a stale build.
+- Node 24.15.0+ (`.nvmrc`), npm 12.0.2+, `playwright` from the repo's
+  `node_modules`.
+- Tracked driver: `scripts/qa/vclaw-drive.mjs` (there is no untracked copy).
+  It calls `scripts/qa/vclaw-panel-launch.sh` itself.
 - Optional: `nats-server` (local fabric experiments only).
 - Operator click for `signin` (IdP) and agent-claim links.
 
@@ -38,17 +44,23 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
 1. **Launch isolated** (mandatory; never the operator's profile):
 
    ```bash
-   bash scripts/qa/vclaw-panel-launch.sh --port 9560 \
+   bash scripts/qa/vclaw-panel-launch.sh --port 9605 \
+     --app "$PWD/release/mac/arm64/mac-arm64/VizMaster.app" \
      --profile-dir /tmp/va-e2e-home --ud-dir /tmp/va-e2e-ud
    # prints CDP_URL, PANE_TARGET_URL, APP_PID
    ```
+
+   Use a unique `--port`, `--profile-dir`, and `--ud-dir` per lane/arch
+   (`release/mac/x64/mac/VizMaster.app` for x64). Port 14222 is refused
+   (operator NATS); 9555–9557/9560 are commonly taken. Never let the helper
+   fall back to the installed app.
 
    Manual equivalent:
 
    ```bash
    HOME=/tmp/va-e2e-home XDG_CONFIG_HOME=/tmp/va-e2e-home/.config \
-   /path/to/VizMaster.app/Contents/MacOS/VizMaster \
-     --remote-debugging-port=9560 --user-data-dir=/tmp/va-e2e-ud
+   "$PWD/release/mac/arm64/mac-arm64/VizMaster.app/Contents/MacOS/VizMaster" \
+     --remote-debugging-port=9605 --user-data-dir=/tmp/va-e2e-ud
    ```
 
    Initialization: `$PROFILE/.vizmaster/config/vclaw.yaml` controls the client —
@@ -59,11 +71,23 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
    site-fabric check). Completion: CDP answers and `/json/list` shows
    `prime-work://app/index.html`.
 
-2. **Drive the panel** (either the durable driver or inline Playwright):
+2. **Drive the panel** (the tracked driver is the durable path):
 
    ```bash
-   node scripts/qa/vclaw-drive.mjs --port 9560 --commands "/vclaw status|/vclaw who"
+   node scripts/qa/vclaw-drive.mjs \
+     --app "$PWD/release/mac/arm64/mac-arm64/VizMaster.app" \
+     --port 9605 \
+     --probes all \
+     --out /tmp/vizqa-drive-report.json --shots /tmp/vizqa-shots
+   # add --commands "/vclaw status|/vclaw who" for verb rows
    ```
+
+   The driver defaults `--app` to the installed
+   `/Users/chance/Applications/VizMaster.app`; always override it for a QA
+   build. `--probes all` covers the handoff's rows 1–5 plus 6+7 combined
+   (probe 6 runs timeout and replay); the verification row 8 is manual.
+   `--human-wait <s>` supplies the operator window for rows 4–5. Exit
+   0 = all selected PASS, 1 = FAIL/fatal, 2 = BLOCKED/SKIP only.
 
    Inline skeleton: `chromium.connectOverCDP('http://127.0.0.1:<port>')`, take
    the `prime-work://` page, click `getByRole('tab', { name: 'VClaw' })`, then
@@ -85,16 +109,33 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
    deltas (panel re-renders duplicate history).
 
 4. **Interactive auth** (`signin` / claim):
-   the panel's `Sign in` quick action dispatches `/vclaw signin --wait 600`.
-   Extract the `https://auth.vclawhub.com/oauth2/authorize?...` URL from the
-   newest output row, verify a listener is live on `127.0.0.1:41720`
-   (`lsof -nP -iTCP:41720 -sTCP:LISTEN`), then hand the URL to the operator.
-   A `signin` output is only usable while that listener is live: the IdP
-   redirects to `http://localhost:41720/callback`. A background `--wait` run
-   is capped at 600000 ms. Agent claim is a separate link
-   (`https://login.vclawhub.com/a/<id>`) and is required before
-   `who`/`reauth`/`up` can mint a token. Re-run `/vclaw status --deep`
-   afterwards and assert the `claim approved` line.
+   the panel's `Sign in` quick action dispatches `/vclaw signin --wait 600000`
+   (milliseconds; 600000 is the SDK's 10-minute cap). A bare composer
+   `signin` normalizes to the same argv. Extract the
+   `https://auth.vclawhub.com/oauth2/authorize?...` URL from the newest output
+   row, verify a listener is live on `127.0.0.1:41720`
+   (`lsof -nP -iTCP:41720 -sTCP:LISTEN`; the PID must descend from the app you
+   launched), then hand the URL to the operator. The app only surfaces the URL
+   after the listener accepts a connection (bounded ~3 s), so a surfaced URL
+   should already have a live port. A `signin` output is only usable while
+   that listener is live: the IdP redirects to
+   `http://localhost:41720/callback`.
+
+   `Connect your agent` runs the same human sign-in first, then the claim. The
+   claim link (`https://login.vclawhub.com/a/<id>`) surfaces **immediately**
+   after sign-in — `login --wait 0` probes a pending claim and `signup --wait 0`
+   mints, so there is no 90 s pre-wait. Approval is then polled for 300 s.
+   Hand the claim link to the operator; after approval the inbox snapshot
+   flips to linked and `Connect your agent` disappears without a restart.
+   Leave the focus pane before checking the title toolbar/button.
+   The claim is required before `who`/`reauth`/`up` can mint a token. Re-run
+   `/vclaw status --deep` afterwards and assert the `claim approved` line.
+
+   A cancellation (`vclawIdentity.cancel()`, toolbar Cancel) releases the UI
+   with `code: 'cancelled'` but does not interrupt the in-process verb; the
+   listener may linger, so a retry can be refused as `signin_listener_busy`.
+   In `--packaged-smoke` / verification runs, sign-in is skipped and signup is
+   always refused: a verification run never mints an identity.
 
 5. **Backend assertions**:
    - claim: `curl 'https://api.vclawhub.com/v1/agent/status?nkey=<U-form>'`
@@ -152,8 +193,30 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
   which prints the authorize URL and returns without starting the loopback
   listener; the IdP redirect to `http://localhost:41720/callback` is then
   refused (`This site can't be reached / localhost refused to connect`). The
-  panel quick action and `normalizeVclawCommand` force `--wait 600`; keep an
-  explicit `--wait` on any `signin` you dispatch by hand.
+  unit is MILLISECONDS: `--wait 600` is a 0.6 s listener, so the only correct
+  spelling is `--wait 600000` (the SDK cap). The panel quick action and
+  `normalizeVclawCommand` force `--wait 600000`; the tracked driver (at the
+  tip in the handoff) expects exactly that echo. Keep an explicit
+  `--wait 600000` on any `signin` you dispatch by hand.
+- **Port 41720 is host-global**: only one sign-in may run across all apps,
+  arches, and lanes. Before a row, `lsof -nP -iTCP:41720 -sTCP:LISTEN` must be
+  empty or owned by the app you launched. A foreign listener is a prerequisite
+  failure, never something to kill. The app preflights the port and refuses a
+  second sign-in as `signin_listener_busy` before the SDK overwrites the
+  winner's pending state.
+- **Pending claim is NOT linked**: signup writes credentials before approval,
+  so a pending identity reports unlinked and `Connect your agent` stays
+  visible. Only the `authenticated` step (or an inbox spool) flips the state;
+  do not treat the presence of credentials as success.
+- **Stale app default**: the tracked driver and launch helper default to
+  `/Users/chance/Applications/VizMaster.app`. A present stale install passes
+  the driver's presence check, so always pass `--app` for a QA build.
+- **Cancel leaves the verb running**: the toolbar Cancel releases the UI with
+  `code: 'cancelled'` but the in-process `signin` keeps its listener until it
+  settles; an immediate retry can be refused as `signin_listener_busy`.
+- **Verification never mints**: `--packaged-smoke` and the verification env
+  vars skip sign-in and always refuse signup; `--allow-unapproved` is ignored.
+  Do not expect `Connect your agent` to produce an identity in those runs.
 - **Cleanup**: stop only the instance you launched (`--stop` in the helper /
   recorded PID); never `pkill` patterns — other lanes run VizMaster too. Long-
   lived helper NATS processes must be registered with `o2ctl services add`.
@@ -168,7 +231,12 @@ Capabilities). Here the surface is the panel chat and the SDK verbs.
 ## Evidence to record
 
 Commit-addressed lane record (`docs/lanes/<date>-vclaw-panel-e2e.md`) with:
-source commit + clean-tree state, package provenance (dmg/zip/asar sha256,
-shipped `vclaw-agent.js` sha256 vs SDK pin), per-verb PASS/expected/FAIL table,
-backend JSON for claim, roster lines, screenshots/results paths, and every
-skipped or env-blocked command with its prerequisite named.
+the exact source commit (`git rev-parse HEAD`, containing the handoff tip —
+`4747d0e8` for the 2026-12-09 two-step fix) and clean-tree state, the exact
+`--app` bundle path, package provenance (dmg/zip/asar sha256, shipped
+`vclaw-agent.js` sha256 vs SDK pin), the driver report JSON and screenshot
+directory, per-row PASS/FAIL/BLOCKED with the deciding probe (command echo,
+panel listener line, `lsof` line plus PID ancestry, CDP targets, IPC steps,
+inbox JSON, claim-link byte timing), backend JSON for claim, roster lines,
+and every skipped or env-blocked row with its prerequisite named (operator IdP
+for sign-in/approval; unique CDP port; free host-global 41720).

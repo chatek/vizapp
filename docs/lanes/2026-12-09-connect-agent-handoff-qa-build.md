@@ -5,20 +5,25 @@ The `/vclaw` panel's `Sign in` quick action and composer normalization force
 instead of printing an authorize URL and exiting. `Connect your agent` is a
 two-step flow — human OIDC sign-in first, then the agent claim — with `auth` /
 `claim` / `authenticated` / `error` steps streamed over IPC to the renderer,
-which opens each URL in the Browser pane. The code tip for this handoff is
-`cdc721d3`; it repairs the two-step waits, claim surfacing, refresh and cancel
-paths. No packaged build has been produced at that tip yet: this document is
-the next-build/QA instruction, not a result record. The older result sections
-(232df96c+de615244 and 5bf86f8f) are **superseded** and must not be reused as
-evidence.
+which opens each URL in the Browser pane. The final build tip is
+`4747d0e8` — the `cdc721d3` code fix plus the tracked-driver correction that
+aligns row 2 with `--wait 600000`. It repairs the two-step waits, claim
+surfacing, refresh and cancel paths. No packaged build has been produced at
+that tip yet: this document is the next-build/QA instruction, not a result
+record. The older result sections (232df96c+de615244, 5bf86f8f, and
+dc543227/aa74e2d0) are **superseded** and must not be reused as evidence.
 
 ## Branch and exact tip (B0)
 
 - Branch: `bump/vclaw-sdk-3.1.5`
-- Code tip: `cdc721d36afe30f78e2c8bc2aebe9505a6c73703` —
+- **Final build tip: `4747d0e8714ba97132358ab56cc7081f583418b6`** —
+  `fix(qa): expect corrected signin wait in CDP driver` (contains the
+  `cdc721d3` connect-flow fix and the corrected driver assertion).
+- Code semantics commit: `cdc721d36afe30f78e2c8bc2aebe9505a6c73703` —
   `fix(vclaw): repair two-step connect waits, claim surfacing, and refresh`
 - History on this lane: `9b91631f` (two-step flow), `41081cd3` (loopback
-  listener), `de615244` (commander packaging closure), `cdc721d3` (this fix).
+  listener), `de615244` (commander packaging closure), `cdc721d3` (semantics
+  fix), `4747d0e8` (driver expectation fix).
 - `232df96c` is the OLD documentation/build pin from the previous handoff and
   is stale. Do not check out or build it.
 
@@ -27,17 +32,20 @@ Before any build, from the checkout that carries this document:
 ```bash
 git fetch origin && git fetch github
 git checkout bump/vclaw-sdk-3.1.5
+git rev-parse HEAD          # record this exact value
+git merge-base --is-ancestor 4747d0e8714ba97132358ab56cc7081f583418b6 HEAD \
+  && echo "final tip 4747d0e8 contained"
 git merge-base --is-ancestor cdc721d36afe30f78e2c8bc2aebe9505a6c73703 HEAD \
   && echo "cdc721d3 contained"
-git rev-parse HEAD          # record this exact value
 git status --porcelain      # must be empty
 node -v                     # must satisfy >=24.15.0 (.nvmrc: 24.15.0)
 npm -v                      # must satisfy >=12.0.2
 ```
 
-If HEAD differs from `cdc721d3` only by this documentation commit, that HEAD is
-the build commit; the ancestor assertion above is the guard. Anything that does
-not contain `cdc721d3` is a stale checkout.
+The build commit is `4747d0e8` itself or a descendant that contains it where
+the only additional commits are documentation (for example the commit that
+adds this handoff). Record its exact `git rev-parse HEAD`; anything that does
+not contain `4747d0e8` is a stale checkout and cannot be used as evidence.
 
 ## What changed at cdc721d3
 
@@ -211,10 +219,10 @@ machine must be thin (`lipo -archs` reports exactly `arm64` / `x86_64`).
 
 Record each prerequisite as met/blocked before a row is attempted.
 
-- **P1 — operator IdP credentials and timing.** Rows 4–7 need a human at
+- **P1 — operator IdP credentials and timing.** Rows 4–5 need a human at
   `https://auth.vclawhub.com/` and an approval at
   `https://login.vclawhub.com/a/<hash>`. Agents must not enter credentials or
-  approve claims on the operator's behalf. Rows 4–6 are operator-blocked until
+  approve claims on the operator's behalf. Rows 4–5 are operator-blocked until
   the operator is present.
 - **P2 — isolated profile.** Every row uses a throwaway `HOME` and Chromium
   `--user-data-dir` through `scripts/qa/vclaw-panel-launch.sh` (or the driver,
@@ -255,13 +263,13 @@ evidence. Run the same rows on both arches with separate profiles/ports.
 | 1 | `/vclaw` panel, `Sign in` quick action | Click `Sign in` | Command row is exactly `> /vclaw signin --wait 600000`; panel shows `listening on http://localhost:41720/callback (up to 600s)`; `lsof -nP -iTCP:41720 -sTCP:LISTEN` lists exactly one listener whose PID descends from this run's `APP_PID`. A foreign listener fails. | P2, P3, P5, P8 |
 | 2 | `/vclaw` composer | Type `signin`, press Enter | Appended command row is exactly `> /vclaw signin --wait 600000` (millisecond cap, not `600`); the listener that follows is app-owned. | P2, P3, P5, P8 |
 | 3 | Top-right `Connect your agent` | Click the button | An `auth` step / pane target carries `https://auth.vclawhub.com/oauth2/authorize?…redirect_uri=http%3A%2F%2Flocalhost%3A41720%2Fcallback…code_challenge=`; the URL appears only after the loopback listener accepts (≤3 s from the progress line, or the documented slow-bind fallback); listener is app-owned. | P2, P3, P5, P8 |
-| 4 | Same flow, after IdP sign-in | Complete the human sign-in at the IdP | The claim link `https://login.vclawhub.com/a/<hash>` surfaces within **<2 s** of the `auth` step (the `login --wait 0` probe / `signup --wait 0` mint emits it immediately; there is no 90 s or 300 s pre-wait before the link). Source is the IPC `claim` step or the pane target. | P1, P2, P3, P8 |
+| 4 | Same flow, after IdP sign-in | Complete the human sign-in at the IdP | The claim link `https://login.vclawhub.com/a/<hash>` surfaces within **<2 s** of the human sign-in completing (the IdP callback / `signin` verb resolving) — the `login --wait 0` probe / `signup --wait 0` mint emits it immediately; there is no 90 s or 300 s pre-wait before the link. Source is the IPC `claim` step or the pane target. | P1, P2, P3, P8 |
 | 5 | Same flow, claim approval | Approve the claim, then leave the focus pane | Inbox snapshot flips to linked and `Connect your agent` disappears without a restart (button count 0); `/vclaw who` (or the identity read) reports the identity. A still-rendered button or an unlinked snapshot fails. | P1, P2, P4 |
 | 6 | Timeout | Dispatch `/vclaw signin --wait 1` | The verb terminates with its own timeout text / `signin_timeout`; the listener closes; no claim URL is surfaced; no identity is minted. | P2, P3 |
 | 7 | Replay / negative | While row 1's listener holds 41720, start a second `Connect your agent` (or a second `signin --wait`); also replay an expired pending attempt | The second attempt is refused before `signin` runs as `signin_listener_busy` (the preflight) or, if it reaches the SDK, terminates with `invalid_state`/timeout; the first attempt's pending state is not overwritten; no claim URL and no mint from the loser. | P2, P3 |
 | 8 | Verification context | Launch with `--packaged-smoke=<abs>` and click `Connect your agent` | Human sign-in is skipped; flow is login-only; signup is refused as `signup_refused_in_verification`; `--allow-unapproved` is ignored with its stderr notice; no identity is minted. Marker proves boot only. | P2, P5 |
 
-### Driver note (B6 residual)
+### Driver note (B6)
 
 Driver command per arch:
 
@@ -287,16 +295,17 @@ node scripts/qa/vclaw-drive.mjs \
 
 Add `--human-wait <seconds>` with the operator present for rows 4–5; without
 it those rows are recorded BLOCKED and the driver exits 2 (0 = all selected
-rows PASS, 1 = FAIL/fatal, 2 = BLOCKED/SKIP only).
+rows PASS, 1 = FAIL/fatal, 2 = BLOCKED/SKIP only). The driver's six numbered
+probes cover matrix rows 1–3 (probes 1–3), 4, 5, and 6+7 combined (probe 6
+runs both the timeout and replay cases); row 8 is a manual
+`--packaged-smoke`/verification run.
 
-**Known driver defect at cdc721d3:** the tracked driver's `expectedEcho`
-(and its probe-1/2 evidence strings) still assert
-`> /vclaw signin --wait 600`, while the corrected app emits
-`> /vclaw signin --wait 600000`. Probe 2 will therefore FAIL until that one
-string is corrected in `scripts/qa/vclaw-drive.mjs`. Do **not** weaken the
-row-2 gate to `600`; either fix the driver's expectation or judge row 2 from
-the DOM echo and record the probe result as a driver defect, not a product
-failure. Probes 1, 3–8 are unaffected.
+At `4747d0e8` the tracked driver's `expectedEcho` and its probe-1/2 evidence
+strings expect `> /vclaw signin --wait 600000`, matching the renderer's
+normalization. Probe 2 is a gate: `600` is NOT an acceptable echo and
+must never be recorded as PASS. The earlier `--wait 600` mismatch in the
+driver is closed by `4747d0e8`; no local driver edits are part of this
+handoff.
 
 ## Evidence to record
 
@@ -348,12 +357,13 @@ Per arch, in this lane doc (or an appended dated result section):
 ## Superseded result records (B7)
 
 These were real results for older commits and are **not** evidence for the
-`cdc721d3` build. Do not copy their hashes or PASS rows forward.
+`4747d0e8` build. Do not copy their hashes or PASS rows forward.
 
 | Record | Source | Artifacts / hashes | Status |
 |---|---|---|---|
-| Previous section of this doc | `232df96c` + `de615244` | arm64 dmg `09b32bae…`, zip `f8141326…`, asar `83df9027…`; x64 dmg `b930730a…`, zip `40d76c82…`, asar `ca59180a…` (still present in `release/mac/<arch>/` and `build/mac-<arch>/`) | **SUPERSEDED by cdc721d3**; rebuild overwrites these paths |
-| `2026-12-09-vizapp-315.md` N9AG section | `5bf86f8f` | arm64 dmg `aa97a1d0…`, zip `4689be10…`; x64 dmg `e1edd3ca…`, zip `333c4a05…` | **SUPERSEDED by cdc721d3**; historical only |
+| Previous section of this doc | `232df96c` + `de615244` | arm64 dmg `09b32bae…`, zip `f8141326…`, asar `83df9027…`; x64 dmg `b930730a…`, zip `40d76c82…`, asar `ca59180a…` (still present in `release/mac/<arch>/` and `build/mac-<arch>/`) | **SUPERSEDED by 4747d0e8**; rebuild overwrites these paths |
+| `2026-12-09-vizapp-315.md` N9AG section | `5bf86f8f` | arm64 dmg `aa97a1d0…`, zip `4689be10…`; x64 dmg `e1edd3ca…`, zip `333c4a05…` | **SUPERSEDED by 4747d0e8**; historical only |
+| `2026-12-09-vizapp-basic-e2e.md` packaged gate | `dc543227` / `aa74e2d0` | arm64 dmg `be9d0952…` (267,890,764 B), zip `e14a4456…`, asar `7d32528a…` | **SUPERSEDED by 4747d0e8**; it used `--skip-verify` and did not run `verify-package` |
 | Any `/Users/chance/Applications/VizMaster.app` (1.1.24 or a stale 1.1.25 install) | older install | shipped extension `3e8b2944…` (1.1.24) or the 1.1.25 pin | Not this build; always pass explicit `--app` |
 
 The 1.1.25 artifact names are unchanged across these builds; only the hashes
@@ -364,17 +374,17 @@ together.
 
 | Item | Status | Evidence in this doc |
 |---|---|---|
-| B0 stale `232df` pin | closed | Code tip `cdc721d3`; HEAD/status/node/npm capture commands; ancestor guard |
+| B0 stale `232df` pin | closed | Final build tip `4747d0e8`, code semantics `cdc721d3`; HEAD/status/node/npm capture commands; ancestor guard |
 | B1 wrong artifact paths | closed | `release/mac/<arch>/`, `build/mac-<arch>/`, exact file names and app bundle paths |
 | B2 matrix rewrite | closed | Rows 1–8 above, per-row evidence and prerequisites |
 | B3 verify vs `--skip-verify` | closed | Separate per-arch `verify-package` commands; explicit skip decision and limits |
 | B4 prompt claim / refresh / button | closed | Row 4 (<2 s claim), row 5 (refresh, button disappears) |
 | B5 timeout / replay / negative rows | closed | Rows 6, 7, and the verification row 8 |
-| B6 driver path, app default, toolchain, x64 dist | closed for docs; **driver assertion defect open** | Tracked `scripts/qa/vclaw-drive.mjs`, explicit `--app`, Node/npm floors, `VCLAW_ELECTRON_DIST`; driver `600` vs app `600000` recorded above |
-| B7 stale 1.1.25 artifacts | closed | Superseded table with both older hash sets |
+| B6 driver path, app default, toolchain, x64 dist | closed | Tracked `scripts/qa/vclaw-drive.mjs` at `4747d0e8` expects `--wait 600000`; explicit `--app`; Node/npm floors; `VCLAW_ELECTRON_DIST` for x64 |
+| B7 stale 1.1.25 artifacts | closed | Superseded table with the older hash sets, including the `--skip-verify` basic-e2e build |
 | B8 prerequisites / operator blocks | closed | P1–P8, including isolated HOME, serialized 41720, unique CDP ports, operator IdP, driver, skip-verify |
 
-The only open item is the driver's stale `--wait 600` expectation: a one-line
-code change outside this documentation-only correction. It must be fixed
-before probe 2 can be counted as PASS; row 2 itself is unblocked when judged
-from the panel DOM echo.
+No code or driver item is left open in this backlog. B0–B8 are closed for the
+`4747d0e8` handoff; the remaining rows are operator-blocked only where P1
+(human IdP sign-in/claim approval) applies, and every build/QA result is still
+to be produced and recorded against the exact tip above.
