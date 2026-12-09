@@ -63,7 +63,7 @@
  * rows (normally probes 4/5 without --human-wait).
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -1578,8 +1578,132 @@ async function probe5IdentityRefresh(context) {
   }
 }
 
+/**
+ * The per-row throwaway HOME's human identity store. The driver passes
+ * `profileDir` to the launch helper as the isolated HOME, so the app writes
+ * `<profileDir>/.vizmaster/config/human.json` (the SDK's `session` row holds
+ * `email`/`humanUuid`). A missing, unreadable, or corrupt file is signed out.
+ */
+function readHumanIdentity(profileDir) {
+  const signedOut = { present: false, email: null, humanUuid: null }
+  if (typeof profileDir !== 'string' || profileDir.length === 0) return signedOut
+  let parsed
+  try {
+    parsed = JSON.parse(readFileSync(join(profileDir, '.vizmaster', 'config', 'human.json'), 'utf8'))
+  } catch {
+    return signedOut
+  }
+  if (typeof parsed !== 'object' || parsed === null) return signedOut
+  const session = parsed.session
+  if (typeof session !== 'object' || session === null) return signedOut
+  const email = typeof session.email === 'string' ? session.email.trim() : ''
+  if (!email) return signedOut
+  const humanUuid = typeof session.humanUuid === 'string' ? session.humanUuid.trim() : ''
+  return { present: true, email, humanUuid: humanUuid || null }
+}
+
+/**
+ * Row 6's sign-in callback must land on a port no stray browser knows about.
+ * The default 41720 has been advertised by rows 1/3 (and any earlier real
+ * sign-in), so an outside browser can still complete that callback and fake
+ * the negative row. Binds each candidate exclusively on 127.0.0.1 (the same
+ * address the extension's listener uses) and releases it, returning the first
+ * free port from 41731 upward.
+ */
+async function pickIsolatedSigninPort() {
+  const start = LISTENER_PORT + 11
+  const attempts = 64
+  for (let port = start; port < start + attempts; port += 1) {
+    const free = await new Promise((resolveFree) => {
+      const probe = createServer()
+      probe.once('error', () => resolveFree(false))
+      probe.listen({ port, host: '127.0.0.1', exclusive: true }, () => {
+        probe.close(() => resolveFree(true))
+      })
+    })
+    if (free) return port
+  }
+  throw new Error(`no free loopback port in ${start}..${start + attempts - 1}`)
+}
+
+/**
+ * Point the throwaway profile's `vclaw.yaml` at row 6's isolated sign-in port.
+ * The launch helper seeds a flat, two-space-indented document; this edits only
+ * `oidc.signin-port`, leaving every other line intact (or appends an `oidc:`
+ * block when absent), then renames the temp file into place atomically.
+ */
+function setProfileSigninPort(profileDir, port) {
+  const dir = join(profileDir, '.vizmaster', 'config')
+  const file = join(dir, 'vclaw.yaml')
+  let text = ''
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    text = ''
+  }
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const oidcIndex = lines.findIndex((line) => /^oidc:\s*(?:#.*)?$/.test(line))
+  if (oidcIndex === -1) {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+    lines.push('oidc:', `  signin-port: ${port}`)
+  } else {
+    const entry = /^(\s+)signin-port\s*:/
+    // Seeded blocks are contiguous and indented; stop at the next root key.
+    let end = oidcIndex + 1
+    while (end < lines.length && /^\s+\S/.test(lines[end])) end += 1
+    const existing = lines.findIndex(
+      (line, index) => index > oidcIndex && index < end && entry.test(line),
+    )
+    if (existing !== -1) {
+      const indent = lines[existing].match(entry)[1]
+      lines[existing] = `${indent}signin-port: ${port}`
+    } else {
+      lines.splice(end, 0, `  signin-port: ${port}`)
+    }
+  }
+  mkdirSync(dir, { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, `${lines.join('\n').replace(/\n+$/, '')}\n`, { mode: 0o600 })
+  renameSync(tmp, file)
+  return file
+}
+
 async function probe6Negative(context) {
   const { page, args } = context
+  const BACKGROUNDED_NOTICE = /listening in the background/i
+  const BIND_FAILURE = /could not bind the callback listener|in use/i
+
+  // The negative premise is a signed-out store: an external browser completing
+  // the OAuth callback would silently sign this row in and fake a PASS.
+  const humanAtStart = readHumanIdentity(context.profileDir)
+  if (humanAtStart.present) {
+    return {
+      status: 'FAIL',
+      reason:
+        `row 6 began already signed in (email=${humanAtStart.email} uuid=${humanAtStart.humanUuid ?? 'none'}) - ` +
+        'the negative `signin --wait` premise requires a signed-out throwaway human store',
+      humanAtStart,
+    }
+  }
+
+  // The default callback port 41720 is known to any browser that saw rows 1/3
+  // (or a prior real sign-in), which is exactly how an external callback could
+  // sign this row in. Pin the extension to a fresh, unreferenced loopback port.
+  let isolatedSigninPort = null
+  try {
+    isolatedSigninPort = await pickIsolatedSigninPort()
+    setProfileSigninPort(context.profileDir, isolatedSigninPort)
+  } catch (error) {
+    return {
+      status: 'BLOCKED',
+      reason:
+        `could not isolate row 6's sign-in callback port: ` +
+        `${error instanceof Error ? error.message : String(error)}`,
+      humanAtStart,
+      isolatedSigninPort,
+    }
+  }
+
   const cases = []
   for (const label of ['timeout', 'replay']) {
     await ensureVclawPanel(page)
@@ -1587,26 +1711,53 @@ async function probe6Negative(context) {
     const beforeOutputs = await outputRows(page)
     const beforeNotices = await noticeRows(page)
     const urlsBefore = await collectUrls(context.browser, page, context.launch.cdpUrl)
+    const humanBefore = readHumanIdentity(context.profileDir)
     const dispatched = await dispatchPanelCommand(page, 'signin --wait 1', { timeoutMs: 20_000 })
     const output = await waitForNewOutput(page, snapshotOutputs(beforeOutputs), args.negativeTimeout * 1000, context.session)
     const notices = await noticeRows(page)
     const urlsAfter = await collectUrls(context.browser, page, context.launch.cdpUrl)
+    const humanAfter = readHumanIdentity(context.profileDir)
     const claimUrls = urlsAfter.filter((url) => CLAIM_URL.test(url))
     const newClaimUrls = claimUrls.filter((url) => !urlsBefore.includes(url))
-    const text = [output.last?.body ?? '', ...notices.slice(beforeNotices.length)].join('\n')
+    const newNotices = notices.slice(beforeNotices.length)
+    const text = [output.last?.body ?? '', ...newNotices].join('\n')
     const timedOut = /time(?:d)?[\s-]?out|signin_timeout|expired/i.test(text)
+    // The extension rewrites `signin --wait N` into a background listener, so a missing
+    // output row is expected: the notice is the acknowledgement for that attempt.
+    const backgrounded = !output.seen && newNotices.some((notice) => BACKGROUNDED_NOTICE.test(notice))
+    const acknowledged = output.seen || backgrounded
+    // A terminating signal proves the attempt resolved instead of hanging forever:
+    // a busy callback port refusal, a completed row, timeout text, or refusal text
+    // from the verb itself. Auth-link notices are not termination.
+    const terminatingSignal = BIND_FAILURE.test(text)
+      ? 'busy callback port refusal'
+      : output.seen
+        ? 'completed output row'
+        : timedOut
+          ? 'timeout text'
+          : newNotices.some(
+                (notice) => !BACKGROUNDED_NOTICE.test(notice) && /refus|abort|error|fail/i.test(notice),
+              )
+            ? "the verb's own text"
+            : ''
     cases.push({
       case: label === 'replay' ? 'replay-expired-pending-attempt' : 'timeout',
       dispatched: dispatched.expected,
       echoed: dispatched.echoed,
       completed: output.seen,
+      acknowledged,
+      backgrounded,
+      terminatingSignal,
       output: output.last,
-      notices: notices.slice(beforeNotices.length),
+      notices: newNotices,
       timedOut,
       claimUrls,
       newClaimUrls,
       urlsBefore,
       urlsAfter,
+      humanBefore,
+      humanAfter,
+      isolatedSigninPort,
     })
     try {
       await waitComposerReady(page, 15_000)
@@ -1615,29 +1766,58 @@ async function probe6Negative(context) {
     }
   }
 
-  const completed = cases.every((item) => item.echoed && item.completed)
+  const completed = cases.every((item) => item.echoed && item.acknowledged)
   const claimSurfaced = cases.some((item) => item.newClaimUrls.length > 0)
-  const timeoutTextSeen = cases.some((item) => item.timedOut)
+  const repeatTerminated = cases.some((item) => item.terminatingSignal)
+  // A signed-in store that was signed out before the attempt can only come from
+  // an OAuth callback completed outside the app (no browser target opened).
+  const contamination = cases.find(
+    (item) => item.humanAfter.email && item.humanAfter.email !== item.humanBefore.email,
+  )
   const evidence = {
+    humanAtStart,
+    isolatedSigninPort,
+    humanBefore: cases[0]?.humanBefore ?? humanAtStart,
+    humanAfter: cases[cases.length - 1]?.humanAfter ?? humanAtStart,
     cases,
     claimUrlSurfaced: claimSurfaced,
+    repeatTerminated,
     screenshot: await screenshot(page, args, '06-row6-negative.png'),
+  }
+  if (contamination) {
+    return {
+      status: 'FAIL',
+      reason:
+        `external OAuth callback completed the sign-in during row 6 (email=${contamination.humanAfter.email} ` +
+        `uuid=${contamination.humanAfter.humanUuid ?? 'none'}) - the negative premise is violated; ` +
+        'check for a stray browser completing 127.0.0.1:41720',
+      ...evidence,
+    }
   }
   if (!completed) {
     return {
       status: 'FAIL',
-      reason: 'a signin --wait 1 attempt did not produce a completed output row within the timeout',
+      reason: 'a negative signin attempt was neither completed nor acknowledged within the timeout',
       ...evidence,
     }
   }
   if (claimSurfaced) {
     return { status: 'FAIL', reason: 'a negative signin attempt surfaced a claim URL', ...evidence }
   }
+  if (!repeatTerminated) {
+    return {
+      status: 'FAIL',
+      reason:
+        'no negative signin attempt produced a terminating signal (no completed output row, busy callback port refusal, or verb text)',
+      ...evidence,
+    }
+  }
+  const outcomes = cases
+    .map((item) => (item.backgrounded ? 'backgrounded by the --wait rewrite' : item.terminatingSignal || 'acknowledged'))
+    .join(', ')
   return {
     status: 'PASS',
-    reason: timeoutTextSeen
-      ? 'both negative attempts terminated with timeout text and surfaced no claim URL'
-      : "both negative attempts terminated with the verb's own text and surfaced no claim URL",
+    reason: `both negative attempts acknowledged (${outcomes}); no claim URL surfaced; signin isolated on port ${isolatedSigninPort}`,
     ...evidence,
   }
 }

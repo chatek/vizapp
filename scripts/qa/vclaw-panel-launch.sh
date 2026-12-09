@@ -26,6 +26,11 @@
 # exit immediately with "the profile is already in use". This helper removes `Singleton*`
 # from the throwaway ud dir before every launch. It never removes them anywhere else.
 #
+# KEYCHAIN ISOLATION: setting VCLAW_QA_MOCK_KEYCHAIN=1 (or `true`) in the environment
+# appends `--use-mock-keychain` to the launch argv, so Chromium keeps its cookie/secret
+# store in the throwaway profile instead of the operator's login keychain. Unset means
+# default mode and no keychain flag. There is deliberately no CLI flag for this.
+#
 # CONFIG SEEDING: the VClaw client reads `$HOME/.vizmaster/config/vclaw.yaml` (fabric.server,
 # segment, token-file — and `cloud.server` when on-ramp). The helper writes that file ONLY
 # when it is absent, so a prepared fixture is never clobbered. Tokens live under
@@ -63,6 +68,16 @@ CLOUD_URL=
 PRINT_ENV=0
 STOP=0
 COPY_TOKEN=0
+
+# Keychain isolation is env-only: unknown CLI args die, and this must stay inert by default.
+MOCK_KEYCHAIN_MODE=default
+KEYCHAIN_ARG=
+case "${VCLAW_QA_MOCK_KEYCHAIN:-}" in
+    1|true)
+        MOCK_KEYCHAIN_MODE='mock(--use-mock-keychain)'
+        KEYCHAIN_ARG='--use-mock-keychain'
+        ;;
+esac
 
 OPERATOR_HOME=${HOME:-}
 
@@ -218,6 +233,8 @@ env_text() {
     printf 'export CDP_URL=%s\n' "$CDP_URL"
 }
 
+printf 'vclaw-panel-launch: isolation keychain=%s ud=%s\n' "$MOCK_KEYCHAIN_MODE" "$UD_ABS" >&2
+
 if [ "$PRINT_ENV" = 1 ]; then
     env_text > "$ENV_FILE"
     env_text
@@ -231,13 +248,15 @@ BIN="$APP/Contents/MacOS/VizMaster"
 
 printf 'vclaw-panel-launch: launching %s port=%s profile=%s\n' \
     "$BIN" "$PORT" "$PROFILE_ABS" >&2
+printf 'vclaw-panel-launch: launch argv: %s --remote-debugging-port=%s --user-data-dir=%s%s\n' \
+    "$BIN" "$PORT" "$UD" "${KEYCHAIN_ARG:+ $KEYCHAIN_ARG}" >&2
 
 # Launch inside a detached subshell: the app must not hold the caller's pipes or
 # job list, or pipelines/CI capture around this helper hang until the app exits.
 (
     HOME="$PROFILE" \
     XDG_CONFIG_HOME="$PROFILE/.config" \
-    exec nohup "$BIN" --remote-debugging-port="$PORT" --user-data-dir="$UD"
+    exec nohup "$BIN" --remote-debugging-port="$PORT" --user-data-dir="$UD" ${KEYCHAIN_ARG:+"$KEYCHAIN_ARG"}
 ) >>"$LOG" 2>&1 </dev/null &
 APP_PID=$!
 printf 'vclaw-panel-launch: launched pid=%s\n' "$APP_PID" >&2
