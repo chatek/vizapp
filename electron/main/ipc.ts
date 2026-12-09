@@ -570,8 +570,10 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
   // fan-out below simply never fires.
   handle('vclaw-roster:read', () => services.roster?.snapshot() ?? emptyRosterSnapshot('roster service is not available'))
   handle('vclaw-roster:refresh', () => services.roster?.refresh() ?? emptyRosterSnapshot('roster service is not available'))
-  // 'Connect your agent' (operator ruling 2026-11-19): the vendored CLI's own
-  // verbs run in-process — `signin --wait` first (the human signs in against
+  // 'Sign up / Sign in' (operator ruling 2026-12-09): the top-right affordance
+  // is a human OIDC sign-up/sign-in plus an agent claim, and it issues the same
+  // verbs the `/vclaw` panel does. The vendored CLI's own verbs run in-process
+  // — `signin --wait` first (the human signs in against
   // auth.vclawhub.com), then the no-wait `login` probe / `signup --wait 0`
   // mint the claim link immediately and a bounded `login --wait` poll observes
   // approval. Progress reaches every trusted renderer so the pane can follow

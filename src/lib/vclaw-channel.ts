@@ -1,3 +1,5 @@
+import { signinWaitFlag } from '@/types/vclaw-auth'
+
 import { record, string } from './events/parse'
 
 /**
@@ -52,13 +54,12 @@ function contentText(content: unknown): string {
  * optimisation, not the only thing preventing a 0.6 s listener.
  * `--wait` / `--wait=N` invocations typed by the operator are left as typed.
  */
-const SIGNIN_LISTEN_WINDOW = '--wait 600000'
 const SIGNIN_WAIT_FLAG = /(?:^|\s)--wait(?:=|\s|$)/
 const SIGNIN_VERB = /^\/vclaw\s+signin(?:\s|$)/
 
 function withSigninListener(message: string): string {
   if (!SIGNIN_VERB.test(message) || SIGNIN_WAIT_FLAG.test(message)) return message
-  return `${message} ${SIGNIN_LISTEN_WINDOW}`
+  return `${message} ${signinWaitFlag()}`
 }
 
 /**

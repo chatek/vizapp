@@ -3,6 +3,7 @@ import { connect as connectTcp, createServer } from 'node:net'
 import { homedir } from 'node:os'
 
 import type { ConnectAgentStep } from '../../src/types/api'
+import { VCLAW_IDENTITY, signinArgv, loginArgv, signupArgv } from '../../src/types/vclaw-auth'
 
 import { PACKAGED_SMOKE_FLAG } from './packaged-smoke'
 import { findSpoolPath, hasPendingClaim, readOwnNkey, selfPrefix } from './inbox-spool'
@@ -199,9 +200,9 @@ export interface ConnectFlowGuards {
 // `signup` takes SECONDS. Signup mints with 0 so its link is available before
 // any poll; the approval wait is the login poll below (milliseconds), never a
 // seconds value read as ms.
-export const CONNECT_SIGNIN_WAIT_MS = 600_000
-export const CONNECT_LOGIN_WAIT_MS = 300_000
-export const CONNECT_SIGNUP_WAIT_SECONDS = 0
+export const CONNECT_SIGNIN_WAIT_MS = VCLAW_IDENTITY.signinWaitMs
+export const CONNECT_LOGIN_WAIT_MS = VCLAW_IDENTITY.loginWaitMs
+export const CONNECT_SIGNUP_WAIT_SECONDS = VCLAW_IDENTITY.signupWaitSeconds
 export const DEFAULT_SIGNIN_PORT = 41720
 
 class ConnectAbortedError extends Error {
@@ -314,7 +315,7 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
       let authEmitted = false
       let suppressAuth = false
       let pendingConfirm: Promise<void> | null = null
-      const signin = await run(['signin', '--wait', String(signinWaitMs)], (line) => {
+      const signin = await run(signinArgv(signinWaitMs), (line) => {
         if (authUrl !== null) return
         const url = authorizeUrlOf(line)
         if (!url) return
@@ -344,14 +345,14 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
     // Step 2: ask login WITHOUT waiting. Approved identities end here; a
     // pending claim yields its link immediately. The previous flow only saw
     // that link after the full poll budget, leaving the human on the IdP page.
-    const loginProbe = await run(['login', '--wait', '0'])
+    const loginProbe = await run(loginArgv(0))
     const probeLink = claimUrlOf(loginProbe)
     if (probeLink) {
       onStep({ step: 'claim', url: probeLink })
       // A verification run must never block on a human approval poll (it does
       // not sign in either), so the link is the terminal outcome there.
       if (options.verificationContext === true) return { status: 'link', claimUrl: probeLink, message: loginProbe.text }
-      const poll = await run(['login', '--wait', String(options.loginWaitMs ?? CONNECT_LOGIN_WAIT_MS)])
+      const poll = await run(loginArgv(options.loginWaitMs ?? CONNECT_LOGIN_WAIT_MS))
       if (poll.data?.claim === 'approved') return authenticated(poll.text)
       // Timeout or a later fault: the first link is still the valid one, and
       // the human may already have approved it. Do not re-open a re-issued URL.
@@ -375,13 +376,13 @@ export async function runConnectFlow(runner: VclawVerbRunner, options: ConnectFl
         'Connect your agent — verification context: login-only. Minting an identity (signup) is refused in packaged-smoke/verification runs; run the app normally.',
       )
     }
-    const signup = await run(['signup', '--wait', String(options.signupWaitSeconds ?? CONNECT_SIGNUP_WAIT_SECONDS)])
+    const signup = await run(signupArgv(options.signupWaitSeconds ?? CONNECT_SIGNUP_WAIT_SECONDS))
     const signupLink = claimUrlOf(signup)
     // A link in `data` wins even over a non-zero exit: signup's
     // approved-but-local-write-failed class keeps the URL in `data` on purpose.
     if (signupLink) {
       onStep({ step: 'claim', url: signupLink })
-      const poll = await run(['login', '--wait', String(options.loginWaitMs ?? CONNECT_LOGIN_WAIT_MS)])
+      const poll = await run(loginArgv(options.loginWaitMs ?? CONNECT_LOGIN_WAIT_MS))
       if (poll.data?.claim === 'approved') return authenticated(poll.text)
       return { status: 'link', claimUrl: signupLink, message: poll.text || signup.text }
     }

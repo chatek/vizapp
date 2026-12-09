@@ -1,6 +1,6 @@
 import type { ConnectAgentStep } from '@/types/api'
 
-// The 'Connect your agent' flow reports progress as a step union. These two
+// The 'Sign up / Sign in' flow reports progress as a step union. These two
 // helpers are the ONLY place a step is mapped to its user-visible effect: the
 // pane opens `auth` and `claim` links, the toast shows `error` messages, and
 // `authenticated` needs no reaction (the identity-gain inbox push takes over).

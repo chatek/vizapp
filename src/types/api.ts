@@ -27,7 +27,7 @@ export type SessionStatus = 'idle' | 'running' | 'waiting' | 'complete' | 'faile
 export type VclawInboxState = 'live' | 'cached' | 'unavailable'
 
 /**
- * One progress step of the 'Connect your agent' flow (`vclaw-identity.ts` is the
+ * One progress step of the 'Sign up / Sign in' flow (`vclaw-identity.ts` is the
  * source). Steps are pushed while the flow still runs, because the human OIDC
  * sign-in can take minutes: `auth` must be opened in the pane the moment the
  * verb prints it, and the `claim` link only exists after sign-in succeeds.
@@ -38,7 +38,7 @@ export type ConnectAgentStep =
   | { step: 'authenticated' }
   | { step: 'error'; message: string }
 
-/** Outcome of the 'Connect your agent' flow: human sign-in, then agent claim. */
+/** Outcome of the 'Sign up / Sign in' flow: human sign-in, then agent claim. */
 export interface ConnectAgentOutcome {
   /** `link` = open claimUrl in the Browser pane; `authenticated` = identity ready now. */
   status: 'link' | 'authenticated' | 'error'

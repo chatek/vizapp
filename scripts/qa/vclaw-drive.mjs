@@ -50,10 +50,10 @@
  *   1. Sign in quick action: panel listener line + 127.0.0.1:41720 listener, and the
  *      listener's owner PID must descend from this run's app (a foreign PID FAILS).
  *   2. Composer `signin` normalizes to `> /vclaw signin --wait 600000` in the command echo.
- *   3. Connect your agent: auth URL in the pane/targets + an app-owned listener.
+ *   3. Sign up / Sign in: auth URL in the pane/targets + an app-owned listener.
  *   4. Claim step: `https://login.vclawhub.com/a/<hash>` in the pane or the IPC step
  *      (needs the human IdP login; without --human-wait it is recorded BLOCKED).
- *   5. Identity refresh: inbox state flips to linked and the Connect button disappears
+ *   5. Identity refresh: inbox state flips to linked and the Sign up / Sign in button disappears
  *      after leaving the focus pane (again needs the human approval).
  *   6. Negative timeout/replay: `signin --wait 1` twice (the second replays the expired
  *      pending attempt); each must terminate with the verb's own text and never surface
@@ -103,8 +103,8 @@ const LISTENER_PORT = 41720
 const LISTENER_LINE = /listening on https?:\/\/(?:localhost|127\.0\.0\.1):41720\/callback/
 const AUTH_URL = /https:\/\/auth\.vclawhub\.com\/oauth2\/authorize/
 const CLAIM_URL = /https:\/\/login\.vclawhub\.com\/a\//
-const CONNECT_SELECTOR =
-  'button[aria-label*="approve this agent"], button[aria-label*="确认此智能体"]'
+const CONNECT_BUTTON_NAME = /Sign up or sign in to VClaw|注册或登录 VClaw/i
+const CONNECT_BUTTON_SCOPE = '.title-toolbar'
 const FOCUS_BACK_SELECTOR = 'button[aria-label="Back to VizShows (Esc)"]'
 const VCLAW_TAB_SELECTOR = '#inspector-tab-vclaw'
 const VCLAW_PANEL_SELECTOR = '.inspector-vclaw'
@@ -154,9 +154,9 @@ Options:
 Probes:
   1  Sign in quick action: listener line + 127.0.0.1:41720 listener owned by this app.
   2  Composer \`signin\` normalizes to \`> /vclaw signin --wait 600000\`.
-  3  Connect your agent: auth URL surfaced + app-owned loopback listener.
+  3  Sign up / Sign in: auth URL surfaced + app-owned loopback listener.
   4  Claim step: login.vclawhub.com/a/<hash> (needs the human IdP login).
-  5  Identity refresh: inbox becomes linked and the Connect button disappears.
+  5  Identity refresh: inbox becomes linked and the Sign up / Sign in button disappears.
   6  Negative timeout/replay: two \`signin --wait 1\` attempts, no claim URL surfaced.
 
 Exit codes: 0 all PASS, 1 any FAIL/fatal, 2 BLOCKED/SKIP rows and no FAIL.
@@ -530,6 +530,9 @@ async function collectUrls(browser, page, cdpUrl) {
   return [...urls]
 }
 
+/** A pane/webview target is any observed URL that is not the host prime-work window. */
+const isPaneTarget = (url) => typeof url === 'string' && url.length > 0 && !url.startsWith('prime-work://')
+
 async function findPrimePage(browser) {
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
@@ -748,8 +751,12 @@ function isLinked(snapshot) {
   return Boolean(snapshot && typeof snapshot === 'object' && snapshot.state && snapshot.state !== 'unavailable')
 }
 
+function connectButtonLocator(page) {
+  return page.locator(CONNECT_BUTTON_SCOPE).getByRole('button', { name: CONNECT_BUTTON_NAME })
+}
+
 async function connectButtonCount(page) {
-  return page.locator(CONNECT_SELECTOR).count()
+  return connectButtonLocator(page).count()
 }
 
 async function waitForPanelListenerLine(page, timeoutMs, session = null) {
@@ -1305,13 +1312,13 @@ async function startConnect(context) {
     return { started: true, already: true, reason: 'connect flow already in flight or complete' }
   }
   await ensureVclawPanel(page)
-  const buttons = page.locator(CONNECT_SELECTOR)
+  const buttons = connectButtonLocator(page)
   const count = await buttons.count()
   if (count === 0) {
-    return { started: false, blocked: true, reason: 'Connect your agent button is absent (identity may already be linked)' }
+    return { started: false, blocked: true, reason: 'Sign up / Sign in button is absent (identity may already be linked)' }
   }
   const button = buttons.first()
-  if (await button.isDisabled()) return { started: true, already: true, reason: 'Connect your agent is busy' }
+  if (await button.isDisabled()) return { started: true, already: true, reason: 'Sign up / Sign in is busy' }
   await button.click()
   return { started: true, already: false }
 }
@@ -1329,60 +1336,100 @@ async function probe3ConnectAuth(context) {
     }
   }
 
-  const auth = await waitForConnectUrl(context, AUTH_URL, 'auth', args.connectTimeout * 1000)
+  const auth = await waitForConnectUrl(context, AUTH_URL, 'auth', args.connectTimeout * 1000, { requireTarget: true })
   const steps = auth.steps ?? []
   const authStep = auth.step ?? null
   const listener = await waitForListener(context, args.listenerTimeout * 1000)
+  const observedTargets = auth.urls ?? []
   const evidence = {
     connectButtonCount: await connectButtonCount(page),
     authUrl: authStep?.url ?? auth.hit,
     authSource: auth.source,
-    urls: auth.urls,
+    authPaneUrl: auth.hit ?? null,
+    authPaneTargetMissing: Boolean(authStep?.url) && !auth.hit,
+    urls: observedTargets,
+    observedTargets,
     authStep,
     errorStep: auth.errorStep ?? null,
     stepsTail: steps.slice(-4),
     listener,
+    listenerOwnerPid: listener.ownerPid ?? null,
     panelText: tail(await panelText(page)),
-    screenshot: await screenshot(page, args, '03-row3-connect.png'),
+    screenshot: await screenshot(page, args, '03-row3-sign-in.png'),
   }
-  if (!authStep && !auth.hit) {
+  if (auth.closed) {
+    return {
+      status: 'FAIL',
+      reason:
+        `target closed while waiting for the auth.vclawhub.com authorize URL in the Browser pane ` +
+        `(${context.session?.lifecycle?.closeReason ?? 'closed'})`,
+      ...evidence,
+    }
+  }
+  if (!auth.hit) {
+    if (authStep?.url) {
+      return {
+        status: 'FAIL',
+        reason:
+          `Sign up / Sign in emitted the auth IPC step (${authStep.url}) but no CDP page/webview target ever loaded the ` +
+          `auth.vclawhub.com authorize URL within ${args.connectTimeout}s — missing pane target; observed targets: ` +
+          `${observedTargets.join(', ') || '(none)'}`,
+        ...evidence,
+      }
+    }
     const errorText = auth.errorStep?.message ? ` (${auth.errorStep.message})` : ''
     return {
       status: 'FAIL',
-      reason: `Connect your agent never surfaced an auth.vclawhub.com authorize URL within ${args.connectTimeout}s${errorText}`,
+      reason: `Sign up / Sign in never surfaced an auth.vclawhub.com authorize URL within ${args.connectTimeout}s${errorText}`,
       ...evidence,
     }
   }
   if (!listener.present) {
-    return { status: 'FAIL', reason: `auth URL surfaced but no listener on 127.0.0.1:${LISTENER_PORT}`, ...evidence }
+    return {
+      status: 'FAIL',
+      reason: `auth URL loaded in the Browser pane (${auth.hit}) but no listener on 127.0.0.1:${LISTENER_PORT}`,
+      ...evidence,
+    }
   }
   if (!listener.ok) return { status: 'FAIL', reason: listener.reason, ...evidence }
   return {
     status: 'PASS',
-    reason: `auth URL surfaced from ${evidence.authSource}; listener owned by PID ${listener.ownerPid}`,
+    reason: `auth URL observed in a CDP page/webview target (${auth.hit}); listener owned by PID ${listener.ownerPid}`,
     ownerPid: listener.ownerPid,
     ...evidence,
   }
 }
 
-async function waitForConnectUrl(context, pattern, stepName, timeoutMs) {
-  const { page, args } = context
+async function waitForConnectUrl(context, pattern, stepName, timeoutMs, { requireTarget = false, ipcNeedsTarget = false } = {}) {
+  const { page } = context
   const deadline = Date.now() + timeoutMs
   let urls = []
+  let steps = []
+  let step = null
   while (Date.now() < deadline) {
     if (context.session?.lifecycle?.closeReason || page.isClosed()) {
-      return { hit: null, source: null, closed: true, urls, steps: [] }
+      return { hit: null, source: null, closed: true, urls, steps, step }
     }
-    const steps = (await probeState(page)).steps
-    const step = lastStep(steps, stepName)
-    if (step?.url) return { hit: step.url, source: 'ipc-step', step, urls, steps }
+    steps = (await probeState(page)).steps
+    const found = lastStep(steps, stepName)
+    if (found?.url) step = found
+    if (found?.url && !requireTarget && !ipcNeedsTarget) {
+      return { hit: found.url, source: 'ipc-step', step: found, urls, steps }
+    }
     urls = await collectUrls(context.browser, page, context.launch.cdpUrl)
     const hit = urls.find((url) => pattern.test(url))
-    if (hit) return { hit, source: 'cdp-target', step: null, urls, steps }
-    if (lastStep(steps, 'error')) return { hit: null, source: null, errorStep: lastStep(steps, 'error'), urls, steps }
+    if (hit) return { hit, source: 'cdp-target', step: found ?? step, urls, steps }
+    // A claim step may stand alone only when no pane/webview target exists at all;
+    // while one exists, keep waiting for the target to show the URL too.
+    if (found?.url && ipcNeedsTarget && urls.filter(isPaneTarget).length === 0) {
+      return { hit: found.url, source: 'ipc-step', step: found, urls, steps, noTarget: true }
+    }
+    if (lastStep(steps, 'error')) {
+      return { hit: null, source: null, errorStep: lastStep(steps, 'error'), urls, steps, step: found ?? step }
+    }
     await sleep(500)
   }
-  return { hit: null, source: null, urls, steps: (await probeState(page)).steps }
+  return { hit: null, source: null, urls, steps: (await probeState(page)).steps, step }
 }
 
 async function probe4Claim(context) {
@@ -1396,20 +1443,37 @@ async function probe4Claim(context) {
       inbox: await inboxSnapshot(page),
     }
   }
-  const claim = await waitForConnectUrl(context, CLAIM_URL, 'claim', args.humanWait * 1000)
+  const claim = await waitForConnectUrl(context, CLAIM_URL, 'claim', args.humanWait * 1000, { ipcNeedsTarget: true })
+  const urls = claim.urls ?? []
+  const paneTargets = urls.filter(isPaneTarget)
   const evidence = {
     humanWaitSeconds: args.humanWait,
     claimUrl: claim.hit,
     claimSource: claim.source,
     claimStep: claim.step ?? null,
+    claimNoTarget: Boolean(claim.noTarget),
+    paneTargets,
     errorStep: claim.errorStep ?? null,
-    urls: claim.urls,
+    urls,
     stepsTail: (claim.steps ?? []).slice(-5),
     inbox: await inboxSnapshot(page),
     screenshot: await screenshot(page, args, '04-row4-claim.png'),
   }
   if (claim.hit) {
-    return { status: 'PASS', reason: `claim URL surfaced from ${claim.source}`, ...evidence }
+    const reason =
+      claim.source === 'ipc-step'
+        ? `claim URL surfaced from the IPC step alone (${claim.hit}); no pane/webview target existed to corroborate it`
+        : `claim URL surfaced from ${claim.source}`
+    return { status: 'PASS', reason, ...evidence }
+  }
+  if (!claim.errorStep && claim.step?.url && paneTargets.length > 0) {
+    return {
+      status: 'BLOCKED',
+      reason:
+        `claim IPC step emitted (${claim.step.url}) but the Browser pane target (${paneTargets.join(', ')}) ` +
+        `never showed the claim URL within ${args.humanWait}s; the IPC step alone is not accepted while a pane target exists`,
+      ...evidence,
+    }
   }
   if (claim.errorStep) {
     const message = String(claim.errorStep.message ?? '')
@@ -1467,7 +1531,7 @@ async function probe5IdentityRefresh(context) {
     }
   }
 
-  // The focus pane unmounts the title toolbar (and therefore the Connect button).
+  // The focus pane unmounts the title toolbar (and therefore the Sign up / Sign in button).
   // Leaving it with the app's own Back control is what a user does before checking.
   const focusExited = await exitFocusIfPresent(page)
   try {
@@ -1505,11 +1569,11 @@ async function probe5IdentityRefresh(context) {
     return { status: 'FAIL', reason: 'identity is linked but the title toolbar never returned after leaving the focus pane', ...evidence }
   }
   if (buttonCount !== 0) {
-    return { status: 'FAIL', reason: `identity is linked but ${buttonCount} Connect button(s) are still rendered`, ...evidence }
+    return { status: 'FAIL', reason: `identity is linked but ${buttonCount} Sign up / Sign in button(s) are still rendered`, ...evidence }
   }
   return {
     status: 'PASS',
-    reason: 'inbox refreshed to linked and the Connect your agent button disappeared',
+    reason: 'inbox refreshed to linked and the Sign up / Sign in button disappeared',
     ...evidence,
   }
 }

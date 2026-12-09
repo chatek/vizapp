@@ -767,7 +767,7 @@ export default function App() {
     const unsubscribe = inbox.onChanged(apply)
     return () => { active = false; unsubscribe() }
   }, [bridge])
-  // Every step of the 'Connect your agent' flow lands here while the bridge lives:
+  // Every step of the 'Sign up / Sign in' flow lands here while the bridge lives:
   // the sign-in link and the later claim link both open in-pane — pane navigation,
   // never the system browser — and a mid-flow error is the only toast. Terminal
   // outcomes still come back from `connect()` itself.
