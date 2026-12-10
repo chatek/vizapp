@@ -4,6 +4,27 @@ All notable changes to Vizmaster are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.26] - 2026-12-10
+
+### Changed
+- Updates are manual: VizApp never checks, downloads, or installs a release in
+  the background. The footer carries one "Get latest VizApp" control, and a
+  read-only probe of the signed release index only reports whether a newer
+  version exists.
+- The explicit update dialog walks through quitting VizApp, downloading the
+  latest build from vizmaster.app, replacing the app in Applications, and
+  reopening it, and states that local VizShows, settings, and credentials live
+  outside the app and are preserved by a manual replacement.
+- A newer release raises a dismissible sidebar alert naming its version. The
+  dismissal is recorded per version, so the alert stays hidden until a later
+  release supersedes it.
+
+### Rehearsal
+- This cut is an arm64-only, unsigned rehearsal built from VizApp commit
+  `2f39139b`. No x64 build, no Windows build, and no signing identity are part
+  of it; the version moves to 1.1.26 so the rehearsal cannot be mistaken for a
+  signed public release.
+
 ## [1.1.25] - 2026-12-09
 
 ### Changed
