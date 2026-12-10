@@ -42,7 +42,6 @@ function baseServices(overrides: Record<string, unknown> = {}): ServiceFixtures 
     plugins: serviceStub(),
     providers: serviceStub(),
     settings: serviceStub(),
-    updates: serviceStub(),
     cuaDriver: serviceStub(),
     heartbeats: serviceStub(),
     schedules: { ...serviceStub(), onDidChange: vi.fn(() => () => undefined) },

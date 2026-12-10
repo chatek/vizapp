@@ -1,3 +1,4 @@
+import type { MenuItemConstructorOptions } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const electron = vi.hoisted(() => ({
@@ -12,7 +13,7 @@ vi.mock('electron', () => ({
 
 import { buildApplicationMenuTemplate, installApplicationMenu } from '../../electron/main/application-menu'
 
-function submenu(item: ReturnType<typeof buildApplicationMenuTemplate>[number] | undefined) {
+function submenu(item: MenuItemConstructorOptions | undefined) {
   return item && Array.isArray(item.submenu) ? item.submenu : []
 }
 
@@ -21,53 +22,47 @@ beforeEach(() => {
   electron.setApplicationMenu.mockClear()
 })
 
-describe('application update menu', () => {
-  it('puts Check for Updates in the app menu on macOS', () => {
-    const checkForUpdates = vi.fn()
-    const template = buildApplicationMenuTemplate({ platform: 'darwin', appName: 'VizMaster', checkForUpdates, closeWindow: vi.fn() })
+describe('manual VizApp download menu', () => {
+  it('offers the latest VizApp in the app menu on macOS instead of an update check', () => {
+    const getLatest = vi.fn()
+    const template = buildApplicationMenuTemplate({ platform: 'darwin', appName: 'VizMaster', getLatest, closeWindow: vi.fn() })
     const appMenu = template[0]
-    const updateItem = submenu(appMenu).find((item) => item.label === 'Check for Updates…')
+    const items = submenu(appMenu)
+    const latestItem = items.find((item) => item.label === 'Get the Latest VizApp…')
 
     expect(appMenu?.label).toBe('VizMaster')
-    expect(updateItem).toBeDefined()
-    updateItem?.click?.(undefined as never, undefined as never, undefined as never)
-    expect(checkForUpdates).toHaveBeenCalledOnce()
+    expect(items.some((item) => item.label === 'Check for Updates…')).toBe(false)
+    expect(latestItem).toBeDefined()
+    expect(latestItem?.toolTip).toContain('Replace the app in Applications')
+    expect(latestItem?.toolTip).toContain('Local VizShows, settings, and credentials are stored outside the app and are preserved')
+    latestItem?.click?.(undefined as never, undefined as never, undefined as never)
+    expect(getLatest).toHaveBeenCalledOnce()
   })
 
-  it('puts Check for Updates in Help on Windows and Linux', () => {
+  it('offers the latest VizApp in Help on Windows and Linux', () => {
     for (const platform of ['win32', 'linux'] as const) {
-      const checkForUpdates = vi.fn()
-      const template = buildApplicationMenuTemplate({ platform, appName: 'VizMaster', checkForUpdates, closeWindow: vi.fn() })
+      const getLatest = vi.fn()
+      const template = buildApplicationMenuTemplate({ platform, appName: 'VizMaster', getLatest, closeWindow: vi.fn() })
       const helpMenu = template.at(-1)
       expect(helpMenu?.role).toBe('help')
-      const updateItem = submenu(helpMenu).find((item) => item.label === 'Check for Updates…')
-      expect(updateItem).toBeDefined()
-      updateItem?.click?.(undefined as never, undefined as never, undefined as never)
-      expect(checkForUpdates).toHaveBeenCalledOnce()
+      const items = submenu(helpMenu)
+      expect(items.some((item) => item.label === 'Check for Updates…')).toBe(false)
+      const latestItem = items.find((item) => item.label === 'Get the Latest VizApp…')
+      expect(latestItem).toBeDefined()
+      latestItem?.click?.(undefined as never, undefined as never, undefined as never)
+      expect(getLatest).toHaveBeenCalledOnce()
     }
-  })
-
-  it('disables Check for Updates when the build has no update service', () => {
-    for (const platform of ['darwin', 'win32', 'linux'] as const) {
-      const template = buildApplicationMenuTemplate({ platform, appName: 'VizMaster', updatesEnabled: false, checkForUpdates: vi.fn(), closeWindow: vi.fn() })
-      const owner = platform === 'darwin' ? template[0] : template.at(-1)
-      const updateItem = submenu(owner).find((item) => item.label === 'Check for Updates…')
-      expect(updateItem?.enabled).toBe(false)
-    }
-    const enabled = buildApplicationMenuTemplate({ platform: 'linux', appName: 'VizMaster', checkForUpdates: vi.fn(), closeWindow: vi.fn() })
-    expect(submenu(enabled.at(-1)).find((item) => item.label === 'Check for Updates…')?.enabled).toBe(true)
   })
 
   it('installs the native application menu', () => {
-    const checkForUpdates = vi.fn()
-    installApplicationMenu({ platform: 'linux', appName: 'VizMaster', checkForUpdates, closeWindow: vi.fn() })
+    installApplicationMenu({ platform: 'linux', appName: 'VizMaster', getLatest: vi.fn(), closeWindow: vi.fn() })
     expect(electron.buildFromTemplate).toHaveBeenCalledOnce()
     expect(electron.setApplicationMenu).toHaveBeenCalledWith(electron.buildFromTemplate.mock.results[0]?.value)
   })
 
   it('routes macOS Command-Q through the main-window close path', () => {
     const closeWindow = vi.fn()
-    const template = buildApplicationMenuTemplate({ platform: 'darwin', appName: 'VizMaster', checkForUpdates: vi.fn(), closeWindow })
+    const template = buildApplicationMenuTemplate({ platform: 'darwin', appName: 'VizMaster', getLatest: vi.fn(), closeWindow })
     const quitItem = submenu(template[0]).find((item) => item.label === 'Quit VizMaster')
 
     expect(quitItem?.role).toBeUndefined()

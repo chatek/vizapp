@@ -7,12 +7,12 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { assertNoMcpAuthenticationCommand } from '../../src/lib/mcp-policy'
+import { VIZAPP_DOWNLOAD_URL } from '../../src/types/manual-update'
 import {
   BROWSER_PARTITION,
   HARNESS_IDS,
   type ApplicationMenuName,
   type AppMeta,
-  type AppUpdateState,
   type HarnessId,
   type PrimeEventEnvelope,
   type ProviderAuthEvent,
@@ -78,7 +78,6 @@ import { RepositoryUseGate } from './repository-use-gate'
 import { VoiceService, voiceSecretStorageStatus } from './voice'
 import { isAllowedRendererAudioPermission } from './voice-permissions'
 import { beginSplash, shouldPresentMainWindow, shouldShowSplash, SPLASH_OVERLAY_REMOVE_SCRIPT, type SplashOverlayPresentation } from './splash'
-import { createManualUpdateCheck, getAutoUpdater, UpdateService } from './updates'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'prime-work', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
@@ -90,7 +89,6 @@ let piAgents: AgentRpcManager | null = null
 let terminals: TerminalService | null = null
 let downloads: BrowserDownloadGuard | null = null
 let providerService: PrimeProviderService | null = null
-let updateService: UpdateService | null = null
 let store: JsonStateStore | null = null
 // Product identity for this build. Set in bootstrap(); BUILT_IN_PROFILE until then so any
 // early reader sees the generic product rather than an undefined.
@@ -1528,8 +1526,6 @@ async function bootstrap(): Promise<void> {
     // their project names into a diagnostic marker.
     ...(productProfile.id === 'vclaw' || !smokeProjectEvidence ? {} : { projects: smokeProjectEvidence }),
   }
-  const updates = new UpdateService(getAutoUpdater(), { enabled: app.isPackaged })
-  updateService = updates
   const refreshHarnesses = async () => {
     const harnesses = offeredHarnesses(await discovery.refresh(), productProfile.harnesses)
     const currentSettings = await reconcileActiveHarness(stateStore, harnesses, productProfile.harnesses)
@@ -1634,7 +1630,6 @@ async function bootstrap(): Promise<void> {
       plugins,
       providers,
       settings,
-      updates,
       cuaDriver,
       heartbeats,
       schedules,
@@ -1684,15 +1679,8 @@ async function bootstrap(): Promise<void> {
       renderer.send('providers:auth-event', event)
     }
   })
-  updates.setEventSink((state: AppUpdateState) => {
-    const renderer = mainWindow?.webContents
-    if (!shutdownStarted && renderer && !renderer.isDestroyed() && isTrustedRendererUrl(renderer.getURL(), trustedRendererUrl) && isTrustedRendererUrl(renderer.mainFrame.url, trustedRendererUrl)) {
-      renderer.send('updates:changed', state)
-    }
-  })
   installApplicationMenu({
     appName: 'VizMaster',
-    updatesEnabled: updates.isEnabled(),
     openPeople: () => {
       void openPeopleUiWindow({ isSessionOpen: isHarnessSessionOpen })
     },
@@ -1701,17 +1689,11 @@ async function bootstrap(): Promise<void> {
       if (!window || window.isDestroyed()) app.quit()
       else window.close()
     },
-    checkForUpdates: createManualUpdateCheck(
-      () => updates.check(),
-      async (notification) => {
-        await dialog.showMessageBox({
-          type: notification.type,
-          title: 'VizMaster',
-          message: notification.message,
-          detail: notification.detail,
-        })
-      },
-    ),
+    getLatest: () => {
+      void shell.openExternal(VIZAPP_DOWNLOAD_URL, { activate: true }).catch((error: unknown) => {
+        console.warn('Could not open the VizApp download page:', error instanceof Error ? error.message : String(error))
+      })
+    },
   })
   backgroundMode.start()
   const window = await ensureWindow()
@@ -1736,7 +1718,6 @@ async function bootstrap(): Promise<void> {
     await runPackagedSmoke(window, packagedSmokeMarkerFile)
     return
   }
-  updates.start()
 }
 
 /**
@@ -1844,7 +1825,6 @@ app.on('before-quit', (event) => {
   ipc = null
   registration?.dispose()
   backgroundMode?.dispose()
-  updateService?.dispose()
   void closePeopleUiWindow()
   setPeopleRoomsConsent(undefined)
   agents?.beginShutdown()

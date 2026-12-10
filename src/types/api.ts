@@ -382,15 +382,6 @@ export interface AppMeta {
 
 export type ApplicationMenuName = 'file' | 'edit' | 'view' | 'window' | 'help'
 
-export type AppUpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error' | 'unsupported'
-
-export interface AppUpdateState {
-  phase: AppUpdatePhase
-  version?: string
-  percent?: number
-  message?: string
-}
-
 export interface ProjectScripts {
   setup: string
   run: string
@@ -1204,12 +1195,6 @@ export interface PrimeWorkApi {
   }
 
   app: { getMeta(): Promise<AppMeta>; refreshHarnesses(): Promise<{ meta: AppMeta; settings: AppSettings }>; openExternal(url: string): Promise<boolean>; revealPath(path: string): Promise<boolean>; popupMenu(menu: ApplicationMenuName, x: number, y: number): Promise<boolean>; setTitleBarTheme(theme: TitleBarTheme): Promise<boolean>; onOpenSettings(callback: () => void): () => void; onVizFocusEscape(callback: () => void): () => void }
-  updates: {
-    getState(): Promise<AppUpdateState>
-    check(): Promise<AppUpdateState>
-    downloadAndInstall(): Promise<boolean>
-    onChanged(callback: (state: AppUpdateState) => void): () => void
-  }
   projects: {
     list(harness?: HarnessId): Promise<ProjectRecord[]>
     listFiles(root: string, harness?: HarnessId): Promise<ProjectFileListing>

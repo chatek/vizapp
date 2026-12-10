@@ -19,9 +19,6 @@ const INVOKE_CASES: Array<[domain: string, method: string, channel: string, args
   ['app', 'revealPath', 'app:reveal-path', ['/repo/file']],
   ['app', 'popupMenu', 'app:popup-menu', ['file', 10, 20]],
   ['app', 'setTitleBarTheme', 'app:set-title-bar-theme', ['dark']],
-  ['updates', 'getState', 'updates:get-state', []],
-  ['updates', 'check', 'updates:check', []],
-  ['updates', 'downloadAndInstall', 'updates:download-and-install', []],
   ['projects', 'list', 'projects:list', ['omp']],
   ['projects', 'listFiles', 'projects:list-files', ['/repo', 'omp']],
   ['projects', 'listCheckouts', 'projects:list-checkouts', ['project-id', 'omp']],
@@ -121,7 +118,6 @@ const INVOKE_CASES: Array<[domain: string, method: string, channel: string, args
 ]
 
 const SUBSCRIPTION_CASES: Array<[domain: string, method: string, channel: string]> = [
-  ['updates', 'onChanged', 'updates:changed'],
   ['sessions', 'onChanged', 'sessions:changed'],
   ['agent', 'onEvent', 'agent:event'],
   ['providers', 'onAuthEvent', 'providers:auth-event'],

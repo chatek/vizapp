@@ -4,8 +4,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sidebar } from '../../src/components/Sidebar'
-import { updateControlTargetsSite } from '../../src/App'
-import type { AppUpdateState, ProjectRecord, SessionRecord } from '../../src/types/api'
+import type { ProjectRecord, SessionRecord } from '../../src/types/api'
+import { MANUAL_UPDATE_INSTRUCTIONS, MANUAL_UPDATE_PRESERVATION, MANUAL_UPDATE_STEPS, VIZAPP_DOWNLOAD_URL } from '../../src/types/manual-update'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,11 +42,11 @@ async function press(element: Element) {
   })
 }
 
-async function renderSidebar(updateState: AppUpdateState, onUpdateAction: () => void) {
+async function renderSidebar(onGetLatest?: () => void) {
   await act(async () => {
     root.render(
       <Sidebar
-        projects={[project]} sessions={[session]} activeView="session" updateState={updateState} onUpdateAction={onUpdateAction}
+        projects={[project]} sessions={[session]} activeView="session" onGetLatest={onGetLatest}
         onSelectProject={noop} onSelectSession={noop} onNavigate={noop} onNewSession={noop} onAddProject={noop} onRemoveProject={noop}
         onClose={noop} onOpenPalette={noop} onRenameSession={async () => undefined} onArchiveSession={async () => undefined} onDeleteSession={async () => undefined}
       />,
@@ -54,113 +54,90 @@ async function renderSidebar(updateState: AppUpdateState, onUpdateAction: () => 
   })
 }
 
-describe('sidebar update control', () => {
-  it('asks only about restarting when the update is already downloaded', async () => {
-    const onUpdateAction = vi.fn()
-    await renderSidebar({ phase: 'downloaded', version: '0.2.0' }, onUpdateAction)
+function dialogButton(label: string) {
+  const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')
+  return Array.from(dialog?.querySelectorAll<HTMLButtonElement>('.modal__footer button') ?? [])
+    .find((button) => button.textContent === label)
+}
 
-    await press(container.querySelector('.sidebar-update')!)
-    const dialog = document.body.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain('Restart VizMaster to install the update?')
-    expect(dialog?.textContent).toContain('close and restart')
-    expect(dialog?.textContent).not.toContain('download the update')
+describe('sidebar manual VizApp download', () => {
+  it('is a persistent footer affordance that opens instructions instead of leaving the app', async () => {
+    const onGetLatest = vi.fn()
+    await renderSidebar(onGetLatest)
 
-    const yes = [...document.body.querySelectorAll<HTMLButtonElement>('.modal__footer button')].find((button) => button.textContent === 'Yes')
-    await press(yes!)
-    expect(onUpdateAction).toHaveBeenCalledOnce()
+    const latest = container.querySelector<HTMLButtonElement>('.sidebar__footer .sidebar__latest')
+    const settings = container.querySelector('.sidebar__footer button[title="Settings"]')
+    expect(latest).not.toBeNull()
+    expect(latest?.nextElementSibling).toBe(settings)
+    expect(latest?.textContent).toContain('Get latest VizApp')
+    expect(VIZAPP_DOWNLOAD_URL).toBe('https://vizmaster.app/')
+
+    await press(latest!)
+    expect(onGetLatest).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
   })
 
-  it('keeps a retry affordance and the version after a failed download', async () => {
-    const onUpdateAction = vi.fn()
-    await renderSidebar({ phase: 'error', version: '0.2.0', message: 'network went away' }, onUpdateAction)
+  it('shows the full manual replacement workflow and the data-preservation assurance', async () => {
+    await renderSidebar(noop)
 
-    const update = container.querySelector<HTMLButtonElement>('.sidebar-update')
-    expect(update).not.toBeNull()
-    expect(update?.classList.contains('sidebar-update--error')).toBe(true)
-    expect(update?.textContent).toContain('Retry update 0.2.0')
-    expect(update?.getAttribute('title')).toBe('network went away')
-    expect(update?.disabled).toBe(false)
+    const latest = container.querySelector<HTMLButtonElement>('.sidebar__footer .sidebar__latest')
+    const copy = `${latest?.getAttribute('title') ?? ''} ${latest?.getAttribute('aria-label') ?? ''}`
+    expect(copy).toContain('Quit VizApp')
+    expect(copy).toContain('Download the latest from vizmaster.app')
+    expect(copy).toContain('Replace the app in Applications')
+    expect(copy).toContain('Reopen VizApp')
+    expect(copy).toContain('Local VizShows, settings, and credentials are stored outside the app and are preserved')
+    expect(latest?.getAttribute('aria-label')).toContain(MANUAL_UPDATE_INSTRUCTIONS)
 
-    // Fires the handler straight away instead of asking to download and restart;
-    // for `error` that handler opens the vizmaster.app fallback, never act.
-    await press(update!)
+    await press(latest!)
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Manual update')
+    const text = dialog?.textContent ?? ''
+    for (const step of MANUAL_UPDATE_STEPS) expect(text).toContain(step)
+    expect(text).toContain(MANUAL_UPDATE_PRESERVATION)
+    expect(dialogButton('Open vizmaster.app')).not.toBeUndefined()
+    expect(dialogButton('Cancel')).not.toBeUndefined()
+  })
+
+  it('cancels the dialog without leaving the app', async () => {
+    const onGetLatest = vi.fn()
+    await renderSidebar(onGetLatest)
+
+    const latest = container.querySelector<HTMLButtonElement>('.sidebar__footer .sidebar__latest')
+    await press(latest!)
+    const cancel = dialogButton('Cancel')
+    expect(cancel).not.toBeUndefined()
+    await press(cancel!)
+
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
-    expect(onUpdateAction).toHaveBeenCalledOnce()
+    expect(onGetLatest).not.toHaveBeenCalled()
   })
 
-  it('hands the available-phase click to the update handler only after confirmation', async () => {
-    const onUpdateAction = vi.fn()
-    await renderSidebar({ phase: 'available', version: '0.2.0' }, onUpdateAction)
+  it('calls the landing-site action only from the primary button', async () => {
+    const onGetLatest = vi.fn()
+    await renderSidebar(onGetLatest)
 
-    const update = container.querySelector<HTMLButtonElement>('.sidebar-update')
-    expect(update?.textContent).toContain('Download 0.2.0')
+    const latest = container.querySelector<HTMLButtonElement>('.sidebar__footer .sidebar__latest')
+    await press(latest!)
+    expect(onGetLatest).not.toHaveBeenCalled()
 
-    // The press itself asks first; it must not fire the handler, whose destination
-    // for `available` is the vizmaster.app browser pane (updateControlTargetsSite).
-    await press(update!)
-    expect(onUpdateAction).not.toHaveBeenCalled()
-    const dialog = document.body.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain('Download and Restart VizMaster?')
+    const primary = dialogButton('Open vizmaster.app')
+    expect(primary?.classList.contains('button--primary')).toBe(true)
+    await press(primary!)
 
-    const yes = [...document.body.querySelectorAll<HTMLButtonElement>('.modal__footer button')].find((button) => button.textContent === 'Yes')
-    await press(yes!)
-    expect(onUpdateAction).toHaveBeenCalledOnce()
+    expect(onGetLatest).toHaveBeenCalledOnce()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('shows no updater control to click for the unsupported fallback', async () => {
-    await renderSidebar({ phase: 'unsupported', message: 'Automatic updates are available in installed builds.' }, noop)
+  it('leaves no automatic update lifecycle in the sidebar', async () => {
+    await renderSidebar(noop)
 
-    // The sidebar control is the only entry to handleUpdateAction, so `unsupported`
-    // can never drive appUpdates.act from the UI; were the handler invoked anyway,
-    // updateControlTargetsSite routes it to the site, never act.
     expect(container.querySelector('.sidebar-update')).toBeNull()
     expect(container.querySelector('.sidebar__footer [role="status"]')).toBeNull()
-  })
-
-  it('shows a busy state instead of a stuck 0% until progress is known', async () => {
-    const onUpdateAction = vi.fn()
-    await renderSidebar({ phase: 'downloading', version: '0.2.0' }, onUpdateAction)
-
-    const update = container.querySelector('.sidebar-update')
-    expect(update?.textContent).toContain('Downloading 0.2.0')
-    expect(update?.textContent).not.toContain('%')
-    expect(update?.classList.contains('sidebar-update--indeterminate')).toBe(true)
-
-    await renderSidebar({ phase: 'downloading', version: '0.2.0', percent: 12 }, onUpdateAction)
-    const progressing = container.querySelector('.sidebar-update')
-    expect(progressing?.textContent).toContain('Downloading 0.2.0 · 12%')
-    expect(progressing?.classList.contains('sidebar-update--indeterminate')).toBe(false)
-  })
-
-  it('announces phase changes from a dedicated status element without the percentage', async () => {
-    const onUpdateAction = vi.fn()
-    await renderSidebar({ phase: 'downloading', version: '0.2.0', percent: 42 }, onUpdateAction)
-
-    const update = container.querySelector('.sidebar-update')
-    expect(update?.getAttribute('aria-live')).toBeNull()
-    const status = container.querySelector('.sidebar__footer [role="status"]')
-    expect(status?.getAttribute('aria-live')).toBe('polite')
-    expect(status?.textContent).toBe('Downloading VizMaster update 0.2.0')
-  })
-})
-
-describe('updateControlTargetsSite', () => {
-  it('targets the vizmaster.app fallback for phases that must not drive the updater', () => {
-    // For these phases handleUpdateAction opens https://vizmaster.app/ in the Browser
-    // pane — openTerminalLink sets a browserNavigationRequest and calls openBrowser —
-    // and never calls appUpdates.act.
-    expect(updateControlTargetsSite('available')).toBe(true)
-    expect(updateControlTargetsSite('error')).toBe(true)
-    expect(updateControlTargetsSite('unsupported')).toBe(true)
-    // `idle` rides the same default arm; the sidebar never shows a control for it,
-    // so the arm is a defensive site fallback rather than a reachable click.
-    expect(updateControlTargetsSite('idle')).toBe(true)
-  })
-
-  it('keeps restart, re-check, and busy phases on the updater path', () => {
-    expect(updateControlTargetsSite('downloaded')).toBe(false)
-    expect(updateControlTargetsSite('not-available')).toBe(false)
-    expect(updateControlTargetsSite('checking')).toBe(false)
-    expect(updateControlTargetsSite('downloading')).toBe(false)
+    const text = container.textContent ?? ''
+    for (const label of ['Checking for updates', 'Download 0.2.0', 'Downloading', 'Restart for', 'Install update', 'Retry update', 'Automatic updates']) {
+      expect(text).not.toContain(label)
+    }
   })
 })

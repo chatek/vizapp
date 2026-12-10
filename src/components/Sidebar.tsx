@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
+  ExternalLink,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -24,8 +24,9 @@ import {
   SquarePen,
   Trash2,
 } from 'lucide-react'
-import { memo, useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react'
-import { PROJECT_SORT_MODES, type AppMeta, type AppUpdateState, type HarnessId, type ProjectRecord, type ProjectSortMode, type SessionRecord, type WorkspaceView } from '@/types/api'
+import { memo, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { PROJECT_SORT_MODES, type AppMeta, type HarnessId, type ProjectRecord, type ProjectSortMode, type SessionRecord, type WorkspaceView } from '@/types/api'
+import { MANUAL_UPDATE_INSTRUCTIONS, MANUAL_UPDATE_PRESERVATION, MANUAL_UPDATE_STEPS } from '@/types/manual-update'
 import { formatRelative } from '@/lib/data'
 import { HARNESS_PRODUCT_NAMES, HARNESS_SELECTOR_ORDER, HARNESS_SHORT_NAMES } from '@/lib/harness'
 import { sortProjects } from '@/lib/project-order'
@@ -45,8 +46,8 @@ export interface SidebarProps {
   activeHarness?: HarnessId
   harnesses?: AppMeta['harnesses'] | null
   clearedAttention?: Record<string, string>
-  updateState?: AppUpdateState
-  onUpdateAction?(): void | Promise<void>
+  /** Opens vizmaster.app in the system browser; VizApp never self-updates. */
+  onGetLatest?(): void
   onSelectHarness?(harness: HarnessId): void
   onSelectProject(project: ProjectRecord): void
   onSelectSession(session: SessionRecord): void
@@ -126,46 +127,6 @@ function HarnessMark({ harness, size }: { harness: HarnessId; size: number }) {
   return <Mark size={size} />
 }
 
-function updateControlCopy(state: AppUpdateState): { label: string; title: string } {
-  const version = state.version ? ` ${state.version}` : ''
-  switch (state.phase) {
-    case 'checking': return { label: 'Checking for updates', title: 'Checking GitHub Releases for a new VizMaster version' }
-    case 'available': return { label: `Download${version}`, title: `Download and restart VizMaster${version}` }
-    case 'downloading': return {
-      label: state.percent === undefined ? `Downloading${version}` : `Downloading${version} · ${state.percent}%`,
-      title: `Downloading VizMaster${version}`,
-    }
-    case 'downloaded': return { label: `Restart for${version}`, title: `Restart VizMaster and install version${version}` }
-    case 'not-available': return { label: 'VizMaster is up to date', title: 'Check again for a new VizMaster release' }
-    case 'error': return { label: version ? `Retry update${version}` : 'Retry update', title: state.message ?? 'Update failed — try checking again' }
-    case 'unsupported': return { label: 'Automatic updates', title: state.message ?? 'Automatic updates are available in installed builds' }
-    default: return { label: 'Release updates', title: 'Check for a new VizMaster release' }
-  }
-}
-
-/** Announced without the percentage so progress ticks do not spam assistive tech. */
-function updateAnnouncement(state: AppUpdateState): string {
-  const version = state.version ? ` ${state.version}` : ''
-  switch (state.phase) {
-    case 'available': return `VizMaster update${version} is available`
-    case 'downloading': return `Downloading VizMaster update${version}`
-    case 'downloaded': return `VizMaster update${version} is ready to install`
-    case 'error': return `VizMaster update failed. ${state.message ?? 'Try again.'}`
-    default: return ''
-  }
-}
-
-function updateConfirmCopy(state: AppUpdateState): { title: string; body: string } {
-  if (state.phase === 'downloaded') return {
-    title: 'Restart VizMaster to install the update?',
-    body: 'VizMaster will close and restart to finish installing the update.',
-  }
-  return {
-    title: 'Download and Restart VizMaster?',
-    body: 'VizMaster will download the update, close, and restart when it is ready.',
-  }
-}
-
 async function copySessionUuid(id: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
     try {
@@ -186,7 +147,7 @@ async function copySessionUuid(id: string): Promise<void> {
   if (!copied) throw new Error('Copy is unavailable')
 }
 
-function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, updateState = { phase: 'unsupported' }, onUpdateAction, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, onDeleteSession, overlay = false, platform = 'darwin' }: SidebarProps) {
+function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, onGetLatest, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, onDeleteSession, overlay = false, platform = 'darwin' }: SidebarProps) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [harnessMenuOpen, setHarnessMenuOpen] = useState(false)
@@ -201,7 +162,7 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
   const [archiveTarget, setArchiveTarget] = useState<SessionRecord | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SessionRecord | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProjectRecord | null>(null)
-  const [confirmUpdate, setConfirmUpdate] = useState(false)
+  const [latestDialogOpen, setLatestDialogOpen] = useState(false)
   const { activeSessions, sessionsByProject } = useMemo(() => indexSidebarSessions(projects, sessions), [projects, sessions])
   const needsAttention = (session: SessionRecord) => {
     const signature = sessionAttentionSignature(session)
@@ -212,11 +173,6 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
   const sidebarShortcut = shortcutLabel(platform, ['Primary', 'B'])
   const commandsShortcut = shortcutLabel(platform, ['Primary', 'K'])
   const settingsShortcut = shortcutLabel(platform, ['Primary', ','])
-  const updateCopy = updateControlCopy(updateState)
-  const updateConfirm = updateConfirmCopy(updateState)
-  const updateBusy = updateState.phase === 'checking' || updateState.phase === 'downloading'
-  const updateIndeterminate = updateState.phase === 'downloading' && updateState.percent === undefined
-  const updateVisible = updateState.phase === 'available' || updateState.phase === 'downloading' || updateState.phase === 'downloaded' || updateState.phase === 'error'
   useEffect(() => {
     if (!harnessMenuOpen) return
     const dismiss = (event: PointerEvent) => { if (!(event.target instanceof Element) || !event.target.closest('.brand-switcher')) setHarnessMenuOpen(false) }
@@ -401,27 +357,29 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
 
       <div className="sidebar__footer">
         <button type="button" title="Commands" onClick={onOpenPalette}><Search size={15} /><span>Commands</span><kbd>{commandsShortcut}</kbd></button>
-        {updateVisible ? (
-          <>
-            <span className="sr-only" role="status" aria-live="polite">{updateAnnouncement(updateState)}</span>
-            <button
-              type="button"
-              className={`sidebar-update sidebar-update--${updateState.phase} ${updateIndeterminate ? 'sidebar-update--indeterminate' : ''}`}
-              title={updateCopy.title}
-              aria-label={updateCopy.title}
-              disabled={updateBusy}
-              onClick={() => { if (updateState.phase === 'error') void onUpdateAction?.(); else setConfirmUpdate(true) }}
-            >
-              <span className="sidebar-update__icon" style={{ '--update-progress': `${updateState.percent ?? 0}%` } as CSSProperties}><Download size={12} /></span>
-              <span>{updateCopy.label}</span>
-            </button>
-          </>
-        ) : null}
+        <button
+          type="button"
+          className="sidebar__latest"
+          title={MANUAL_UPDATE_INSTRUCTIONS}
+          aria-label={`Get the latest VizApp. ${MANUAL_UPDATE_INSTRUCTIONS}`}
+          onClick={() => setLatestDialogOpen(true)}
+        >
+          <ExternalLink size={15} /><span>Get latest VizApp</span>
+        </button>
         <button type="button" title={t('nav.settings')} className={activeView === 'settings' ? 'is-active' : ''} onClick={() => onNavigate('settings')}><Settings size={15} /><span>{t('nav.settings')}</span><kbd>{settingsShortcut}</kbd></button>
       </div>
       {renameTarget ? <Modal title="Rename session" onClose={() => setRenameTarget(null)} footer={<><button type="button" className="button" onClick={() => setRenameTarget(null)}>Cancel</button><button type="button" className="button button--primary" disabled={!renameValue.trim()} onClick={() => { const target = renameTarget; const title = renameValue.trim(); setRenameTarget(null); void onRenameSession(target, title) }}>Rename</button></>}><label className="field"><span>Session name</span><input autoFocus value={renameValue} maxLength={200} onChange={(event) => setRenameValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && renameValue.trim()) { event.preventDefault(); const target = renameTarget; const title = renameValue.trim(); setRenameTarget(null); void onRenameSession(target, title) } }}/></label></Modal> : null}
       {removeTarget ? <Modal title="Remove project" onClose={() => setRemoveTarget(null)} footer={<><button type="button" className="button" onClick={() => setRemoveTarget(null)}>Cancel</button><button type="button" className="button button--danger" onClick={() => { const target = removeTarget; setRemoveTarget(null); onRemoveProject(target) }}>Remove</button></>}><p>Remove “{removeTarget.name}” from {HARNESS_PRODUCT_NAMES[activeHarness]}? The folder and saved sessions will not be deleted.</p></Modal> : null}
-      {confirmUpdate ? <Modal title={updateConfirm.title} onClose={() => setConfirmUpdate(false)} footer={<><button type="button" className="button" onClick={() => setConfirmUpdate(false)}>No</button><button type="button" className="button button--primary" onClick={() => { setConfirmUpdate(false); void onUpdateAction?.() }}>Yes</button></>}><p>{updateConfirm.body}</p></Modal> : null}
+      {latestDialogOpen ? (
+        <Modal
+          title="Manual update"
+          onClose={() => setLatestDialogOpen(false)}
+          footer={<><button type="button" className="button" onClick={() => setLatestDialogOpen(false)}>Cancel</button><button type="button" className="button button--primary" onClick={() => { setLatestDialogOpen(false); onGetLatest?.() }}>Open vizmaster.app</button></>}
+        >
+          <ol>{MANUAL_UPDATE_STEPS.map((step) => <li key={step}>{step}</li>)}</ol>
+          <p>{MANUAL_UPDATE_PRESERVATION}</p>
+        </Modal>
+      ) : null}
     </aside>
   )
 }
@@ -435,8 +393,7 @@ export function areSidebarPropsEqual(previous: SidebarProps, next: SidebarProps)
     && previous.activeHarness === next.activeHarness
     && previous.harnesses === next.harnesses
     && previous.clearedAttention === next.clearedAttention
-    && previous.updateState === next.updateState
-    && previous.onUpdateAction === next.onUpdateAction
+    && previous.onGetLatest === next.onGetLatest
     && previous.onSelectHarness === next.onSelectHarness
     && previous.onSelectProject === next.onSelectProject
     && previous.onSelectSession === next.onSelectSession

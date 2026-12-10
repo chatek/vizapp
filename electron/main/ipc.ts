@@ -19,7 +19,6 @@ import { emptyRosterSnapshot, type VclawRosterService } from './roster-service'
 import { FabricIntentExecutor } from './fabric-intents'
 import type { TerminalService } from './terminal'
 import type { VoiceService } from './voice'
-import type { UpdateService } from './updates'
 import type { AgentBrowserService } from './browser/agent-service'
 import { isRecord, requireExistingPath, requireRecord, requireString, requireWebUrl } from './validation'
 import type { A2uiPersonCardInput } from '../../src/types/a2ui'
@@ -52,7 +51,6 @@ interface Services {
   providerSetup: ProviderSetupService | null
   providers: PrimeProviderService
   settings: SettingsService
-  updates: UpdateService
   cuaDriver: CuaDriverService
   heartbeats: HeartbeatService
   schedules: AutomationService
@@ -311,10 +309,6 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
     console.warn('Rejected app:reveal-path: no authorization domain covers the path')
     return false
   })
-  handle('updates:get-state', () => services.updates.getState())
-  handle('updates:check', () => services.updates.check())
-  handle('updates:download-and-install', () => services.updates.downloadAndInstall())
-
   handle('projects:list', (_event, harness) => projectsFor(requireHarness(harness)).list())
   handle('projects:list-files', (_event, root, harness) => projectsFor(requireHarness(harness)).listFiles(root))
   handle('projects:list-checkouts', (_event, projectId, harness) => checkoutsFor(requireHarness(harness)).list(projectId))

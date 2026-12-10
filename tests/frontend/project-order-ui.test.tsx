@@ -57,12 +57,6 @@ beforeEach(() => {
       setTitleBarTheme: vi.fn(async () => true),
       onOpenSettings: vi.fn(() => () => undefined),
     },
-    updates: {
-      getState: vi.fn(async () => ({ phase: 'idle' as const })),
-      check: vi.fn(async () => ({ phase: 'idle' as const })),
-      downloadAndInstall: vi.fn(async () => true),
-      onChanged: vi.fn(() => () => undefined),
-    },
     projects: {
       list: vi.fn(async () => projects),
       listFiles: vi.fn(async () => ({ entries: [], skipped: 0 })),

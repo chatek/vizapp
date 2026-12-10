@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, AppUpdateState, ConnectAgentOutcome, ConnectAgentStep, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
+import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, ConnectAgentOutcome, ConnectAgentStep, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 import type { A2uiPersonCardInput, A2uiSendPersonCardResult, A2uiSurfaceEvent } from '../../src/types/a2ui'
@@ -58,12 +58,6 @@ const api: PrimeWorkApi = {
     setTitleBarTheme: (theme) => invoke('app:set-title-bar-theme', theme),
     onOpenSettings: (callback) => subscribeSignal('app:open-settings', callback),
     onVizFocusEscape: (callback) => subscribeSignal('vizfocus:escape', callback),
-  },
-  updates: {
-    getState: () => invoke('updates:get-state'),
-    check: () => invoke('updates:check'),
-    downloadAndInstall: () => invoke('updates:download-and-install'),
-    onChanged: (callback) => subscribe<AppUpdateState>('updates:changed', callback),
   },
   projects: {
     list: (harness) => invoke('projects:list', harness),

@@ -9,7 +9,7 @@ import { CURRENT_DESKTOP_STATE_FILENAME, LEGACY_DESKTOP_STATE_FILENAME } from '.
 /**
  * VizMaster desktop smoke — the SHIPPED posture (product/profile.json):
  * OMP-only harness, a single machine default project seeded at ~/.vizmaster/default,
- * the sidebar folded by default, and the 24-group preload bridge.
+ * the sidebar folded by default, and the 23-group preload bridge.
  */
 
 const EXAMPLE_VIZSHOW_IDS = ['20261208T043544Z-what-is-vizmaster-de9e', '20261208T043544Z-the-chicago-machine-8612'] as const
@@ -36,7 +36,6 @@ const EXPECTED_BRIDGE_GROUPS = [
   'settings',
   'suggestions',
   'terminal',
-  'updates',
   'vclawIdentity',
   'vizshow',
   'voice',
@@ -301,7 +300,7 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     expect(project.path).toBe(currentFixture!.defaultProjectPath())
   })
 
-  test('exposes the sandboxed preload bridge with the shipped 24-group surface', async () => {
+  test('exposes the sandboxed preload bridge with the shipped 23-group surface', async () => {
     const bridge = await page.evaluate(() => {
       const prime = (window as { prime?: unknown }).prime
       const voice = prime && typeof prime === 'object' && 'voice' in prime ? prime.voice : undefined
@@ -314,22 +313,19 @@ test.describe('VizMaster desktop smoke (OMP posture)', () => {
     expect(bridge.type).toBe('object')
     expect(bridge.groups).toEqual(EXPECTED_BRIDGE_GROUPS)
     expect(bridge.voiceMethods).toContain('testSelfHosted')
-    const updateMenu = await app!.evaluate(({ Menu }) => {
+    const latestMenu = await app!.evaluate(({ Menu }) => {
       const parents = Menu.getApplicationMenu()?.items ?? []
-      const parent = parents.find((item) => item.submenu?.items.some((child) => child.label === 'Check for Updates…'))
-      return { found: Boolean(parent), parent: parent?.label, platform: process.platform }
+      const parent = parents.find((item) => item.submenu?.items.some((child) => child.label === 'Get the Latest VizApp…'))
+      return { found: Boolean(parent), parent: parent?.label, platform: process.platform, updateCheck: parents.some((item) => item.submenu?.items.some((child) => child.label === 'Check for Updates…')) }
     })
-    expect(updateMenu.found).toBe(true)
-    expect(updateMenu.parent).toBe(updateMenu.platform === 'darwin' ? 'VizMaster' : 'Help')
-    await expect(
-      page.evaluate(() => {
-        const prime = (window as { prime?: unknown }).prime
-        const updates = prime && typeof prime === 'object' && 'updates' in prime ? prime.updates : undefined
-        const getState = updates && typeof updates === 'object' && 'getState' in updates && typeof updates.getState === 'function' ? updates.getState : undefined
-        if (!getState) throw new Error('prime.updates.getState missing')
-        return getState()
-      }),
-    ).resolves.toMatchObject({ phase: 'unsupported' })
+    expect(latestMenu.found).toBe(true)
+    expect(latestMenu.updateCheck).toBe(false)
+    expect(latestMenu.parent).toBe(latestMenu.platform === 'darwin' ? 'VizMaster' : 'Help')
+    const updatesBridge = await page.evaluate(() => {
+      const prime = (window as { prime?: unknown }).prime
+      return prime && typeof prime === 'object' && 'updates' in prime
+    })
+    expect(updatesBridge).toBe(false)
   })
 
   test('seeds both example local VizShows into the hermetic store', async () => {

@@ -32,7 +32,6 @@ import { useVizshow } from '@/hooks/useVizshow'
 import { useAgentEvents } from '@/hooks/useAgentEvents'
 import { useVclawChannel } from '@/hooks/useVclawChannel'
 import { useAppSettings } from '@/hooks/useAppSettings'
-import { useAppUpdates } from '@/hooks/useAppUpdates'
 import { useBootstrap } from '@/hooks/useBootstrap'
 import { useBrowserAnnotations } from '@/hooks/useBrowserAnnotations'
 import { useCurrentShow } from '@/hooks/useCurrentShow'
@@ -45,7 +44,8 @@ import { useStableCallback } from '@/hooks/useStableCallback'
 import { useToast } from '@/hooks/useToast'
 import { useWorkspaceActions } from '@/hooks/useWorkspaceActions'
 import { useWorkspaceRuntime } from '@/hooks/useWorkspaceRuntime'
-import { HARNESS_IDS, type AvailableCommand, type AppUpdateState, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
+import { HARNESS_IDS, type AvailableCommand, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
+import { VIZAPP_DOWNLOAD_URL } from '@/types/manual-update'
 
 const Transcript = lazy(() => import('@/components/Transcript').then((module) => ({ default: module.Transcript })))
 const Inspector = lazy(() => import('@/components/Inspector').then((module) => ({ default: module.Inspector })))
@@ -118,21 +118,6 @@ interface VizFocusState {
   externalUrl: string
 }
 
-// Pure phase→destination table for the sidebar's update control (wired in
-// handleUpdateAction): true means the phase's click opens the landing page in
-// the Browser pane via openTerminalLink — never appUpdates.act.
-export function updateControlTargetsSite(phase: AppUpdateState['phase']): boolean {
-  switch (phase) {
-    case 'checking':
-    case 'downloading':
-    case 'downloaded':
-    case 'not-available':
-      return false
-    default:
-      return true
-  }
-}
-
 export default function App() {
   const bridge = hasBridge() ? window.prime : null
   const initialProject = bridge ? undefined : SAMPLE_PROJECTS[0]
@@ -195,7 +180,7 @@ export default function App() {
     if (!bridge) return
     void revealPath(bridge.app, path).then((failure) => { if (failure) setToast(failure) })
   }, [bridge])
-  const appUpdates = useAppUpdates(bridge, reportError)
+  const openLatestVizApp = useCallback(() => { openExternal(VIZAPP_DOWNLOAD_URL) }, [openExternal])
   useEffect(() => {
     window.localStorage.setItem('prime-work.cleared-session-attention', JSON.stringify(clearedAttention))
   }, [clearedAttention])
@@ -682,24 +667,6 @@ export default function App() {
       setRegistrySyncPending(false)
     }
   }, [refreshRegistry, registrySyncPending, setToast])
-  // Operator ruling (2026-11-29): phases that mean "a newer VizMaster exists
-  // elsewhere" open the landing page's download card instead of driving the
-  // updater. `not-available` still re-checks, and `downloaded` still restarts;
-  // a busy phase stays a no-op because the control is disabled.
-  const handleUpdateAction = useCallback(() => {
-    if (updateControlTargetsSite(appUpdates.state.phase)) {
-      openTerminalLink('https://vizmaster.app/', false)
-      return
-    }
-    switch (appUpdates.state.phase) {
-      case 'checking':
-      case 'downloading':
-        return
-      case 'downloaded':
-      case 'not-available':
-        void appUpdates.act()
-    }
-  }, [appUpdates.act, appUpdates.state.phase, openTerminalLink])
   // `vizshow://` transcript links and the VizShow chip both hand a resolved loopback URL here.
   const vizshow = useVizshow(activeSession?.filePath)
   // The chip's VizShow button opens the loopback server's ROOT hub, never a build. A port is
@@ -1142,7 +1109,7 @@ export default function App() {
   </> : null
 
   return <I18nProvider preference={settingsState.settings.locale}><div className="app-shell" aria-busy={!initialized} data-platform={platform} data-ready={initialized ? 'true' : 'false'}>
-    {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} updateState={appUpdates.state} onUpdateAction={handleUpdateAction} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
+    {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} onGetLatest={openLatestVizApp} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
     {sidebarVisible && initialized && !vizFocusActive ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
     <div className="workbench" inert={!vizFocusActive && layout.compactLayout && sidebarVisible ? true : undefined}>
       {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onCancelConnectAgent={handleCancelConnect} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openWebHome} platform={platform} />}

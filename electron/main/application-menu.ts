@@ -1,28 +1,19 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron'
+import { MANUAL_UPDATE_INSTRUCTIONS } from '../../src/types/manual-update'
 
 interface ApplicationMenuOptions {
-  checkForUpdates(): void
+  /** Opens vizmaster.app so the member downloads and replaces VizApp by hand. */
+  getLatest(): void
   closeWindow(): void
   /** Chrome only: opens the People & Rooms pane (loopback webview window). */
   openPeople?(): void
-  /** Manual checks are only possible in builds where the update service runs. */
-  updatesEnabled?: boolean
   platform?: NodeJS.Platform
   appName?: string
-}
-
-function updateMenuItem(checkForUpdates: () => void, enabled: boolean): MenuItemConstructorOptions {
-  return {
-    label: 'Check for Updates…',
-    enabled,
-    click: () => checkForUpdates(),
-  }
 }
 
 export function buildApplicationMenuTemplate(options: ApplicationMenuOptions): MenuItemConstructorOptions[] {
   const platform = options.platform ?? process.platform
   const appName = options.appName ?? app.name
-  const updatesEnabled = options.updatesEnabled ?? true
   const peopleMenu: MenuItemConstructorOptions = {
     label: 'People',
     submenu: [{
@@ -45,7 +36,11 @@ export function buildApplicationMenuTemplate(options: ApplicationMenuOptions): M
       label: appName,
       submenu: [
         { role: 'about' },
-        updateMenuItem(options.checkForUpdates, updatesEnabled),
+        {
+          label: 'Get the Latest VizApp…',
+          toolTip: MANUAL_UPDATE_INSTRUCTIONS,
+          click: () => options.getLatest(),
+        },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -60,7 +55,11 @@ export function buildApplicationMenuTemplate(options: ApplicationMenuOptions): M
 
   return [...standardMenus, {
     role: 'help',
-    submenu: [updateMenuItem(options.checkForUpdates, updatesEnabled)],
+    submenu: [{
+      label: 'Get the Latest VizApp…',
+      toolTip: MANUAL_UPDATE_INSTRUCTIONS,
+      click: () => options.getLatest(),
+    }],
   }]
 }
 
