@@ -4,6 +4,7 @@
  * exactly, or webview attach is silently blocked.
  */
 import type { SharedWithMeShow } from '@vizmaster/vizshow-contract'
+import type { ManualUpdateAvailability } from './manual-update'
 
 export const BROWSER_PARTITION = 'persist:prime-work-browser'
 
@@ -1195,6 +1196,8 @@ export interface PrimeWorkApi {
   }
 
   app: { getMeta(): Promise<AppMeta>; refreshHarnesses(): Promise<{ meta: AppMeta; settings: AppSettings }>; openExternal(url: string): Promise<boolean>; revealPath(path: string): Promise<boolean>; popupMenu(menu: ApplicationMenuName, x: number, y: number): Promise<boolean>; setTitleBarTheme(theme: TitleBarTheme): Promise<boolean>; onOpenSettings(callback: () => void): () => void; onVizFocusEscape(callback: () => void): () => void }
+  /** Read-only: compares the installed version with the published index. Never downloads or installs. */
+  manualUpdate?: { latest(): Promise<ManualUpdateAvailability> }
   projects: {
     list(harness?: HarnessId): Promise<ProjectRecord[]>
     listFiles(root: string, harness?: HarnessId): Promise<ProjectFileListing>

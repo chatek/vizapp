@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ReactElement } from 'react'
 import { PROJECT_SORT_MODES, type AppMeta, type HarnessId, type ProjectRecord, type ProjectSortMode, type SessionRecord, type WorkspaceView } from '@/types/api'
-import { MANUAL_UPDATE_INSTRUCTIONS, MANUAL_UPDATE_PRESERVATION, MANUAL_UPDATE_STEPS } from '@/types/manual-update'
+import { MANUAL_UPDATE_INSTRUCTIONS, MANUAL_UPDATE_PRESERVATION, MANUAL_UPDATE_STEPS, isNewerVersion, type ManualUpdateAvailability } from '@/types/manual-update'
 import { formatRelative } from '@/lib/data'
 import { HARNESS_PRODUCT_NAMES, HARNESS_SELECTOR_ORDER, HARNESS_SHORT_NAMES } from '@/lib/harness'
 import { sortProjects } from '@/lib/project-order'
@@ -48,6 +48,8 @@ export interface SidebarProps {
   clearedAttention?: Record<string, string>
   /** Opens vizmaster.app in the system browser; VizApp never self-updates. */
   onGetLatest?(): void
+  /** The read-only version check; absent or unavailable leaves only the manual CTA. */
+  manualUpdate?: ManualUpdateAvailability | null
   onSelectHarness?(harness: HarnessId): void
   onSelectProject(project: ProjectRecord): void
   onSelectSession(session: SessionRecord): void
@@ -72,6 +74,25 @@ const statusLabel: Record<SessionRecord['status'], string> = {
 }
 
 export const SIDEBAR_SESSION_LIMIT = 7
+
+/** One stable key: the version the member already dismissed, as `{ version }`. */
+export const DISMISSED_UPDATE_STORAGE_KEY = 'vizapp.manual-update.dismissed'
+
+function readDismissedUpdateVersion(): string {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_UPDATE_STORAGE_KEY)
+    if (!raw) return ''
+    const parsed: unknown = JSON.parse(raw)
+    const version = parsed && typeof parsed === 'object' ? (parsed as { version?: unknown }).version : undefined
+    return typeof version === 'string' ? version : ''
+  } catch {
+    return ''
+  }
+}
+
+function persistDismissedUpdateVersion(version: string): void {
+  try { window.localStorage.setItem(DISMISSED_UPDATE_STORAGE_KEY, JSON.stringify({ version })) } catch { /* Storage unavailable: the alert stays hidden for this session only. */ }
+}
 
 export interface SidebarIndexStats {
   projectPaths: number
@@ -147,7 +168,7 @@ async function copySessionUuid(id: string): Promise<void> {
   if (!copied) throw new Error('Copy is unavailable')
 }
 
-function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, onGetLatest, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, onDeleteSession, overlay = false, platform = 'darwin' }: SidebarProps) {
+function SidebarView({ projects, sessions, activeProjectId, activeSessionId, activeView, activeHarness = 'omp', harnesses, clearedAttention = {}, onGetLatest, manualUpdate, onSelectHarness, onSelectProject, onSelectSession, onNavigate, onNewSession, onAddProject, onRemoveProject, projectSortMode = 'recent', onSetProjectSortMode = () => undefined, onTogglePinProject = () => undefined, onClose, onOpenPalette, onRenameSession, onArchiveSession, onDeleteSession, overlay = false, platform = 'darwin' }: SidebarProps) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [harnessMenuOpen, setHarnessMenuOpen] = useState(false)
@@ -163,6 +184,7 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
   const [deleteTarget, setDeleteTarget] = useState<SessionRecord | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProjectRecord | null>(null)
   const [latestDialogOpen, setLatestDialogOpen] = useState(false)
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState(() => readDismissedUpdateVersion())
   const { activeSessions, sessionsByProject } = useMemo(() => indexSidebarSessions(projects, sessions), [projects, sessions])
   const needsAttention = (session: SessionRecord) => {
     const signature = sessionAttentionSignature(session)
@@ -219,6 +241,18 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
     document.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', dismissOnEscape, true)
     return () => { document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', dismissOnEscape, true) }
   }, [deleteTarget])
+  const showUpdateAlert = Boolean(
+    manualUpdate?.available
+    && manualUpdate.latestVersion
+    && isNewerVersion(manualUpdate.latestVersion, manualUpdate.currentVersion)
+    && manualUpdate.latestVersion !== dismissedUpdateVersion,
+  )
+  const dismissUpdateAlert = () => {
+    const version = manualUpdate?.latestVersion
+    if (!version) return
+    persistDismissedUpdateVersion(version)
+    setDismissedUpdateVersion(version)
+  }
   const normalized = query.trim().toLowerCase()
   const visibleProjects = useMemo(() => sortProjects(projects.filter((project) => !normalized || project.name.toLowerCase().includes(normalized) || (sessionsByProject.get(project.id) ?? []).some((session) => `${session.title} ${session.preview ?? ''}`.toLowerCase().includes(normalized))), projectSortMode), [projects, sessionsByProject, normalized, projectSortMode])
 
@@ -357,6 +391,18 @@ function SidebarView({ projects, sessions, activeProjectId, activeSessionId, act
 
       <div className="sidebar__footer">
         <button type="button" title="Commands" onClick={onOpenPalette}><Search size={15} /><span>Commands</span><kbd>{commandsShortcut}</kbd></button>
+        {showUpdateAlert ? (
+          <div className="sidebar-update-alert">
+            <div className="sidebar-update-alert__text" role="status" aria-live="polite">
+              <strong>VizApp {manualUpdate?.latestVersion} is available</strong>
+              <span>You have {manualUpdate?.currentVersion}. Update manually from vizmaster.app.</span>
+            </div>
+            <div className="sidebar-update-alert__actions">
+              <button type="button" className="sidebar-update-alert__update" onClick={() => setLatestDialogOpen(true)}>Update VizApp</button>
+              <button type="button" className="sidebar-update-alert__dismiss" onClick={dismissUpdateAlert}>Dismiss</button>
+            </div>
+          </div>
+        ) : null}
         <button
           type="button"
           className="sidebar__latest"
@@ -394,6 +440,7 @@ export function areSidebarPropsEqual(previous: SidebarProps, next: SidebarProps)
     && previous.harnesses === next.harnesses
     && previous.clearedAttention === next.clearedAttention
     && previous.onGetLatest === next.onGetLatest
+    && previous.manualUpdate === next.manualUpdate
     && previous.onSelectHarness === next.onSelectHarness
     && previous.onSelectProject === next.onSelectProject
     && previous.onSelectSession === next.onSelectSession

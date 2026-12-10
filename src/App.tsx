@@ -45,7 +45,7 @@ import { useToast } from '@/hooks/useToast'
 import { useWorkspaceActions } from '@/hooks/useWorkspaceActions'
 import { useWorkspaceRuntime } from '@/hooks/useWorkspaceRuntime'
 import { HARNESS_IDS, type AvailableCommand, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
-import { VIZAPP_DOWNLOAD_URL } from '@/types/manual-update'
+import { VIZAPP_DOWNLOAD_URL, type ManualUpdateAvailability } from '@/types/manual-update'
 
 const Transcript = lazy(() => import('@/components/Transcript').then((module) => ({ default: module.Transcript })))
 const Inspector = lazy(() => import('@/components/Inspector').then((module) => ({ default: module.Inspector })))
@@ -136,6 +136,8 @@ export default function App() {
   const [view, setView] = useState<WorkspaceView>('session')
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{ section: 'general' | 'agent'; id: number }>({ section: 'general', id: 0 })
   const [noHarnessPromptDismissed, setNoHarnessPromptDismissed] = useState(false)
+  const [manualUpdate, setManualUpdate] = useState<ManualUpdateAvailability | null>(null)
+  const manualUpdateRequestRef = useRef<Promise<ManualUpdateAvailability> | null>(null)
   // Agentic identity (ruling 2026-11-19): linked/not is the inbox snapshot's
   // state vocabulary — 'unavailable' means no nkey and no spool on this host.
   const [identityLinked, setIdentityLinked] = useState<boolean | null>(null)
@@ -181,6 +183,21 @@ export default function App() {
     void revealPath(bridge.app, path).then((failure) => { if (failure) setToast(failure) })
   }, [bridge])
   const openLatestVizApp = useCallback(() => { openExternal(VIZAPP_DOWNLOAD_URL) }, [openExternal])
+  // One read-only version check at mount; failures leave the manual CTA alone and
+  // nothing here retries, polls, downloads, or installs.
+  useEffect(() => {
+    const api = bridge?.manualUpdate
+    if (!api || typeof api.latest !== 'function') return
+    // One request per app session, even under StrictMode's double effect.
+    const request = manualUpdateRequestRef.current ?? api.latest()
+    manualUpdateRequestRef.current = request
+    let active = true
+    void request.then(
+      (availability) => { if (active) setManualUpdate(availability) },
+      () => undefined,
+    )
+    return () => { active = false }
+  }, [bridge])
   useEffect(() => {
     window.localStorage.setItem('prime-work.cleared-session-attention', JSON.stringify(clearedAttention))
   }, [clearedAttention])
@@ -1109,7 +1126,7 @@ export default function App() {
   </> : null
 
   return <I18nProvider preference={settingsState.settings.locale}><div className="app-shell" aria-busy={!initialized} data-platform={platform} data-ready={initialized ? 'true' : 'false'}>
-    {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} onGetLatest={openLatestVizApp} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
+    {sidebarVisible && initialized && !vizFocusActive ? <Sidebar projects={projects} sessions={sessions} clearedAttention={clearedAttention} manualUpdate={manualUpdate} activeProjectId={activeProject?.id} activeSessionId={workspace.activeSessionId} activeView={view} activeHarness={activeHarness} harnesses={meta?.harnesses ?? null} onGetLatest={openLatestVizApp} onSelectHarness={selectHarness} projectSortMode={settingsState.settings.projectSortMode} {...sidebarActions} overlay={layout.compactLayout} platform={platform} /> : null}
     {sidebarVisible && initialized && !vizFocusActive ? <button type="button" className="panel-scrim panel-scrim--sidebar" aria-label="Close sidebar" onClick={toggleSidebar} /> : null}
     <div className="workbench" inert={!vizFocusActive && layout.compactLayout && sidebarVisible ? true : undefined}>
       {vizFocusActive ? null : <TitleToolbar project={view === 'session' ? activeProject : undefined} gitBranch={git.branch} view={view} productName={HARNESS_PRODUCT_NAMES[activeHarness]} sidebarOpen={sidebarVisible} inspectorOpen={inspectorVisible} terminalOpen={terminalOpen} voiceOpen={voiceOrbOpen} activeProjectScriptKind={activeProjectScriptKind(activeProjectScriptRun, activeProject?.id)} theme={settingsState.settings.theme} onSetTheme={(theme) => { void settingsState.updateSettings({ theme }) }} identityLinked={identityLinked} connectAgentBusy={connectAgentBusy} onConnectAgent={handleConnectAgent} onCancelConnectAgent={handleCancelConnect} onRunProjectScript={startProjectScript} onStopProjectScript={stopProjectScript} onSaveProjectScripts={saveProjectScripts} onToggleSidebar={toggleSidebar} onToggleInspector={toggleInspector} onToggleTerminal={toggleTerminal} onToggleVoice={toggleVoice} onOpenBrowser={openWebHome} platform={platform} />}

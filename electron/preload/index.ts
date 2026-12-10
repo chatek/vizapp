@@ -3,6 +3,7 @@ import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPoint
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 import type { A2uiPersonCardInput, A2uiSendPersonCardResult, A2uiSurfaceEvent } from '../../src/types/a2ui'
+import type { ManualUpdateAvailability } from '../../src/types/manual-update'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   if (typeof callback !== 'function') throw new TypeError('callback must be a function')
@@ -58,6 +59,9 @@ const api: PrimeWorkApi = {
     setTitleBarTheme: (theme) => invoke('app:set-title-bar-theme', theme),
     onOpenSettings: (callback) => subscribeSignal('app:open-settings', callback),
     onVizFocusEscape: (callback) => subscribeSignal('vizfocus:escape', callback),
+  },
+  manualUpdate: {
+    latest: () => invoke<ManualUpdateAvailability>('manual-update:latest'),
   },
   projects: {
     list: (harness) => invoke('projects:list', harness),

@@ -84,3 +84,13 @@
 .session-status-mark--idle > span, .session-status-mark--unknown > span, .session-status-mark--failed > span { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
 .session-row-wrap.has-attention .session-status-mark--failed > span { background: var(--danger); }
 .sidebar__footer { flex: 0 0 auto; padding: 7px 8px 9px; border-top: 1px solid var(--border); }
+.sidebar-update-alert { display: flex; flex-direction: column; gap: 5px; margin: 0 0 3px; padding: 7px 8px; border: 1px solid color-mix(in srgb, var(--prime) 34%, var(--border)); border-radius: 7px; background: color-mix(in srgb, var(--prime-soft) 72%, var(--sidebar)); }
+.sidebar-update-alert__text { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.sidebar-update-alert__text strong { color: var(--text); font-size: 11.5px; font-weight: 600; }
+.sidebar-update-alert__text span { color: var(--text-secondary); font-size: 10.5px; }
+.sidebar-update-alert__actions { display: flex; align-items: center; gap: 4px; }
+.sidebar-update-alert__actions button { height: 24px; display: inline-flex; align-items: center; padding: 0 7px; border-radius: 5px; color: var(--text-secondary); background: transparent; font-size: 10.5px; font-weight: 560; }
+.sidebar-update-alert__actions button:hover, .sidebar-update-alert__actions button:focus-visible { color: var(--text); background: var(--surface-hover); }
+.sidebar-update-alert__actions .sidebar-update-alert__update { color: var(--canvas); background: var(--text); }
+.sidebar-update-alert__actions .sidebar-update-alert__update:hover, .sidebar-update-alert__actions .sidebar-update-alert__update:focus-visible { color: var(--canvas); background: var(--text-secondary); }
+.sidebar-update-alert__dismiss { margin-left: auto; }
