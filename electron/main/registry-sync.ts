@@ -31,7 +31,11 @@ import {
 } from './dataset'
 import { isRecord } from './validation'
 import type {
+  MemberSearchResult,
   RegistryState,
+  ShareGrantViewEntry,
+  ShareLinkView,
+  ShareListResult,
   VizshowBuildIntent,
   VizshowRenderKind,
 } from '../../src/types/api'
@@ -43,6 +47,29 @@ export type RegistryParam = string | number | boolean
 const KINDS = ['elucim', 'vectorplay', 'three'] as const
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const REQUEST_TIMEOUT_MS = 30_000
+
+const SHARE_CODE = /^[a-f0-9]{64}$/
+const SHOW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+function linkView(value: unknown): ShareLinkView | null {
+  if (!isRecord(value)) return null
+  const { showId, access, createdAt, unlisted } = value
+  if (typeof showId !== 'string' || (access !== 'member' && access !== 'public')) return null
+  if (typeof createdAt !== 'string' || unlisted !== true) return null
+  return { showId, access, createdAt, unlisted: true }
+}
+
+/** A typed failure from the broker's share routes (status + registry code intact). */
+export class RegistryShareError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'RegistryShareError'
+  }
+}
 
 export interface RegistrySyncOptions {
   /** `~/.vizmaster/vizshow/<buildId>/BUILD.json` root. */
@@ -202,6 +229,8 @@ export class RegistrySyncService {
   private readonly fetchImpl: VizShareFetch
   private lastAuthRequired = false
   private lastError: string | undefined
+  /** Last `canManageAccess` the broker reported; undefined until a share call answers. */
+  private lastCanManageAccess: boolean | undefined
 
   constructor(options: RegistrySyncOptions) {
     if (typeof options.brokerUrl !== 'string' || options.brokerUrl.trim().length === 0) {
@@ -333,8 +362,136 @@ export class RegistrySyncService {
       lastSyncedAt,
       ...(this.lastAuthRequired ? { authRequired: true } : {}),
       ...(this.lastError === undefined ? {} : { error: this.lastError }),
+      ...(this.lastCanManageAccess === undefined ? {} : { canManageAccess: this.lastCanManageAccess }),
       ...shared,
     }
+  }
+
+  /** Registered members matching `query`, and whether this account may manage member/public access. */
+  async searchMembers(query: string): Promise<MemberSearchResult> {
+    const trimmed = query.trim()
+    if (trimmed.length > 128) throw new TypeError('The member query must be at most 128 characters')
+    const body = await this.brokerRequest(`/v1/members?q=${encodeURIComponent(trimmed)}`)
+    if (!isRecord(body) || !Array.isArray(body.members)) {
+      throw new RegistryShareError(502, 'invalid_response', 'The broker returned an invalid member list')
+    }
+    const members: MemberSearchResult['members'] = []
+    for (const entry of body.members) {
+      if (!isRecord(entry)) continue
+      const { subHmac, displayName } = entry
+      if (typeof subHmac !== 'string' || !SHARE_CODE.test(subHmac)) continue
+      if (typeof displayName !== 'string' || displayName.trim().length === 0) continue
+      members.push({ subHmac, displayName: displayName.trim() })
+    }
+    const canManageAccess = body.canManageAccess === true
+    this.lastCanManageAccess = canManageAccess
+    return { members, canManageAccess }
+  }
+
+  /** Grant one recipient access to an owned show. The registry is idempotent. */
+  async share(showId: string, granteeSubHmac: string): Promise<ShareGrantViewEntry> {
+    this.requireShareTarget(showId, granteeSubHmac)
+    const body = await this.brokerRequest(
+      `/v1/shows/${encodeURIComponent(showId)}/shares/${encodeURIComponent(granteeSubHmac)}`,
+      { method: 'PUT' },
+    )
+    const grant = isRecord(body) ? body.share : undefined
+    if (!isRecord(grant) || typeof grant.granteeSubHmac !== 'string' || typeof grant.grantedAt !== 'string') {
+      throw new RegistryShareError(502, 'invalid_response', 'The broker did not return the grant')
+    }
+    return { access: 'recipient', granteeSubHmac: grant.granteeSubHmac, grantedAt: grant.grantedAt }
+  }
+
+  /** Revoke a recipient grant; an absent or already-revoked grant succeeds. */
+  async unshare(showId: string, granteeSubHmac: string): Promise<void> {
+    this.requireShareTarget(showId, granteeSubHmac)
+    await this.brokerRequest(
+      `/v1/shows/${encodeURIComponent(showId)}/shares/${encodeURIComponent(granteeSubHmac)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  /** The show's active recipient grants, its unlisted link and the permission fact. */
+  async shares(showId: string): Promise<ShareListResult> {
+    this.requireShowId(showId)
+    const body = await this.brokerRequest(`/v1/shows/${encodeURIComponent(showId)}/shares`)
+    if (!isRecord(body) || !Array.isArray(body.shares)) {
+      throw new RegistryShareError(502, 'invalid_response', 'The broker returned an invalid share list')
+    }
+    const canManageAccess = body.canManageAccess === true
+    this.lastCanManageAccess = canManageAccess
+    const shares: ShareGrantViewEntry[] = []
+    for (const entry of body.shares) {
+      if (!isRecord(entry)) continue
+      if (typeof entry.granteeSubHmac !== 'string' || typeof entry.grantedAt !== 'string') continue
+      shares.push({ access: 'recipient', granteeSubHmac: entry.granteeSubHmac, grantedAt: entry.grantedAt })
+    }
+    return {
+      shares,
+      access: linkView(body.access),
+      canManageAccess,
+    }
+  }
+
+  /** Set the unlisted member/public channel (super admin only). */
+  async setShareAccess(showId: string, access: 'member' | 'public'): Promise<ShareLinkView> {
+    this.requireShowId(showId)
+    if (access !== 'member' && access !== 'public') throw new TypeError('Share access must be member or public')
+    const body = await this.brokerRequest(`/v1/shows/${encodeURIComponent(showId)}/share-access`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ access }),
+    })
+    const view = isRecord(body) ? body.share : undefined
+    const link = linkView(view)
+    if (link === null) throw new RegistryShareError(502, 'invalid_response', 'The broker did not return the share link')
+    return link
+  }
+
+  /** Remove the unlisted member/public channel (super admin only). */
+  async clearShareAccess(showId: string): Promise<void> {
+    this.requireShowId(showId)
+    await this.brokerRequest(`/v1/shows/${encodeURIComponent(showId)}/share-access`, { method: 'DELETE' })
+  }
+
+  private requireShowId(showId: string): void {
+    if (!SHOW_ID.test(showId)) throw new TypeError('showId must be a VizShow id')
+  }
+
+  private requireShareTarget(showId: string, granteeSubHmac: string): void {
+    this.requireShowId(showId)
+    if (!SHARE_CODE.test(granteeSubHmac)) throw new TypeError('granteeSubHmac must be a 64-character lowercase hex digest')
+  }
+
+  /**
+   * A capability-gated broker call whose failure is typed, not collapsed: the
+   * UI must be able to tell a signed-out session (401 reauth_required) from an
+   * unreachable broker or a rejected grant.
+   */
+  private async brokerRequest(path: string, init: RequestInit = {}): Promise<unknown> {
+    const headers = new Headers(init.headers)
+    headers.set('accept', 'application/json')
+    headers.set('x-vizshare-cap', readCapability(this.capPath))
+    let response: Response
+    try {
+      response = await this.fetchImpl(`${this.brokerUrl}${path}`, {
+        ...init,
+        method: init.method ?? 'GET',
+        headers,
+        signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      throw new RegistryShareError(502, 'broker_unreachable', `The share broker could not be reached: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const body = await readJsonResponse(response)
+    if (!response.ok) {
+      const code = isRecord(body) && typeof body.error === 'string' ? body.error : 'http_error'
+      const message = isRecord(body) && typeof body.message === 'string'
+        ? body.message
+        : `The share broker answered ${response.status}`
+      throw new RegistryShareError(response.status, code, message)
+    }
+    return body
   }
 
   /**
@@ -358,9 +515,13 @@ export class RegistrySyncService {
       if (response.status === 401) return { sharedAuth: 'signed_out' }
       if (response.status !== 200) return { sharedAuth: 'error' }
       const body = await readJsonResponse(response)
-      const shows = typeof body === 'object' && body !== null && 'shows' in body && Array.isArray(body.shows)
-        ? body.shows
-        : null
+      // The broker answers 200 with a coarse `{ok:false, reason}` when the
+      // registry session is absent; that is a sign-in state, not a network
+      // failure. Only a real fetch/parse failure stays `error`.
+      if (isRecord(body) && body.ok === false) {
+        return { sharedAuth: body.reason === 'signed_out' ? 'signed_out' : 'error' }
+      }
+      const shows = isRecord(body) && Array.isArray(body.shows) ? body.shows : null
       return shows === null ? { sharedAuth: 'error' } : { shared: shows as RegistryState['shared'], sharedAuth: 'ok' }
     } catch {
       return { sharedAuth: 'error' }

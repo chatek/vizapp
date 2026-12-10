@@ -33,6 +33,13 @@ function broker(overrides: Partial<VizShareBrokerOptions> = {}): { handle: (requ
     api: {
       listMine: async () => [],
       listSharedWithMe: async () => ({ ok: true, shows: [] }),
+      searchMembers: async () => ({ members: [], canManageAccess: false }),
+      listShares: async () => ({ shares: [], access: null, canManageAccess: false }),
+      share: async () => ({ access: 'recipient' as const, granteeSubHmac: 'a'.repeat(64), grantedAt: '2026-12-01T00:00:00.000Z' }),
+      unshare: async () => {},
+      getShareAccess: async () => null,
+      setShareAccess: async () => ({ showId: 'show', access: 'member' as const, createdAt: '2026-12-01T00:00:00.000Z', unlisted: true as const }),
+      clearShareAccess: async () => {},
       submitViz: async () => { throw new Error('not used') },
       withdraw: async () => { throw new Error('not used') },
       createDraftOnly: async () => { throw new Error('not used') },

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, ConnectAgentOutcome, ConnectAgentStep, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
+import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, ConnectAgentOutcome, ConnectAgentStep, MemberSearchResult, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, ShareGrantViewEntry, ShareLinkView, ShareListResult, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 import type { A2uiPersonCardInput, A2uiSendPersonCardResult, A2uiSurfaceEvent } from '../../src/types/a2ui'
@@ -213,6 +213,12 @@ const api: PrimeWorkApi = {
   registry: {
     state: () => invoke<RegistryState>('vclaw-registry:state'),
     sync: () => invoke<RegistrySyncResult>('vclaw-registry:sync'),
+    searchMembers: (query: string) => invoke<MemberSearchResult>('vclaw-registry:members', query),
+    share: (showId: string, granteeSubHmac: string) => invoke<ShareGrantViewEntry>('vclaw-registry:share', showId, granteeSubHmac),
+    unshare: (showId: string, granteeSubHmac: string) => invoke<void>('vclaw-registry:unshare', showId, granteeSubHmac),
+    shares: (showId: string) => invoke<ShareListResult>('vclaw-registry:shares', showId),
+    setShareAccess: (showId: string, access: 'member' | 'public') => invoke<ShareLinkView>('vclaw-registry:share-access', showId, access),
+    clearShareAccess: (showId: string) => invoke<void>('vclaw-registry:clear-share-access', showId),
   },
   vizshow: {
     state: () => invoke<VizshowSnapshot>('vclaw-vizshow:state'),

@@ -172,6 +172,22 @@ function isFabricIntentExecutor(value: unknown): value is FabricIntentExecutor {
   return typeof candidate.dispatch === 'function' && typeof candidate.onResult === 'function'
 }
 
+/** A VizShow id as the broker accepts it (segment alphabet, bounded length). */
+function requireVizShowId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
+    throw new TypeError('Invalid VizShow id')
+  }
+  return value
+}
+
+/** A recipient's share code: the keyed `subHmac` digest, never a raw subject. */
+function requireShareCode(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
+    throw new TypeError('Invalid share code (expected 64 lowercase hex characters)')
+  }
+  return value
+}
+
 /**
  * Session files accepted by the session→VizShow resolver: JSONL transcripts under a harness
  * session root (member or generic). Anything else is refused — the renderer must not be able
@@ -723,6 +739,41 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       ...(error === undefined ? {} : { error }),
       state,
     }
+  })
+  // Member/public sharing: the renderer names a show, a member digest or an
+  // access channel; the main-process service talks to the broker, which owns
+  // the OIDC token. No token, header or registry URL crosses this boundary.
+  handle('vclaw-registry:members', async (_event, query) => {
+    const service = services.registry
+    const trimmed = typeof query === 'string' ? query : ''
+    if (!service) return { members: [], canManageAccess: false }
+    return service.searchMembers(trimmed)
+  })
+  handle('vclaw-registry:share', async (_event, showId, grantee) => {
+    const service = services.registry
+    if (!service) throw new Error('Registry sharing is not available')
+    return service.share(requireVizShowId(showId), requireShareCode(grantee))
+  })
+  handle('vclaw-registry:unshare', async (_event, showId, grantee) => {
+    const service = services.registry
+    if (!service) throw new Error('Registry sharing is not available')
+    await service.unshare(requireVizShowId(showId), requireShareCode(grantee))
+  })
+  handle('vclaw-registry:shares', async (_event, showId) => {
+    const service = services.registry
+    if (!service) return { shares: [], access: null, canManageAccess: false }
+    return service.shares(requireVizShowId(showId))
+  })
+  handle('vclaw-registry:share-access', async (_event, showId, access) => {
+    const service = services.registry
+    if (!service) throw new Error('Registry sharing is not available')
+    if (access !== 'member' && access !== 'public') throw new TypeError('Share access must be member or public')
+    return service.setShareAccess(requireVizShowId(showId), access)
+  })
+  handle('vclaw-registry:clear-share-access', async (_event, showId) => {
+    const service = services.registry
+    if (!service) throw new Error('Registry sharing is not available')
+    await service.clearShareAccess(requireVizShowId(showId))
   })
   // A show's builds ARE vizshow build ids, so opening one is the same resolution (and the same
   // lazy loopback bind) as a `vizshow://` link — newest by the build watch's own ordering.

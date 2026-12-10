@@ -12,6 +12,7 @@ import { VizSharePayloadError, decodePoster, parseDraft, parseDraftCompletion, p
 import { AGENT_ASSERTION_MAX_BYTES, storeAgentAssertion } from './agent-assertion-store'
 import { latestBuildTrace, type VizBuildTrace } from './build-trace'
 import { OidcError, ReauthRequiredError, type OidcClient } from './oidc'
+import { isRecord } from '../validation'
 
 /**
  * Page origins the share bridge accepts. 5174 is the DEFAULT PROJECT's pinned
@@ -29,6 +30,10 @@ export const SUBMIT_BODY_LIMIT = 2 * 1024 * 1024
 /** Same id alphabet `parseSubmission` enforces for `tutorialId`. */
 const TUTORIAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const DRAFT_SUBMIT_PATH = /^\/v1\/drafts\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\/submit$/
+const GRANTEE_HMAC = /^[a-f0-9]{64}$/
+const SHOW_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const SHOW_SHARE_PATH = /^\/v1\/shows\/([^/]+)\/shares(?:\/([^/]+))?$/
+const SHOW_ACCESS_PATH = /^\/v1\/shows\/([^/]+)\/share-access$/
 
 export interface CaptureRect {
   x: number
@@ -40,7 +45,23 @@ export interface CaptureRect {
 export interface VizShareBrokerOptions {
   port: number
   oidc: Pick<OidcClient, 'status' | 'beginSignIn' | 'completeSignIn'>
-  api: Pick<VizShowApi, 'listMine' | 'submitViz' | 'withdraw' | 'createDraftOnly' | 'uploadPoster' | 'submitDraft' | 'listSharedWithMe'>
+  api: Pick<
+    VizShowApi,
+    | 'listMine'
+    | 'submitViz'
+    | 'withdraw'
+    | 'createDraftOnly'
+    | 'uploadPoster'
+    | 'submitDraft'
+    | 'listSharedWithMe'
+    | 'searchMembers'
+    | 'listShares'
+    | 'share'
+    | 'unshare'
+    | 'getShareAccess'
+    | 'setShareAccess'
+    | 'clearShareAccess'
+  >
   openExternal: (url: string) => Promise<void>
   isCapValid: (cap: string) => boolean
   /** File-delivered same-user agent capability; replaces Origin only for the two API routes. */
@@ -180,10 +201,21 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
     // Broker-retirement step 2 (spec §3.2 A, ruling §8.1): the agent also
     // PUSHES its registry assertion here — POST /v1/agent-assertion, the
     // seed stays inside the agent process. One-way: there is no read route.
+    //
+    // Sharing is driven by the desktop: the renderer calls IPC, the main
+    // process forwards over the file-delivered capability (it has no page
+    // cap), and the registry still gates every mutation on the human token
+    // and super-admin fact. That is why these routes join the agentDirect
+    // list; they never reach an agent tool's own vocabulary.
+    const shareRoute =
+      url.pathname === '/v1/members' ||
+      SHOW_SHARE_PATH.test(url.pathname) ||
+      SHOW_ACCESS_PATH.test(url.pathname)
     const agentDirect =
       agentCap !== null &&
       options.isAgentCapValid?.(agentCap) === true &&
-      ((url.pathname === '/v1/draft' && method === 'POST') ||
+      (shareRoute ||
+        (url.pathname === '/v1/draft' && method === 'POST') ||
         (url.pathname === '/v1/mine' && method === 'GET') ||
         (url.pathname === '/v1/shared-with-me' && method === 'GET') ||
         (url.pathname === '/v1/agent-assertion' && method === 'POST'))
@@ -279,6 +311,71 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       // error body never crosses this loopback.
       const result = await options.api.listSharedWithMe().catch(() => ({ ok: false as const, reason: 'error' as const }))
       sendJson(response, 200, result.ok ? { shows: result.shows } : { ok: false, reason: result.reason })
+      return
+    }
+    if (url.pathname === '/v1/members') {
+      requireMethod(response, method, 'GET')
+      if (method !== 'GET') return
+      // The registry owns the member directory and the super-admin fact; the
+      // broker only forwards the query. The token never crosses this route.
+      const query = (url.searchParams.get('q') ?? '').slice(0, 128)
+      sendJson(response, 200, await options.api.searchMembers(query))
+      return
+    }
+    const sharePath = SHOW_SHARE_PATH.exec(url.pathname)
+    if (sharePath !== null) {
+      const id = decodeSegment(sharePath[1])
+      if (id === null) {
+        sendJson(response, 400, { error: 'invalid_request' })
+        return
+      }
+      const grantee = sharePath[2] === undefined ? undefined : decodeSegment(sharePath[2])
+      if (grantee === null || (grantee !== undefined && !GRANTEE_HMAC.test(grantee))) {
+        sendJson(response, 400, { error: 'invalid_request' })
+        return
+      }
+      if (grantee === undefined) {
+        requireMethod(response, method, 'GET')
+        if (method !== 'GET') return
+        sendJson(response, 200, await options.api.listShares(id))
+        return
+      }
+      if (method === 'PUT') {
+        sendJson(response, 200, { share: await options.api.share(id, grantee) })
+        return
+      }
+      requireMethod(response, method, 'DELETE')
+      if (method !== 'DELETE') return
+      await options.api.unshare(id, grantee)
+      response.writeHead(204)
+      response.end()
+      return
+    }
+    const accessPath = SHOW_ACCESS_PATH.exec(url.pathname)
+    if (accessPath !== null) {
+      const id = decodeSegment(accessPath[1])
+      if (id === null) {
+        sendJson(response, 400, { error: 'invalid_request' })
+        return
+      }
+      if (method === 'GET') {
+        sendJson(response, 200, { share: await options.api.getShareAccess(id) })
+        return
+      }
+      if (method === 'PUT') {
+        const body = await readJson(request, 4096)
+        const access = isRecord(body) ? body.access : undefined
+        if (access !== 'member' && access !== 'public') {
+          throw new HttpError(400, 'invalid_body', 'access must be member or public')
+        }
+        sendJson(response, 200, { share: await options.api.setShareAccess(id, access) })
+        return
+      }
+      requireMethod(response, method, 'DELETE')
+      if (method !== 'DELETE') return
+      await options.api.clearShareAccess(id)
+      response.writeHead(204)
+      response.end()
       return
     }
     if (url.pathname === '/v1/agent-assertion') {
@@ -459,7 +556,7 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
   }
 }
 
-function requireMethod(response: ServerResponse, method: string, allowed: 'GET' | 'POST'): void {
+function requireMethod(response: ServerResponse, method: string, allowed: 'GET' | 'POST' | 'PUT' | 'DELETE'): void {
   if (method === allowed) return
   response.setHeader('allow', allowed)
   sendJson(response, 405, { error: 'method_not_allowed' })
@@ -474,7 +571,7 @@ function setBaseHeaders(response: ServerResponse): void {
 function setCorsHeaders(response: ServerResponse, origin: string): void {
   response.setHeader('access-control-allow-origin', origin)
   response.setHeader('vary', 'origin')
-  response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
+  response.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE, OPTIONS')
   response.setHeader('access-control-allow-headers', 'content-type, x-vizshare-cap, x-consent-receipt')
   // Deliberately no Access-Control-Allow-Credentials: the capability is a
   // header, not a cookie, and ambient credentials must never ride along.
@@ -485,6 +582,17 @@ function headerValue(request: IncomingMessage, name: string): string | null {
   if (typeof value === 'string') return value
   if (Array.isArray(value)) return value[0] ?? null
   return null
+}
+
+function decodeSegment(value: string | undefined): string | null {
+  if (value === undefined) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(value)
+  } catch {
+    return null
+  }
+  return SHOW_SEGMENT.test(decoded) ? decoded : null
 }
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {

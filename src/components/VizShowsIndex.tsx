@@ -1,11 +1,27 @@
-import { Bookmark, Clock3, ExternalLink, Globe, Grid2x2, Layers, List, Monitor, Plus, RefreshCw, Search, Store } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Bookmark, Check, Clock3, Copy, ExternalLink, Globe, Grid2x2, Layers, List, Lock, Monitor, Plus, RefreshCw, Search, Share2, Store, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, UIEvent } from 'react'
-import type { RegistryEligibleBuild, RegistryLink, RegistryState, SharedVizShow, VizshowBuild } from '@/types/api'
+import type { MemberOption, MemberSearchResult, RegistryEligibleBuild, RegistryLink, RegistryState, ShareGrantViewEntry, ShareLinkView, ShareListResult, SharedVizShow, VizshowBuild } from '@/types/api'
 import { formatRelative } from '@/lib/data'
-import { EmptyState, IconButton } from './ui'
+import { writeClipboardText } from '@/lib/clipboard'
+import { errorMessage } from '@/lib/errors'
+import { EmptyState, IconButton, Modal } from './ui'
 
 export type VizShowsTab = 'mine' | 'published' | 'shared'
+
+/**
+ * The registry share bridge. A private share names registered members; widening
+ * access to Member-only or Public is server-gated to a super admin. All of it is
+ * unlisted: no call here lists anything in the public feed.
+ */
+export interface VizShowShareActions {
+  searchMembers(query: string): Promise<MemberSearchResult>
+  share(showId: string, granteeSubHmac: string): Promise<ShareGrantViewEntry>
+  unshare(showId: string, granteeSubHmac: string): Promise<void>
+  shares(showId: string): Promise<ShareListResult>
+  setShareAccess(showId: string, access: 'member' | 'public'): Promise<ShareLinkView>
+  clearShareAccess(showId: string): Promise<void>
+}
 
 export interface VizShowsIndexProps {
   /** Ready local builds, newest change first. */
@@ -24,6 +40,10 @@ export interface VizShowsIndexProps {
   shared?: SharedVizShow[]
   /** Sign-in state behind the shared list; absent before the first snapshot arrives. */
   sharedAuth?: 'ok' | 'signed_out' | 'error'
+  /** Registry share bridge (`window.prime.registry`); absent on a preload without sharing. */
+  shareActions?: VizShowShareActions | null
+  /** Snapshot permission fact: only a super admin may widen access beyond named people. */
+  canManageAccess?: boolean
   /** Optional: opens a build outside the app (the caller resolves the loopback URL). */
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
@@ -166,9 +186,10 @@ interface ShelfCardProps {
   pinned: boolean
   onOpen(): void
   onTogglePin(): void
+  onShare?(): void
 }
 
-function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin }: ShelfCardProps) {
+function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin, onShare }: ShelfCardProps) {
   return <article className={`viz-card${pinned ? ' is-saved' : ''}`} data-viz-card={cardKey}>
     <button type="button" className="viz-card__open" aria-label={`Open ${title}`} title={subtitle} onClick={onOpen}>
       <span className={`viz-card__art viz-card__art--${kind}`} style={artVars(seed)} aria-hidden="true" />
@@ -186,6 +207,11 @@ function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned
       <button type="button" className="viz-card__action" onClick={onOpen}>
         <ExternalLink size={12} /> Open
       </button>
+      {onShare ? (
+        <button type="button" className="viz-card__action" aria-label={`Share ${title}`} onClick={onShare}>
+          <Share2 size={12} /> Share
+        </button>
+      ) : null}
       <button
         type="button"
         className={`viz-card__action${pinned ? ' is-saved' : ''}`}
@@ -198,6 +224,375 @@ function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned
     </span>
     {pinned ? <span className="viz-card__pin" aria-hidden="true"><Bookmark size={11} fill="currentColor" /></span> : null}
   </article>
+}
+
+/** Hosted origin of the unlisted share route; the local loopback shell cannot grant access. */
+const VIZSHARE_ORIGIN = 'https://vizmaster.app'
+
+type ShareDialogStep = 'compose' | 'review' | 'manage'
+type ShareAccessChoice = 'specific' | 'member' | 'public'
+
+/** A bridge failure stays honest: a signed-out session reads differently from a rejected grant. */
+function shareFailureText(error: unknown): { message: string; authRequired: boolean } {
+  const message = errorMessage(error)
+  const authRequired = /auth_required|sign in|sign-in|reauth|unauthori[sz]ed|\b401\b|\b403\b/i.test(message)
+  return { message, authRequired }
+}
+
+/**
+ * The public feed is a separate, review-gated path: submit → review → approve →
+ * listed. No share grants entry to it, and this panel never creates a grant.
+ */
+function PublicFeedPanel() {
+  return <section className="viz-feed" data-viz-public-feed="separate" aria-label="Submit to public feed">
+    <div className="viz-feed__head">
+      <h3>Submit to public feed</h3>
+      <span className="viz-feed__badge">review-gated · separate path</span>
+    </div>
+    <p>Review gate: submit → review → approve → listed in the public feed. Nothing is listed automatically; a share grant never enters the public feed.</p>
+    <p className="viz-feed__gate">
+      <button type="button" className="viz-feed__submit" disabled title="Public-feed submissions are review-gated on vizmaster.app.">Submit for review</button>
+      <span>Submit for review → review → approve · does not create a share</span>
+    </p>
+  </section>
+}
+
+interface VizShareDialogProps {
+  target: { ulid: string; title: string }
+  actions: VizShowShareActions
+  canManageAccess?: boolean
+  onClose(): void
+}
+
+/**
+ * Two-step private share: name registered members, then preview the exact show
+ * and recipients before confirming. Recipient grants are specific, unlisted and
+ * revocable; only a super admin sees the Member-only / Public panel.
+ */
+function VizShareDialog({ target, actions, canManageAccess = false, onClose }: VizShareDialogProps) {
+  const actionsRef = useRef(actions)
+  actionsRef.current = actions
+  const [step, setStep] = useState<ShareDialogStep>('compose')
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<MemberOption[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<MemberOption[]>([])
+  const [canManage, setCanManage] = useState(canManageAccess)
+  const [accessChoice, setAccessChoice] = useState<ShareAccessChoice>('specific')
+  const [list, setList] = useState<ShareListResult | null>(null)
+  const [listLoading, setListLoading] = useState(true)
+  const [listError, setListError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const loadShares = useCallback(async () => {
+    setListLoading(true)
+    setListError(null)
+    try {
+      const result = await actionsRef.current.shares(target.ulid)
+      setList(result)
+      setCanManage(result.canManageAccess)
+    } catch (cause) {
+      const failure = shareFailureText(cause)
+      setListError(failure.authRequired ? `Sign in to manage this share. ${failure.message}` : failure.message)
+    } finally {
+      setListLoading(false)
+    }
+  }, [target.ulid])
+
+  useEffect(() => { void loadShares() }, [loadShares])
+
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (trimmed.length === 0) {
+      setResults(null)
+      setSearching(false)
+      setSearchError(null)
+      return
+    }
+    let alive = true
+    setSearching(true)
+    setSearchError(null)
+    void actionsRef.current.searchMembers(trimmed).then((result) => {
+      if (!alive) return
+      setResults(result.members)
+      setCanManage(result.canManageAccess)
+    }).catch((cause) => {
+      if (!alive) return
+      setResults([])
+      const failure = shareFailureText(cause)
+      setSearchError(failure.authRequired ? 'Sign in to search registered members.' : failure.message)
+    }).finally(() => {
+      if (alive) setSearching(false)
+    })
+    return () => { alive = false }
+  }, [query])
+
+  const toggleMember = (member: MemberOption): void => {
+    setSelected((current) => current.some((entry) => entry.subHmac === member.subHmac)
+      ? current.filter((entry) => entry.subHmac !== member.subHmac)
+      : [...current, member])
+  }
+
+  const confirm = async (): Promise<void> => {
+    if (busy) return
+    if (accessChoice === 'specific' && selected.length === 0) return
+    setBusy(true)
+    setActionError(null)
+    setNotice(null)
+    try {
+      if (accessChoice !== 'specific') await actionsRef.current.setShareAccess(target.ulid, accessChoice)
+      let granted = 0
+      for (const member of selected) {
+        await actionsRef.current.share(target.ulid, member.subHmac)
+        granted += 1
+      }
+      const parts: string[] = []
+      if (granted > 0) parts.push(`${granted} recipient${granted === 1 ? '' : 's'}`)
+      if (accessChoice !== 'specific') parts.push(accessChoice === 'member' ? 'Member-only access' : 'Public access')
+      setNotice(`Grant created for ${parts.join(' and ')}.`)
+      setSelected([])
+      setQuery('')
+      setResults(null)
+      setStep('manage')
+      await loadShares()
+    } catch (cause) {
+      const failure = shareFailureText(cause)
+      setActionError(failure.authRequired ? `Sign in to create this share. ${failure.message}` : failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revoke = async (granteeSubHmac: string): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setActionError(null)
+    setNotice(null)
+    try {
+      await actionsRef.current.unshare(target.ulid, granteeSubHmac)
+      await loadShares()
+    } catch (cause) {
+      const failure = shareFailureText(cause)
+      setActionError(failure.authRequired ? `Sign in to revoke this share. ${failure.message}` : failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updateAccess = async (access: 'member' | 'public' | null): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setActionError(null)
+    setNotice(null)
+    try {
+      if (access === null) await actionsRef.current.clearShareAccess(target.ulid)
+      else await actionsRef.current.setShareAccess(target.ulid, access)
+      await loadShares()
+    } catch (cause) {
+      const failure = shareFailureText(cause)
+      setActionError(failure.authRequired ? `Sign in to change access. ${failure.message}` : failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyLink = async (): Promise<void> => {
+    try {
+      await writeClipboardText(`${VIZSHARE_ORIGIN}/share/${encodeURIComponent(target.ulid)}`)
+      setCopied(true)
+      setNotice('Link copied')
+    } catch {
+      setCopied(false)
+      setNotice('Copy is unavailable — select the link and copy it.')
+    }
+  }
+
+  const nameFor = (granteeSubHmac: string): string | undefined =>
+    selected.find((member) => member.subHmac === granteeSubHmac)?.displayName
+    ?? results?.find((member) => member.subHmac === granteeSubHmac)?.displayName
+  const accessView = list?.access ?? null
+
+  const title = step === 'compose' ? `Share “${target.title}”` : step === 'review' ? 'Review share' : 'Share settings'
+  const footer = step === 'compose' ? <>
+    <button type="button" className="button" onClick={onClose}>Cancel</button>
+    <button type="button" className="button button--primary" disabled={selected.length === 0 && !canManage} onClick={() => setStep('review')}>Review</button>
+  </> : step === 'review' ? <>
+    <button type="button" className="button" onClick={() => setStep('compose')}>Back</button>
+    <button
+      type="button"
+      className="button button--primary"
+      disabled={busy || (accessChoice === 'specific' && selected.length === 0)}
+      onClick={() => { void confirm() }}
+    >{busy ? 'Creating…' : 'Create share grant'}</button>
+  </> : <button type="button" className="button button--primary" onClick={onClose}>Close</button>
+
+  return <Modal title={title} onClose={onClose} footer={footer}>
+    {step === 'compose' ? <>
+      <div className="viz-share__source">
+        <span className="viz-share__art" aria-hidden="true"><Share2 size={15} /></span>
+        <span className="viz-share__source-body"><strong>{target.title}</strong><small>local VizShow · owner view</small></span>
+        <span className="viz-share__pill">exact show</span>
+      </div>
+      <p className="viz-share__note">The local VizShow is the source. Sharing creates a registry grant that opens this exact show for the people you name.</p>
+      <div className="viz-share__row">
+        <button type="button" className="button button--compact button--quiet" onClick={() => setStep('manage')}>Manage existing shares</button>
+      </div>
+      <div className="viz-share__search">
+        <Search size={13} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search registered members…"
+          aria-label="Search registered members"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {selected.length > 0 ? <span className="viz-share__count">{selected.length} selected</span> : null}
+      </div>
+      <p className="viz-share__note viz-share__note--muted">Registered VizMaster members only — presence is not required.</p>
+      {searchError ? <p className="page-inline-error" role="alert">{searchError}</p> : null}
+      {searching ? <p className="viz-share__note--muted" role="status">Searching…</p>
+        : results === null ? <p className="viz-share__note--muted">Type a name or handle to find a registered member.</p>
+          : results.length === 0 ? <p className="viz-share__note--muted">No registered members match. Only registered accounts appear here.</p>
+            : <ul className="viz-share__members" aria-label="Registered members">
+              {results.map((member) => {
+                const isSelected = selected.some((entry) => entry.subHmac === member.subHmac)
+                return <li key={member.subHmac}>
+                  <button
+                    type="button"
+                    className={`viz-share__member${isSelected ? ' is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    aria-label={`${isSelected ? 'Remove' : 'Add'} ${member.displayName}`}
+                    onClick={() => toggleMember(member)}
+                  >
+                    <span className="viz-share__check" aria-hidden="true">{isSelected ? <Check size={11} /> : null}</span>
+                    <span className="viz-share__member-body"><strong>{member.displayName}</strong><small>registered member</small></span>
+                    <span className="viz-share__pill">{isSelected ? 'selected' : 'add'}</span>
+                  </button>
+                </li>
+              })}
+            </ul>}
+      {selected.length > 0 ? <div className="viz-share__selected">
+        <p className="viz-share__label">Selected recipients</p>
+        <div className="viz-share__chips">
+          {selected.map((member) => <span key={member.subHmac} className="viz-share__chip">
+            {member.displayName}
+            <button type="button" aria-label={`Remove ${member.displayName}`} onClick={() => toggleMember(member)}><X size={10} /></button>
+          </span>)}
+        </div>
+      </div> : null}
+    </> : step === 'review' ? <>
+      <div className="viz-share__source">
+        <span className="viz-share__art" aria-hidden="true"><Share2 size={15} /></span>
+        <span className="viz-share__source-body"><strong>{target.title}</strong><small>vizshow:{target.ulid}</small></span>
+        <span className="viz-share__pill">exact show</span>
+      </div>
+      <div className="viz-share__group">
+        <div className="viz-share__group-head">
+          <p className="viz-share__label">Sharing with</p>
+          <span>{selected.length} recipient{selected.length === 1 ? '' : 's'}</span>
+        </div>
+        {selected.length === 0
+          ? <p className="viz-share__note--muted">No named recipients — widening access is a link-level grant.</p>
+          : <ul className="viz-share__recipients" aria-label="Selected recipients">
+            {selected.map((member) => <li key={member.subHmac}>
+              <span><strong>{member.displayName}</strong><small>specific grant</small></span>
+            </li>)}
+          </ul>}
+      </div>
+      <div className="viz-share__access" role="radiogroup" aria-label="Access">
+        <p className="viz-share__label">Access</p>
+        <label className={`viz-share__access-row${accessChoice === 'specific' ? ' is-active' : ''}`}>
+          <input type="radio" name={`viz-share-access-${target.ulid}`} value="specific" checked={accessChoice === 'specific'} onChange={() => setAccessChoice('specific')} />
+          <span><strong>Specific people</strong><small>only the listed recipients · unlisted · noindex · not public feed</small></span>
+        </label>
+        {canManage ? <div className="viz-share__admin" data-viz-admin-access="unlocked">
+          <div className="viz-share__admin-head">
+            <span className="viz-share__locked-badge"><Lock size={9} /> SUPER ADMIN ONLY</span>
+            <span className="viz-share__admin-state">server-enforced</span>
+          </div>
+          <label className={`viz-share__access-row${accessChoice === 'member' ? ' is-active' : ''}`}>
+            <input type="radio" name={`viz-share-access-${target.ulid}`} value="member" checked={accessChoice === 'member'} onChange={() => setAccessChoice('member')} />
+            <span><strong>Member-only</strong><small>any registered member with an active session · unlisted · noindex · not public feed</small></span>
+          </label>
+          <label className={`viz-share__access-row${accessChoice === 'public' ? ' is-active' : ''}`}>
+            <input type="radio" name={`viz-share-access-${target.ulid}`} value="public" checked={accessChoice === 'public'} onChange={() => setAccessChoice('public')} />
+            <span><strong>Public</strong><small>anyone with the unlisted link · unlisted · noindex · not public feed</small></span>
+          </label>
+          <p className="viz-share__note--muted">Neither option is a public-feed listing.</p>
+        </div> : <p className="viz-share__note--muted">Member-only and Public access are super-admin only.</p>}
+      </div>
+      <PublicFeedPanel />
+      {actionError ? <p className="page-inline-error" role="alert">{actionError}</p> : null}
+    </> : <>
+      {notice ? <p className="viz-share__success" role="status"><Check size={12} /> {notice}</p> : null}
+      <div className="viz-share__group">
+        <div className="viz-share__group-head">
+          <p className="viz-share__label">Recipients</p>
+          <span>{list?.shares.length ?? 0}</span>
+        </div>
+        {listLoading ? <p className="viz-share__note--muted" role="status">Loading shares…</p>
+          : listError ? <p className="page-inline-error" role="alert">{listError}</p>
+            : list && list.shares.length > 0 ? <ul className="viz-share__recipients" aria-label="Recipient shares">
+              {list.shares.map((grant) => {
+                const name = nameFor(grant.granteeSubHmac)
+                return <li key={grant.granteeSubHmac}>
+                  <span>
+                    <strong>{name ?? `member ${grant.granteeSubHmac.slice(0, 8)}…`}</strong>
+                    <small>specific grant · granted {formatRelative(grant.grantedAt) || 'recently'}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="button button--compact button--quiet"
+                    disabled={busy}
+                    aria-label={`Revoke access for ${name ?? grant.granteeSubHmac}`}
+                    onClick={() => { void revoke(grant.granteeSubHmac) }}
+                  >Revoke</button>
+                </li>
+              })}
+            </ul> : <p className="viz-share__note--muted">No recipient grants yet.</p>}
+      </div>
+      <div className="viz-share__group">
+        <div className="viz-share__group-head">
+          <p className="viz-share__label">Unlisted link</p>
+          <span className="viz-share__pill">unlisted · noindex</span>
+        </div>
+        <p className="viz-share__link">/share/{encodeURIComponent(target.ulid)}</p>
+        <div className="viz-share__row">
+          <button type="button" className="button button--compact" onClick={() => { void copyLink() }}>
+            <Copy size={12} /> {copied ? 'Copied' : 'Copy link'}
+          </button>
+        </div>
+        <p className="viz-share__note--muted">This link is unlisted and noindex. It is not in the public feed. A recipient opens it after signing in.</p>
+      </div>
+      <div className="viz-share__group">
+        <div className="viz-share__group-head"><p className="viz-share__label">Access</p></div>
+        <p className="viz-share__access-summary">
+          {accessView === null
+            ? 'Specific people only'
+            : accessView.access === 'member' ? 'Member-only link · unlisted' : 'Public link · unlisted'}
+        </p>
+        {canManage ? <div className="viz-share__admin" data-viz-admin-access="unlocked">
+          <div className="viz-share__admin-head">
+            <span className="viz-share__locked-badge"><Lock size={9} /> SUPER ADMIN ONLY</span>
+            <span className="viz-share__admin-state">server-enforced</span>
+          </div>
+          <div className="viz-share__row">
+            <button type="button" className="button button--compact" disabled={busy} onClick={() => { void updateAccess('member') }}>Member-only</button>
+            <button type="button" className="button button--compact" disabled={busy} onClick={() => { void updateAccess('public') }}>Public</button>
+            {accessView ? <button type="button" className="button button--compact button--quiet" disabled={busy} onClick={() => { void updateAccess(null) }}>Remove link access</button> : null}
+          </div>
+          <p className="viz-share__note--muted">Widening access keeps the link unlisted; neither option is a public-feed listing.</p>
+        </div> : <p className="viz-share__note--muted">Member-only and Public access are super-admin only.</p>}
+      </div>
+      <PublicFeedPanel />
+      {actionError ? <p className="page-inline-error" role="alert">{actionError}</p> : null}
+    </>}
+  </Modal>
 }
 
 /**
@@ -219,6 +614,8 @@ export function VizShowsIndex({
   onOpenShared,
   shared,
   sharedAuth,
+  shareActions,
+  canManageAccess = false,
   onOpenExternal,
   onSync,
   onCreate,
@@ -233,6 +630,7 @@ export function VizShowsIndex({
   const [query, setQuery] = useState(restored.query)
   const [view, setView] = useState<ShelfView>(readShelfView)
   const [pinned, setPinned] = useState<Set<string>>(readPinned)
+  const [shareTarget, setShareTarget] = useState<{ ulid: string; title: string } | null>(null)
   const [focusKey] = useState(readFocusKey)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const browseScrollRef = useRef(restored.scrollTop)
@@ -457,6 +855,7 @@ export function VizShowsIndex({
               const badge = badgeFor(build)
               const kind = build.intent?.kind ?? eligibleByBuild.get(build.id)?.kind ?? 'unknown'
               const source: VizSource = badge === 'published' ? 'published' : 'local'
+              const link = linkByBuild.get(build.id)
               return <li key={build.id}>
                 <ShelfCard
                   cardKey={build.id}
@@ -469,6 +868,7 @@ export function VizShowsIndex({
                   pinned={pinned.has(build.id)}
                   onOpen={() => openCard(build.id, () => { void onOpen(build.id) })}
                   onTogglePin={() => togglePin(build.id)}
+                  onShare={shareActions && link ? () => setShareTarget({ ulid: link.ulid, title }) : undefined}
                 />
               </li>
             })}
@@ -520,6 +920,27 @@ export function VizShowsIndex({
                     <RefreshCw size={12} className={syncPending ? 'spin' : undefined} /> Sync
                   </button>
                 ) : null}
+                {shareActions && link ? (
+                  <button
+                    type="button"
+                    className="button button--compact button--quiet"
+                    aria-label={`Share ${title}`}
+                    onClick={() => setShareTarget({ ulid: link.ulid, title })}
+                  >
+                    <Share2 size={12} /> Share
+                  </button>
+                ) : null}
+                {shareActions && !link && canSync ? (
+                  <button
+                    type="button"
+                    className="button button--compact button--quiet"
+                    disabled
+                    title="Sync this VizShow to the registry first."
+                    aria-label={`Share ${title} after sync`}
+                  >
+                    <Share2 size={12} /> Share after sync
+                  </button>
+                ) : null}
                 {onOpenExternal ? (
                   <IconButton label={`Open ${title} in the system browser`} onClick={() => { void onOpenExternal?.(build.id) }}>
                     <ExternalLink size={14} />
@@ -529,8 +950,9 @@ export function VizShowsIndex({
             })}
           </ul>
         )
-      ) : tab === 'published' ? (
-        links.length === 0 ? (
+      ) : tab === 'published' ? (<>
+        <PublicFeedPanel />
+        {links.length === 0 ? (
           <EmptyState icon={<Layers size={24} />} title={authRequired ? 'Sign in to share / sync' : 'Nothing synced yet'}>
             {authRequired
               ? 'Sign in to share / sync: the registry needs a session before this desktop can upload builds. Sign in, then press Sync on a build.'
@@ -555,6 +977,7 @@ export function VizShowsIndex({
                   pinned={pinned.has(`ulid:${link.ulid}`)}
                   onOpen={() => openCard(`ulid:${link.ulid}`, () => openPublished(link.ulid, title, local?.id))}
                   onTogglePin={() => togglePin(`ulid:${link.ulid}`)}
+                  onShare={shareActions ? () => setShareTarget({ ulid: link.ulid, title }) : undefined}
                 />
               </li>
             })}
@@ -580,10 +1003,21 @@ export function VizShowsIndex({
                     <small>{link.ulid}</small>
                   </span>
                 </button>
+                {shareActions ? (
+                  <button
+                    type="button"
+                    className="button button--compact button--quiet"
+                    aria-label={`Share ${title}`}
+                    onClick={() => setShareTarget({ ulid: link.ulid, title })}
+                  >
+                    <Share2 size={12} /> Share
+                  </button>
+                ) : null}
               </li>
             })}
           </ul>
-        )
+        )}
+      </>
       ) : (
         sharedAuth === 'signed_out' ? (
           <EmptyState icon={<Layers size={24} />} title="Sign in to see shared VizShows">
@@ -688,6 +1122,7 @@ export function VizShowsIndex({
         <section className="vizshows-section" aria-labelledby="vizshows-manage-title">
           <h2 className="vizshows-section__title" id="vizshows-manage-title">Manage registry</h2>
           <p className="vizshows-section__copy">Sync local builds as registry drafts and open the hosted surfaces.</p>
+          <PublicFeedPanel />
           <dl className="vizshows-status">
             <div className="vizshows-status__row">
               <dt>Last sync</dt>
@@ -750,5 +1185,13 @@ export function VizShowsIndex({
         </section>
       )}
     </div>
+    {shareTarget && shareActions ? (
+      <VizShareDialog
+        target={shareTarget}
+        actions={shareActions}
+        canManageAccess={canManageAccess}
+        onClose={() => setShareTarget(null)}
+      />
+    ) : null}
   </div>
 }

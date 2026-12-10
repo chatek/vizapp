@@ -13,6 +13,14 @@
  * copy (EXIF/XMP/IPTC are removed server-side).
  */
 import { createHash } from 'node:crypto'
+import type {
+  MemberOption,
+  MemberSearchResult,
+  ShareGrantViewEntry,
+  ShareLinkView,
+  ShareListResult,
+} from '../../../src/types/api'
+import { isRecord } from '../validation'
 
 export const VIZSHOW_API_BASE = 'https://vizmaster.app'
 export const POSTER_BYTES_LIMIT = 512 * 1024
@@ -527,6 +535,15 @@ export interface VizShowApi {
    * failure to `error`.
    */
   listSharedWithMe(): Promise<SharedWithMeResult>
+  /** Registered members matching `query`; the token stays in this process. */
+  searchMembers(query: string): Promise<MemberSearchResult>
+  /** One show's active recipient grants, unlisted link and permission fact. */
+  listShares(id: string): Promise<ShareListResult>
+  share(id: string, granteeSubHmac: string): Promise<ShareGrantViewEntry>
+  unshare(id: string, granteeSubHmac: string): Promise<void>
+  getShareAccess(id: string): Promise<ShareLinkView | null>
+  setShareAccess(id: string, access: 'member' | 'public'): Promise<ShareLinkView>
+  clearShareAccess(id: string): Promise<void>
   withdraw(id: string, revision?: number): Promise<{ revision: number }>
   submitViz(
     submission: VizShareSubmission,
@@ -641,6 +658,55 @@ class VizShowApiClient implements VizShowApi {
     }
   }
 
+  async searchMembers(query: string): Promise<MemberSearchResult> {
+    const result = await this.request(`/api/v1/members?q=${encodeURIComponent(query)}`)
+    return membersFrom(result.body)
+  }
+
+  async listShares(id: string): Promise<ShareListResult> {
+    const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/shares`)
+    return sharesFrom(result.body)
+  }
+
+  async share(id: string, granteeSubHmac: string): Promise<ShareGrantViewEntry> {
+    const result = await this.request(
+      `/api/vizshows/${encodeURIComponent(id)}/shares/${encodeURIComponent(granteeSubHmac)}`,
+      { method: 'PUT' },
+    )
+    return shareGrantFrom(result.body)
+  }
+
+  async unshare(id: string, granteeSubHmac: string): Promise<void> {
+    await this.request(
+      `/api/vizshows/${encodeURIComponent(id)}/shares/${encodeURIComponent(granteeSubHmac)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  async getShareAccess(id: string): Promise<ShareLinkView | null> {
+    const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/share-access`)
+    if (!isRecord(result.body) || !('share' in result.body)) {
+      throw new VizShowApiError(502, 'invalid_response', 'The registry did not return share access')
+    }
+    if (result.body.share === null) return null
+    const view = normalizeLink(result.body.share)
+    if (view === null) throw new VizShowApiError(502, 'invalid_response', 'The registry returned an invalid share link')
+    return view
+  }
+
+  async setShareAccess(id: string, access: 'member' | 'public'): Promise<ShareLinkView> {
+    const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/share-access`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ access }),
+    })
+    return shareLinkFromEnvelope(result.body)
+  }
+
+  async clearShareAccess(id: string): Promise<void> {
+    await this.request(`/api/vizshows/${encodeURIComponent(id)}/share-access`, { method: 'DELETE' })
+  }
+
   async withdraw(id: string, revision?: number): Promise<{ revision: number }> {
     let expected = revision
     if (expected === undefined) {
@@ -734,6 +800,69 @@ class VizShowApiClient implements VizShowApi {
     }
     if (!response.ok) throw apiError(response.status, body)
     return { status: response.status, headers: response.headers, body }
+  }
+}
+
+const SUB_HMAC = /^[a-f0-9]{64}$/
+
+function normalizeGrant(value: unknown): ShareGrantViewEntry | null {
+  if (!isRecord(value)) return null
+  const { granteeSubHmac, grantedAt } = value
+  if (typeof granteeSubHmac !== 'string' || !SUB_HMAC.test(granteeSubHmac)) return null
+  if (typeof grantedAt !== 'string' || grantedAt.length === 0) return null
+  return { access: 'recipient', granteeSubHmac, grantedAt }
+}
+
+function normalizeLink(value: unknown): ShareLinkView | null {
+  if (!isRecord(value)) return null
+  const { showId, access, createdAt, unlisted } = value
+  if (typeof showId !== 'string' || showId.length === 0) return null
+  if (access !== 'member' && access !== 'public') return null
+  if (typeof createdAt !== 'string' || createdAt.length === 0) return null
+  if (unlisted !== true) return null
+  return { showId, access, createdAt, unlisted: true }
+}
+
+function shareGrantFrom(body: unknown): ShareGrantViewEntry {
+  const grant = normalizeGrant(isRecord(body) && 'share' in body ? body.share : body)
+  if (grant === null) throw new VizShowApiError(502, 'invalid_response', 'The registry did not return the grant')
+  return grant
+}
+
+function shareLinkFromEnvelope(body: unknown): ShareLinkView {
+  const view = normalizeLink(isRecord(body) && 'share' in body ? body.share : body)
+  if (view === null) throw new VizShowApiError(502, 'invalid_response', 'The registry did not return the share link')
+  return view
+}
+
+function membersFrom(body: unknown): MemberSearchResult {
+  if (!isRecord(body) || !Array.isArray(body.members)) {
+    throw new VizShowApiError(502, 'invalid_response', 'The registry did not return the member directory')
+  }
+  const members: MemberOption[] = []
+  for (const entry of body.members) {
+    if (!isRecord(entry)) continue
+    const { subHmac, displayName } = entry
+    if (typeof subHmac !== 'string' || !SUB_HMAC.test(subHmac)) continue
+    if (typeof displayName !== 'string' || displayName.trim().length === 0) continue
+    members.push({ subHmac, displayName: displayName.trim() })
+  }
+  return { members, canManageAccess: body.canManageAccess === true }
+}
+
+function sharesFrom(body: unknown): ShareListResult {
+  if (!isRecord(body) || !Array.isArray(body.shares)) {
+    throw new VizShowApiError(502, 'invalid_response', 'The registry did not return the share list')
+  }
+  const shares: ShareGrantViewEntry[] = []
+  for (const entry of body.shares) {
+    const grant = normalizeGrant(entry)
+    if (grant !== null) shares.push(grant)
+  }
+  return {
+    shares,
+    access: body.access === null || body.access === undefined ? null : normalizeLink(body.access),
+    canManageAccess: body.canManageAccess === true,
   }
 }
 

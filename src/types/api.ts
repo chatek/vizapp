@@ -137,6 +137,44 @@ export interface RegistryEligibleBuild {
 /** One VizShow another member shared with this account (registry display projection). */
 export type SharedVizShow = SharedWithMeShow
 
+/** One registered member the signed-in owner may name as a recipient. */
+export interface MemberOption {
+  /** The member's keyed pseudonym: the same digest a share grant stores. */
+  subHmac: string
+  displayName: string
+}
+
+/** One active recipient grant on a show (the registry's ShareGrantView). */
+export interface ShareGrantViewEntry {
+  access: 'recipient'
+  granteeSubHmac: string
+  grantedAt: string
+}
+
+/**
+ * An unlisted member/public share as its author sees it. There is no feed row
+ * to list it in; the share is reachable only through this link metadata.
+ */
+export interface ShareLinkView {
+  showId: string
+  access: 'member' | 'public'
+  createdAt: string
+  unlisted: true
+}
+
+/** The member directory result, with the caller's share-management permission. */
+export interface MemberSearchResult {
+  members: MemberOption[]
+  canManageAccess: boolean
+}
+
+/** A show's active recipient grants plus its optional unlisted link. */
+export interface ShareListResult {
+  shares: ShareGrantViewEntry[]
+  access: ShareLinkView | null
+  canManageAccess: boolean
+}
+
 export interface RegistryState {
   links: RegistryLink[]
   eligible: RegistryEligibleBuild[]
@@ -148,6 +186,12 @@ export interface RegistryState {
   shared?: SharedVizShow[]
   /** Sign-in state behind the shared list: ok, signed out, or snapshot fetch error. */
   sharedAuth?: 'ok' | 'signed_out' | 'error'
+  /**
+   * What the member directory last reported for this account: whether it may
+   * create member/public (super-admin) shares. Absent until a member search or
+   * show-share listing has answered.
+   */
+  canManageAccess?: boolean
 }
 
 export interface RegistrySyncResult {
@@ -1193,6 +1237,18 @@ export interface PrimeWorkApi {
   registry?: {
     state(): Promise<RegistryState>
     sync(): Promise<RegistrySyncResult>
+    /** Registered members matching `query`, plus whether this account may manage member/public access. */
+    searchMembers(query: string): Promise<MemberSearchResult>
+    /** Grant `granteeSubHmac` access to one owned show (idempotent server-side). */
+    share(showId: string, granteeSubHmac: string): Promise<ShareGrantViewEntry>
+    /** Revoke a recipient grant; an absent or already-revoked grant succeeds. */
+    unshare(showId: string, granteeSubHmac: string): Promise<void>
+    /** The show's active recipient grants, its optional unlisted link, and the permission fact. */
+    shares(showId: string): Promise<ShareListResult>
+    /** Set the unlisted member/public channel (super admin only). */
+    setShareAccess(showId: string, access: 'member' | 'public'): Promise<ShareLinkView>
+    /** Remove the unlisted member/public channel (super admin only). */
+    clearShareAccess(showId: string): Promise<void>
   }
 
   app: { getMeta(): Promise<AppMeta>; refreshHarnesses(): Promise<{ meta: AppMeta; settings: AppSettings }>; openExternal(url: string): Promise<boolean>; revealPath(path: string): Promise<boolean>; popupMenu(menu: ApplicationMenuName, x: number, y: number): Promise<boolean>; setTitleBarTheme(theme: TitleBarTheme): Promise<boolean>; onOpenSettings(callback: () => void): () => void; onVizFocusEscape(callback: () => void): () => void }

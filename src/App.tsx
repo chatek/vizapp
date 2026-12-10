@@ -6,7 +6,7 @@ import { TitleToolbar } from '@/components/TitleToolbar'
 import type { ProjectScriptKind } from '@/components/ProjectRunControl'
 import { Composer } from '@/components/Composer'
 import { VizshowChip } from '@/components/VizshowChip'
-import { requestVizShowsBrowse } from '@/components/VizShowsIndex'
+import { requestVizShowsBrowse, type VizShowShareActions } from '@/components/VizShowsIndex'
 import type { TerminalDrawerHandle } from '@/components/TerminalDrawer'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { NoHarnessPrompt } from '@/components/NoHarnessPrompt'
@@ -668,6 +668,26 @@ export default function App() {
     if (!api) return Promise.resolve()
     return api.state().then(setRegistryState).catch(() => undefined)
   }, [])
+  // Sharing is a separate optional capability on the same preload: a build
+  // without the bridge renders local-only and never offers a fake share.
+  const vizShareActions = useMemo<VizShowShareActions | null>(() => {
+    const api = typeof window === 'undefined' ? undefined : window.prime?.registry
+    if (!api
+      || typeof api.searchMembers !== 'function'
+      || typeof api.share !== 'function'
+      || typeof api.unshare !== 'function'
+      || typeof api.shares !== 'function'
+      || typeof api.setShareAccess !== 'function'
+      || typeof api.clearShareAccess !== 'function') return null
+    return {
+      searchMembers: (query) => api.searchMembers(query),
+      share: (showId, grantee) => api.share(showId, grantee),
+      unshare: (showId, grantee) => api.unshare(showId, grantee),
+      shares: (showId) => api.shares(showId),
+      setShareAccess: (showId, access) => api.setShareAccess(showId, access),
+      clearShareAccess: (showId) => api.clearShareAccess(showId),
+    }
+  }, [])
   const syncRegistry = useCallback(async () => {
     const api = window.prime?.registry
     if (!api || registrySyncPending) return
@@ -1093,6 +1113,10 @@ export default function App() {
     builds: vizshowBuilds,
     registry: registryState,
     syncPending: registrySyncPending,
+    shared: registryState?.shared,
+    sharedAuth: registryState?.sharedAuth,
+    shareActions: vizShareActions,
+    canManageAccess: registryState?.canManageAccess === true,
     onOpen: openVizshowBuild,
     onOpenPublished: openVizshowPublished,
     onOpenShared: openVizshowShared,
@@ -1102,7 +1126,7 @@ export default function App() {
     onOpenWeb: openWebHome,
     onOpenLocalApp: openVizShowHub,
     onOpenHosted: openHostedGallery,
-  }), [vizshowBuilds, registryState, registrySyncPending, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
+  }), [vizshowBuilds, registryState, registrySyncPending, vizShareActions, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
   // Fetch links/eligibility when the shelf tab opens and whenever the build list gains or loses a row.
   useEffect(() => {
     if (settingsState.inspectorTab !== 'vizshows') return

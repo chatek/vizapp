@@ -274,6 +274,110 @@ describe('draft copy bounds', () => {
   })
 })
 
+describe('shared-with-me authentication mapping', () => {
+  it('distinguishes a signed-out broker envelope from a fetch error', async () => {
+    const builds = tempDir()
+    const registry = tempDir()
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+
+    const signedOut = broker(() => jsonResponse(200, { ok: false, reason: 'signed_out' }))
+    const signedOutState = await service({ builds, registry, capPath, fetchImpl: signedOut.fetchImpl }).state()
+    expect(signedOutState).toMatchObject({ sharedAuth: 'signed_out' })
+    expect(signedOut.calls[0]?.url).toBe('http://127.0.0.1:4567/v1/shared-with-me')
+
+    const failed = broker(() => jsonResponse(200, { ok: false, reason: 'error' }))
+    const failedState = await service({ builds, registry, capPath, fetchImpl: failed.fetchImpl }).state()
+    expect(failedState).toMatchObject({ sharedAuth: 'error' })
+
+    const unreachable = broker(() => { throw new Error('connect ECONNREFUSED') })
+    const unreachableState = await service({ builds, registry, capPath, fetchImpl: unreachable.fetchImpl }).state()
+    expect(unreachableState).toMatchObject({ sharedAuth: 'error' })
+  })
+
+  it('keeps a successful snapshot and reports the shared rows', async () => {
+    const builds = tempDir()
+    const registry = tempDir()
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+    const shows = [{ id: 'show-1', title: 'Shared shape', grantedAt: '2026-12-01T00:00:00.000Z' }]
+    const stub = broker(() => jsonResponse(200, { shows }))
+
+    const state = await service({ builds, registry, capPath, fetchImpl: stub.fetchImpl }).state()
+
+    expect(state).toMatchObject({ sharedAuth: 'ok', shared: shows })
+    expect(new Headers(stub.calls[0]?.init.headers).get('x-vizshare-cap')).toBe('cap-raw')
+  })
+})
+
+describe('share bridge methods', () => {
+  const grantee = 'b'.repeat(64)
+  const grant = { access: 'recipient' as const, granteeSubHmac: grantee, grantedAt: '2026-12-01T00:00:00.000Z' }
+  const link = { showId: 'show-1', access: 'public' as const, createdAt: '2026-12-01T00:00:00.000Z', unlisted: true as const }
+
+  function shareSync(handler: (call: BrokerCall) => Response | Promise<Response>) {
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+    const stub = broker(handler)
+    const sync = service({ builds: tempDir(), registry: tempDir(), capPath, fetchImpl: stub.fetchImpl })
+    return { stub, sync }
+  }
+
+  it('searches members and caches the permission fact in state()', async () => {
+    const { stub, sync } = shareSync(() => jsonResponse(200, {
+      members: [{ subHmac: grantee, displayName: 'Bea' }],
+      canManageAccess: true,
+    }))
+
+    const result = await sync.searchMembers(' bea ')
+
+    expect(result).toEqual({ members: [{ subHmac: grantee, displayName: 'Bea' }], canManageAccess: true })
+    expect(stub.calls[0]?.url).toBe('http://127.0.0.1:4567/v1/members?q=bea')
+    expect(new Headers(stub.calls[0]?.init.headers).get('x-vizshare-cap')).toBe('cap-raw')
+    expect(await sync.state()).toMatchObject({ canManageAccess: true })
+  })
+
+  it('grants, lists and revokes through the broker paths', async () => {
+    const { stub, sync } = shareSync((call) => {
+      if (call.init.method === 'PUT') return jsonResponse(200, { share: grant })
+      if (call.init.method === 'DELETE') return jsonResponse(204)
+      return jsonResponse(200, { shares: [grant], access: null, canManageAccess: false })
+    })
+
+    expect(await sync.share('show-1', grantee)).toEqual(grant)
+    expect(await sync.shares('show-1')).toEqual({ shares: [grant], access: null, canManageAccess: false })
+    await sync.unshare('show-1', grantee)
+
+    expect(stub.calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+      `PUT http://127.0.0.1:4567/v1/shows/show-1/shares/${grantee}`,
+      'GET http://127.0.0.1:4567/v1/shows/show-1/shares',
+      `DELETE http://127.0.0.1:4567/v1/shows/show-1/shares/${grantee}`,
+    ])
+  })
+
+  it('sets and clears the unlisted access channel', async () => {
+    const { stub, sync } = shareSync((call) => call.init.method === 'PUT'
+      ? jsonResponse(200, { share: link })
+      : jsonResponse(204))
+
+    expect(await sync.setShareAccess('show-1', 'public')).toEqual(link)
+    await sync.clearShareAccess('show-1')
+
+    expect(stub.calls[0]?.url).toBe('http://127.0.0.1:4567/v1/shows/show-1/share-access')
+    expect(JSON.parse(String(stub.calls[0]?.init.body))).toEqual({ access: 'public' })
+    expect(stub.calls[1]?.init.method).toBe('DELETE')
+  })
+
+  it('surfaces a signed-out broker failure as a typed 401', async () => {
+    const { sync } = shareSync(() => jsonResponse(401, { error: 'reauth_required', message: 'Sign in again' }))
+
+    await expect(sync.share('show-1', grantee)).rejects.toMatchObject({
+      status: 401,
+      code: 'reauth_required',
+    })
+  })
+})
+
 describe('eligibility', () => {
   it('ignores unfinished builds, missing intents, and non-render kinds', async () => {
     const builds = tempDir()
