@@ -362,6 +362,7 @@ export class VizshowService {
   #port: number | null = null
   #preferredPort: number
   #watcher: FSWatcher | null = null
+  #watcherTarget: string | null = null
   #latest: VizshowBuild | null = null
   #builds: VizshowBuild[] = []
   #signature = '[]'
@@ -428,16 +429,33 @@ export class VizshowService {
   }
 
   /**
-   * Establishes the parent watch. The parent may not exist at startup (the payload creates
-   * it), so every later scan/`urlFor` retries instead of degrading to a cold rescan forever.
+   * Watches the build ROOT (recursive) once it exists: build lifecycle events happen one
+   * level BELOW the root (`<root>/<id>/…`), which a parent-directory watch never reports —
+   * measured: deleting `<root>/<id>` left a stale hub listing on macOS. The parent is only
+   * the fallback while the root does not exist yet (the payload creates it), and every scan
+   * upgrades that fallback to the root watch.
    */
   #ensureWatching(): void {
-    if (this.#stopped || this.#watcher) return
-    const parent = resolve(this.root, '..')
+    if (this.#stopped) return
+    const target = existsSync(this.root) ? this.root : resolve(this.root, '..')
+    if (this.#watcher && this.#watcherTarget === target) return
+    if (this.#watcher) {
+      this.#watcher.close()
+      this.#watcher = null
+      this.#watcherTarget = null
+    }
     try {
-      this.#watcher = watch(parent, { persistent: false }, () => { this.#scheduleScan() })
+      // `recursive` is native on macOS/Windows; Linux inotify cannot recurse, so retry
+      // flat — direct `<root>/<id>` create/delete events are exactly the lifecycle we need.
+      try {
+        this.#watcher = watch(target, { persistent: false, recursive: true }, () => { this.#scheduleScan() })
+      } catch {
+        this.#watcher = watch(target, { persistent: false }, () => { this.#scheduleScan() })
+      }
+      this.#watcherTarget = target
     } catch {
       this.#watcher = null
+      this.#watcherTarget = null
     }
   }
 
@@ -566,8 +584,8 @@ export class VizshowService {
     this.#builds = sorted
     this.#latest = sorted[0] ?? null
     if (changed) this.#emit()
-    // The parent may have appeared since startup; retry the watch here so later builds
-    // are not left to cold rescans.
+    // Upgrade the parent fallback to the root watch here, so later builds are not left
+    // to cold rescans.
     this.#ensureWatching()
   }
 
