@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const electron = vi.hoisted(() => ({
@@ -89,6 +92,30 @@ describe('OMP explicit-only extension startup', () => {
       '/app/extensions/vclaw-agent.js',
       '/app/extensions/viz-fintech.js',
     ])
+  })
+
+  it('injects the active project .omp root only when the project carries tools', () => {
+    const project = mkdtempSync(join(tmpdir(), 'omp-project-tools-'))
+    const bare = mkdtempSync(join(tmpdir(), 'omp-project-bare-'))
+    try {
+      mkdirSync(join(project, '.omp', 'tools'), { recursive: true })
+      writeFileSync(join(project, '.omp', 'tools', 'build-vizshow.ts'), 'export default () => []\n')
+      const args = OMP_RPC_ADAPTER.buildStartArgs({ cwd: project, environment: runtimeEnvironment() })
+      expect(args.slice(0, 2)).toEqual(['--mode', 'rpc'])
+      expect(injectedExtensions(args)).toEqual([
+        '/app/extensions/omp-work-schedules.ts',
+        '/app/extensions/omp-work-browser.ts',
+        '/app/extensions/omp-work-ask-user.ts',
+        '/app/extensions/vclaw-agent.js',
+        '/app/extensions/viz-fintech.js',
+        join(project, '.omp'),
+      ])
+      const bareArgs = OMP_RPC_ADAPTER.buildStartArgs({ cwd: bare, environment: runtimeEnvironment() })
+      expect(injectedExtensions(bareArgs)).not.toContain(join(bare, '.omp'))
+    } finally {
+      rmSync(project, { recursive: true, force: true })
+      rmSync(bare, { recursive: true, force: true })
+    }
   })
 
   it('leaves the prime start args unchanged', () => {

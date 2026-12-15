@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { HarnessId, PrimeContextUsage, SessionActionSnapshot, SessionUsage, SessionUsageTokens } from '../../../src/types/api'
 import { MAX_PREVIEW_LENGTH, MAX_QUEUED_ACTIONS } from '../../../src/lib/session-actions'
 import { extensionInjections } from '../extension-manifest'
@@ -176,6 +178,17 @@ export const OMP_RPC_ADAPTER: HarnessRpcAdapter = {
     for (const injection of extensionInjections('omp')) {
       const extensionPath = input.environment[injection.environmentVariable]
       if (extensionPath && !unsafeArgValue(extensionPath)) args.push('--extension', extensionPath)
+    }
+    // Project custom tools: an explicit-only session (--no-extensions) still
+    // discovers the `tools/` sibling of explicitly named extension roots. The
+    // active project's `.omp` holds the seeded tool shims (buildVizShow, the
+    // render* generators, shareVizShowDraft, viz_slidev_build), so expose it
+    // as an explicit root when it has tools — the same project tool surface a
+    // normal omp session in that folder gets, without re-enabling host extension
+    // discovery.
+    const projectOmpRoot = join(input.cwd, '.omp')
+    if (existsSync(join(projectOmpRoot, 'tools'))) {
+      args.push('--extension', projectOmpRoot)
     }
     return args
   },
