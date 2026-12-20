@@ -1,7 +1,10 @@
+import { tmpdir } from 'node:os'
 import { HARNESS_IDS, type AppSettings, type HarnessId, type HarnessStatus } from '../../src/types/api'
+import { OMP_RPC_ADAPTER, PI_RPC_ADAPTER, PRIME_RPC_ADAPTER, type HarnessRpcAdapter, type HarnessStartArgsInput } from './agent-rpc/harness-adapter'
 import { HARNESSES, type HarnessDescriptor } from './harness'
 import { hasControlCharacter, lastNonEmptyLine, sanitizedDetail } from './lib/process-detail'
 import { findHarnessExecutable, processFailureReason, runProcess, type ExecutableCandidateFailure } from './process-utils'
+import { probeRpcProtocol, type RpcProtocolProbeResult } from './rpc-protocol-probe'
 import type { JsonStateStore } from './store'
 
 type RuntimePaths = Record<HarnessId, string>
@@ -24,6 +27,45 @@ type ExecutableProbe = (executable: string) => Promise<HarnessProbe>
 export interface HarnessDiscoveryOptions {
   findExecutable?: ExecutableFinder
   probeExecutable?: ExecutableProbe
+  /**
+   * Boot-time RPC protocol gate. When provided, harnesses whose adapter
+   * negotiates a protocol version get one extra probe after `--version`
+   * succeeds; a failed negotiation becomes a `problem` on the harness status
+   * instead of a cryptic mid-session RPC error. Absent (tests, or before
+   * wiring) the gate is fully inert.
+   */
+  probeProtocol?: (executable: string, harness: HarnessId) => Promise<RpcProtocolProbeResult>
+}
+
+/**
+ * Harness id → RPC adapter. Discovery deliberately knows nothing about RPC
+ * beyond this gate, so instead of threading adapters in from the session
+ * layer we keep ONE map here: the three exported adapters are the same
+ * singletons the RPC manager instantiates with, keyed by their adapter `id`
+ * (which must equal the harness id).
+ */
+const HARNESS_RPC_ADAPTERS: Record<HarnessId, HarnessRpcAdapter> = {
+  prime: PRIME_RPC_ADAPTER,
+  omp: OMP_RPC_ADAPTER,
+  pi: PI_RPC_ADAPTER,
+}
+
+/**
+ * Default boot-time protocol probe. Adapters without `negotiateProtocolVersion`
+ * (Pi) never negotiated anything mid-session either, so they are reported
+ * `{ ok: true, protocolVersion: 0 }` WITHOUT spawning a child — the gate only
+ * guards harnesses whose runtime would fail protocol negotiation.
+ */
+export function makeDefaultProtocolProbe(): (executable: string, harness: HarnessId) => Promise<RpcProtocolProbeResult> {
+  return async (executable, harness) => {
+    const adapter = HARNESS_RPC_ADAPTERS[harness]
+    if (adapter.negotiateProtocolVersion === undefined) return { ok: true, protocolVersion: 0 }
+    // The probe only exercises protocol negotiation, so the start input stays
+    // minimal: an unrelated cwd (never the user's home, which could carry a
+    // `.omp` with tools and change OMP's argv) and an empty environment.
+    const startInput: HarnessStartArgsInput = { cwd: tmpdir(), environment: {} }
+    return probeRpcProtocol(executable, { adapter, startInput })
+  }
 }
 
 function processDetail(stdout: string, stderr: string): string {
@@ -112,6 +154,7 @@ export class HarnessDiscoveryService {
   private refreshRevision = 0
   private readonly findExecutable: ExecutableFinder
   private readonly probeExecutable: ExecutableProbe
+  private readonly probeProtocol: HarnessDiscoveryOptions['probeProtocol']
 
   constructor(
     private readonly runtimePaths: () => RuntimePaths,
@@ -119,6 +162,7 @@ export class HarnessDiscoveryService {
   ) {
     this.findExecutable = options.findExecutable ?? findHarnessExecutable
     this.probeExecutable = options.probeExecutable ?? probeHarnessExecutable
+    this.probeProtocol = options.probeProtocol
   }
 
   executable(harness: HarnessId): string | null {
@@ -161,9 +205,21 @@ export class HarnessDiscoveryService {
         return problem ? { path: null, version: null, problem } : { path: null, version: null }
       }
       const result = probes.get(path) ?? await this.probeExecutable(path)
-      return result.runnable
-        ? { path, version: result.version }
-        : { path: null, version: null, problem: { path, reason: result.failure ? probeFailureDetail(result.failure) : 'could not run' } }
+      if (result.runnable) {
+        const protocol = this.probeProtocol && HARNESS_RPC_ADAPTERS[harness].negotiateProtocolVersion !== undefined
+          ? await this.probeProtocol(path, harness)
+          : undefined
+        if (protocol && !protocol.ok) {
+          const adapter = HARNESS_RPC_ADAPTERS[harness]
+          // Mirror the runtime's negotiation-failure wording, but surface it as
+          // a boot-time problem so the harness-status UI fails loud instead of
+          // a mid-session "OMP does not support RPC protocol v2" error.
+          const reason = `RPC protocol v${adapter.negotiateProtocolVersion} negotiation failed: ${protocol.reason} (update the ${adapter.agentName} CLI and try again).`
+          return { path: null, version: result.version, problem: { path, reason } }
+        }
+        return { path, version: result.version }
+      }
+      return { path: null, version: null, problem: { path, reason: result.failure ? probeFailureDetail(result.failure) : 'could not run' } }
     }))
     const next = emptyStatuses()
     for (const [index, harness] of HARNESS_IDS.entries()) {

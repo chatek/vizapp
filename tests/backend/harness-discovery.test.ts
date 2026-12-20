@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HarnessDiscoveryService, detectedHarnesses, probeHarnessExecutable, reconcileActiveHarness, type HarnessProbeFailure } from '../../electron/main/harness-discovery'
+import { HarnessDiscoveryService, detectedHarnesses, probeHarnessExecutable, reconcileActiveHarness, type HarnessDiscoveryOptions, type HarnessProbeFailure } from '../../electron/main/harness-discovery'
 import { defaultSettings, type DesktopState } from '../../electron/main/store'
 import { HARNESSES, type HarnessDescriptor } from '../../electron/main/harness'
 import { findHarnessExecutable } from '../../electron/main/process-utils'
@@ -200,6 +200,89 @@ describe('HarnessDiscoveryService', () => {
 
     await expect(discovery.refresh()).resolves.toMatchObject({
       pi: { path: null, version: null, problem: { path: '/configured/pi', reason: 'path does not exist' } },
+    })
+  })
+
+  describe('probeProtocol gate', () => {
+    const okProbe: NonNullable<HarnessDiscoveryOptions['probeProtocol']> = vi.fn(async () => ({ ok: true as const, protocolVersion: 2 }))
+
+    it('keeps the status shape when the injected probe succeeds', async () => {
+      const discovery = new HarnessDiscoveryService(
+        () => ({ omp: '/live/omp', prime: '', pi: '' }),
+        {
+          findExecutable: async (descriptor, _configured, accept) => descriptor.id === 'omp' && accept && await accept('/live/omp') ? '/live/omp' : null,
+          probeExecutable: async () => ({ runnable: true, version: '3.1.0' }),
+          probeProtocol: okProbe,
+        },
+      )
+
+      await expect(discovery.refresh()).resolves.toEqual({
+        omp: { path: '/live/omp', version: '3.1.0' },
+        prime: { path: null, version: null },
+        pi: { path: null, version: null },
+      })
+      expect(okProbe).toHaveBeenCalledWith('/live/omp', 'omp')
+    })
+
+    it('marks the harness with a problem when negotiation fails', async () => {
+      const discovery = new HarnessDiscoveryService(
+        () => ({ omp: '/live/omp', prime: '', pi: '' }),
+        {
+          findExecutable: async (descriptor, _configured, accept) => descriptor.id === 'omp' && accept && await accept('/live/omp') ? '/live/omp' : null,
+          probeExecutable: async () => ({ runnable: true, version: '1.2.3' }),
+          probeProtocol: async () => ({ ok: false, reason: 'Unsupported protocol version' }),
+        },
+      )
+
+      await expect(discovery.refresh()).resolves.toEqual({
+        omp: {
+          path: null,
+          version: '1.2.3',
+          problem: {
+            path: '/live/omp',
+            reason: expect.stringContaining('RPC protocol v2'),
+          },
+        },
+        prime: { path: null, version: null },
+        pi: { path: null, version: null },
+      })
+      const reason = (await discovery.snapshot()).omp.problem?.reason ?? ''
+      expect(reason).toContain('Unsupported protocol version')
+      expect(reason).toContain('update')
+    })
+
+    it('does not invoke the probe for an adapter without protocol negotiation', async () => {
+      // Fresh typed mock: wrapping the shared okProbe would inherit its call history.
+      const probeProtocol = vi.fn<NonNullable<HarnessDiscoveryOptions['probeProtocol']>>(async () => ({ ok: true as const, protocolVersion: 2 }))
+      const discovery = new HarnessDiscoveryService(
+        () => ({ omp: '', prime: '', pi: '/live/pi' }),
+        {
+          findExecutable: async (descriptor, _configured, accept) => descriptor.id === 'pi' && accept && await accept('/live/pi') ? '/live/pi' : null,
+          probeExecutable: async () => ({ runnable: true, version: '9.9.9' }),
+          probeProtocol,
+        },
+      )
+
+      await expect(discovery.refresh()).resolves.toMatchObject({
+        pi: { path: '/live/pi', version: '9.9.9' },
+      })
+      expect(probeProtocol).not.toHaveBeenCalled()
+    })
+
+    it('leaves behavior unchanged when no probeProtocol is provided', async () => {
+      const discovery = new HarnessDiscoveryService(
+        () => ({ omp: '/live/omp', prime: '', pi: '' }),
+        {
+          findExecutable: async (descriptor, _configured, accept) => descriptor.id === 'omp' && accept && await accept('/live/omp') ? '/live/omp' : null,
+          probeExecutable: async () => ({ runnable: true, version: '3.1.0' }),
+        },
+      )
+
+      await expect(discovery.refresh()).resolves.toEqual({
+        omp: { path: '/live/omp', version: '3.1.0' },
+        prime: { path: null, version: null },
+        pi: { path: null, version: null },
+      })
     })
   })
 

@@ -31,7 +31,7 @@ import { CuaDriverService } from './cua-driver'
 import { GitService } from './git'
 import { CheckoutService } from './checkouts'
 import { isTrustedRendererUrl, registerIpc, type IpcRegistration } from './ipc'
-import { HarnessDiscoveryService, reconcileActiveHarness } from './harness-discovery'
+import { HarnessDiscoveryService, makeDefaultProtocolProbe, reconcileActiveHarness } from './harness-discovery'
 import { offeredHarnesses } from './harness-offering'
 import { ompStateDirectory, setOmpStateDirectory } from './harness'
 import { setOsSandboxEnabled, shouldEnableOsSandbox } from './os-sandbox'
@@ -896,7 +896,7 @@ async function bootstrap(): Promise<void> {
     onQuit: () => app.quit(),
     startInBackground,
   })
-  const discovery = new HarnessDiscoveryService(() => stateStore.getSettings().runtimePaths)
+  const discovery = new HarnessDiscoveryService(() => stateStore.getSettings().runtimePaths, { probeProtocol: makeDefaultProtocolProbe() })
   // Discovery says what is installed; the product says what it offers. Nulling the rest here is
   // what makes an OMP-only product show one harness without touching the selector.
   const initialHarnesses = offeredHarnesses(await discovery.refresh(), productProfile.harnesses)
