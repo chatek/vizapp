@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -74,7 +74,7 @@ describe('build watch', () => {
     const service = new VizshowService({ root })
     service.start()
     try {
-      expect(service.snapshot()).toEqual({ latest: expect.objectContaining({ id: 'b-newer' }), builds: expect.arrayContaining([expect.objectContaining({ id: 'a-older' }), expect.objectContaining({ id: 'b-newer' })]), port: null, baseUrl: null })
+      expect(service.snapshot()).toEqual({ latest: expect.objectContaining({ id: 'b-newer' }), builds: expect.arrayContaining([expect.objectContaining({ id: 'a-older' }), expect.objectContaining({ id: 'b-newer' })]), trash: [], port: null, baseUrl: null })
       expect(service.builds.map((build) => build.id).sort()).toEqual(['a-older', 'b-newer'])
     } finally { void service.stop() }
   })
@@ -468,5 +468,146 @@ describe('local shell', () => {
     } finally {
       await service.stop()
     }
+  })
+})
+
+describe('soft delete', () => {
+  it('hides a build from builds/latest and lists it in trash with deletedAt', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done', prompt: 'First', createdAt: '2026-11-07T00:00:00Z' })
+    writeBuild(root, 'show-2', { id: 'show-2', status: 'done', createdAt: '2026-11-07T01:00:00Z' })
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      service.softDelete('show-1')
+      const snapshot = service.snapshot()
+      expect(snapshot.builds.map((build) => build.id)).toEqual(['show-2'])
+      expect(snapshot.latest?.id).toBe('show-2')
+      expect(snapshot.trash.map((build) => build.id)).toEqual(['show-1'])
+      expect(snapshot.trash[0]?.deletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+      expect(snapshot.trash[0]).toMatchObject({ id: 'show-1', status: 'done', prompt: 'First' })
+      // The marker on disk is the pinned registry shape: pretty JSON with the id and delete time.
+      const markerText = readFileSync(join(root, '.trash', 'show-1.json'), 'utf8')
+      expect(markerText.endsWith('\n')).toBe(true)
+      expect(JSON.parse(markerText)).toEqual({ id: 'show-1', deletedAt: snapshot.trash[0]?.deletedAt })
+      // Deleting an already-marked build is a no-op, not an error.
+      service.softDelete('show-1')
+      expect(service.snapshot().trash.map((build) => build.id)).toEqual(['show-1'])
+    } finally { void service.stop() }
+  })
+
+  it('restore returns a trashed build to the listing', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done', createdAt: '2026-11-07T00:00:00Z' })
+    writeBuild(root, 'show-2', { id: 'show-2', status: 'done', createdAt: '2026-11-07T01:00:00Z' })
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      service.softDelete('show-1')
+      service.restore('show-1')
+      const snapshot = service.snapshot()
+      expect(snapshot.builds.map((build) => build.id)).toEqual(['show-2', 'show-1'])
+      expect(snapshot.latest?.id).toBe('show-2')
+      expect(snapshot.trash).toEqual([])
+      expect(existsSync(join(root, '.trash', 'show-1.json'))).toBe(false)
+      expect(existsSync(join(root, 'show-1'))).toBe(true)
+      // Restoring a live build with no marker is not an error; nothing changes.
+      service.restore('show-1')
+      expect(service.builds.map((build) => build.id)).toEqual(['show-2', 'show-1'])
+    } finally { void service.stop() }
+  })
+
+  it('purge removes the directory and the marker', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      service.softDelete('show-1')
+      service.purge('show-1')
+      expect(existsSync(join(root, 'show-1'))).toBe(false)
+      expect(existsSync(join(root, '.trash', 'show-1.json'))).toBe(false)
+      expect(service.snapshot().builds).toEqual([])
+      expect(service.snapshot().trash).toEqual([])
+      // Purging again is allowed (marker and directory are already gone).
+      service.purge('show-1')
+    } finally { void service.stop() }
+  })
+
+  it('purge without a marker errors for a live build', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      expect(() => service.purge('show-1')).toThrow(/not trashed/)
+      expect(existsSync(join(root, 'show-1'))).toBe(true)
+      expect(service.builds.map((build) => build.id)).toEqual(['show-1'])
+    } finally { void service.stop() }
+  })
+
+  it('errors on unknown or invalid ids', () => {
+    const root = tempRoot()
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      expect(() => service.softDelete('missing')).toThrow(/unknown build/)
+      expect(() => service.restore('missing')).toThrow(/unknown build/)
+      for (const bad of ['../escape', '.trash', '']) expect(() => service.softDelete(bad)).toThrow(/invalid build id/)
+    } finally { void service.stop() }
+  })
+
+  it('a trashed id resolves as not-found via urlFor and the hub', async () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    const service = new VizshowService({ root, port: 0 })
+    const live = await service.urlFor('show-1')
+    if (!live.ok) throw new Error(live.error)
+    service.softDelete('show-1')
+    try {
+      await expect(service.urlFor('show-1')).resolves.toEqual({ ok: false, error: 'unknown_build' })
+      // Same as a missing directory over HTTP: shell and artefact routes both 404.
+      const base = live.url.replace(/show-1\/$/, '')
+      expect((await fetch(`${base}show-1/`)).status).toBe(404)
+      expect((await fetch(`${base}show-1/index.html`)).status).toBe(404)
+    } finally {
+      await service.stop()
+    }
+  })
+
+  it('never surfaces dot directories as builds, including .trash', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done' })
+    mkdirSync(join(root, '.trash'), { recursive: true })
+    mkdirSync(join(root, '.hidden-junk'), { recursive: true })
+    writeFileSync(join(root, '.hidden-junk', 'BUILD.json'), JSON.stringify({ id: '.hidden-junk', status: 'done' }))
+    writeFileSync(join(root, '.DS_Store'), 'junk')
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      expect(service.builds.map((build) => build.id)).toEqual(['show-1'])
+      expect(service.snapshot().trash).toEqual([])
+      // The per-session scan skips dot entries too: no broken build for `.hidden-junk`.
+      expect(service.scanAll().map((entry) => entry.id)).toEqual(['show-1'])
+    } finally { void service.stop() }
+  })
+
+  it('a fresh instance reads the marker registry on start', () => {
+    const root = tempRoot()
+    writeBuild(root, 'show-1', { id: 'show-1', status: 'done', prompt: 'Kept' })
+    // A previous session's delete: marker on disk, directory still present.
+    mkdirSync(join(root, '.trash'), { recursive: true })
+    writeFileSync(join(root, '.trash', 'show-1.json'), `${JSON.stringify({ id: 'show-1', deletedAt: '2026-12-21T00:00:00.000Z' }, null, '\t')}\n`)
+    const service = new VizshowService({ root })
+    service.start()
+    try {
+      const snapshot = service.snapshot()
+      expect(snapshot.builds).toEqual([])
+      expect(snapshot.latest).toBeNull()
+      expect(snapshot.trash).toEqual([expect.objectContaining({ id: 'show-1', deletedAt: '2026-12-21T00:00:00.000Z' })])
+      // The registry is live: restore works on a fresh instance.
+      service.restore('show-1')
+      expect(service.builds.map((build) => build.id)).toEqual(['show-1'])
+    } finally { void service.stop() }
   })
 })

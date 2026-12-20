@@ -95,6 +95,8 @@ export interface VizshowBuild {
   entry: string
   prompt?: string
   createdAt?: string
+  /** When the build sits in the trash registry (`.trash/<id>.json`), the ISO-8601 delete time. */
+  deletedAt?: string
   /** Render intent stamped into BUILD.json by the build tool, when it had one. */
   intent?: VizshowBuildIntent
 }
@@ -236,6 +238,8 @@ export interface VizshowSnapshot {
   latest: VizshowBuild | null
   /** Every ready build under the output root, newest change first. */
   builds: VizshowBuild[]
+  /** Soft-deleted builds (marker under `.trash/`), newest delete first; never in `builds`. */
+  trash: VizshowBuild[]
   port: number | null
   baseUrl: string | null
 }
@@ -1228,6 +1232,12 @@ export interface PrimeWorkApi {
     forSession(sessionFile: string): Promise<VizshowSessionResult>
     /** Opens a show's NEWEST build through the same loopback resolution as a vizshow link. */
     showUrl(showId?: string): Promise<{ ok: true; url: string; build: VizshowBuild; show: VizshowShow } | { ok: false; error: string }>
+    /** Soft-deletes a LOCAL build (marker + rescan). Errors are sanitized messages. */
+    trash(buildId: string): Promise<void>
+    /** Removes a build's trash marker; the build is ready again. */
+    restore(buildId: string): Promise<void>
+    /** Permanently removes a trashed build's directory and marker. */
+    purge(buildId: string): Promise<void>
   }
 
   /**

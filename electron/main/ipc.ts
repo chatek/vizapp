@@ -687,6 +687,12 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
     return services.vizshow.urlFor(typeof buildId === 'string' ? buildId : undefined)
   })
   handle('vclaw-vizshow:preview', (_event, mode) => ensureProjectPreview({ mode: mode === 'dev' ? 'dev' : 'preview' }))
+  // Soft-delete surface: trash/restore/purge operate on the LOCAL scan only. The service owns
+  // id validation (sanitized errors) and rescans after every marker op so the changed snapshot
+  // reaches the renderer even where the flat watcher needs the nudge.
+  handle('vclaw-vizshow:trash', (_event, buildId) => services.vizshow.softDelete(String(buildId)))
+  handle('vclaw-vizshow:restore', (_event, buildId) => services.vizshow.restore(String(buildId)))
+  handle('vclaw-vizshow:purge', (_event, buildId) => services.vizshow.purge(String(buildId)))
   // The session view: resolve the selected chat session to ITS VizShow. A finished build
   // navigates to the artefact; a staging/broken/missing one navigates to the local status page
   // so the Browser explains the state instead of 404ing.

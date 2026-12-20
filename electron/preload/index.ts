@@ -229,6 +229,9 @@ const api: PrimeWorkApi = {
     shows: () => invoke<VizshowShowsSnapshot>('vclaw-vizshow:shows'),
     onShowsChanged: (callback) => subscribe<VizshowShowsSnapshot>('vclaw-vizshow:shows-changed', callback),
     showUrl: (showId?: string) => invoke<{ ok: true; url: string; build: VizshowBuild; show: VizshowShow } | { ok: false; error: string }>('vclaw-vizshow:show-url', showId ?? null),
+    trash: (buildId: string) => invoke<void>('vclaw-vizshow:trash', buildId),
+    restore: (buildId: string) => invoke<void>('vclaw-vizshow:restore', buildId),
+    purge: (buildId: string) => invoke<void>('vclaw-vizshow:purge', buildId),
   },
   suggestions: {
     subscribe: (callback) => subscribe<PromptSuggestion>('vclaw-suggestions:changed', callback),

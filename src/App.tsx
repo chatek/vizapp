@@ -1111,6 +1111,7 @@ export default function App() {
   newSessionRef.current = newSession
   const inspectorVizShows = useMemo(() => ({
     builds: vizshowBuilds,
+    trash: vizshow.snapshot?.trash ?? EMPTY_BUILDS,
     registry: registryState,
     syncPending: registrySyncPending,
     shared: registryState?.shared,
@@ -1126,7 +1127,7 @@ export default function App() {
     onOpenWeb: openWebHome,
     onOpenLocalApp: openVizShowHub,
     onOpenHosted: openHostedGallery,
-  }), [vizshowBuilds, registryState, registrySyncPending, vizShareActions, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
+  }), [vizshowBuilds, vizshow.snapshot?.trash, registryState, registrySyncPending, vizShareActions, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
   // Fetch links/eligibility when the shelf tab opens and whenever the build list gains or loses a row.
   useEffect(() => {
     if (settingsState.inspectorTab !== 'vizshows') return

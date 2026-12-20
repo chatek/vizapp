@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import type { VizshowBuild, VizshowSnapshot } from '../../src/types/api'
@@ -36,6 +36,8 @@ import { escapeShell, LOCAL_SHELL_NAV, renderShellPage, SHELL_ASSETS, SHELL_ASSE
 export const DEFAULT_VIZSHOW_PORT = 47_361
 /** Per-build staging directory prefix written by `buildVizShow` before the atomic rename. */
 const STAGING_PREFIX = '.staging-'
+/** Soft-delete registry: one marker file per trashed build, `<root>/.trash/<id>.json`. */
+const TRASH_DIR = '.trash'
 
 // vizmaster (2026-11-07): the status literal comes from the CANONICAL package — a local
 // 'done' literal is exactly what let 'built' sit unnoticed (the drift test keys on this export).
@@ -248,7 +250,7 @@ export function vizmasterProjectRoot(env: NodeJS.ProcessEnv = process.env): stri
 // keep working; the definitions are no longer duplicated here — the 'defined twice' hole
 // (which produced the built/done drift) is closed at the source.
 export { isBuildId, parseBuildManifest } from '@vizmaster/vizshow-contract'
-import { BUILD_STATUS_DONE, entryResolvesInside, isBuildId, manifestIdMatchesDir, parseBuildManifest } from '@vizmaster/vizshow-contract'
+import { BUILD_STATUS_DONE, DEFAULT_ENTRY, entryResolvesInside, isBuildId, manifestIdMatchesDir, parseBuildManifest } from '@vizmaster/vizshow-contract'
 
 /** What the local server knows about one directory that looks like a build. */
 export type VizshowScanStatus = 'done' | 'incomplete' | 'broken'
@@ -365,6 +367,7 @@ export class VizshowService {
   #watcherTarget: string | null = null
   #latest: VizshowBuild | null = null
   #builds: VizshowBuild[] = []
+  #trash: VizshowBuild[] = []
   #signature = '[]'
   #readdir: (path: string) => string[]
   #readFile: (path: string) => string
@@ -413,6 +416,7 @@ export class VizshowService {
     return {
       latest: this.#latest,
       builds: this.#builds,
+      trash: this.#trash,
       port: this.#port,
       baseUrl: this.#port === null ? null : `http://127.0.0.1:${this.#port}`,
     }
@@ -481,11 +485,17 @@ export class VizshowService {
     } catch {
       return []
     }
+    const trashed = this.#readTrashMarkers()
     const byId = new Map<string, VizshowScanEntry>()
     for (const name of names) {
+      // Dot entries are never builds; `.staging-` (the build tool's atomic-rename prefix) is
+      // the one exception. `.trash` and friends must never surface as broken builds.
+      if (name.startsWith('.') && !name.startsWith(STAGING_PREFIX)) continue
       const staging = name.startsWith(STAGING_PREFIX)
       const id = staging ? name.slice(STAGING_PREFIX.length) : name
       if (!isBuildId(id)) continue
+      // A trashed build is as absent as a deleted directory, even here.
+      if (trashed.has(id)) continue
       // A real directory and its staging sibling are one build: the real directory wins,
       // and staging is reported only while there is no real directory for that id.
       if (staging && byId.has(id)) continue
@@ -548,9 +558,14 @@ export class VizshowService {
     } catch {
       names = []
     }
+    const deletedAtById = this.#readTrashMarkers()
     const builds: VizshowBuild[] = []
     for (const name of names) {
+      // Dot entries are never builds; `.staging-` is the one exception (see scanAll).
+      if (name.startsWith('.') && !name.startsWith(STAGING_PREFIX)) continue
       if (!isBuildId(name)) continue
+      // A soft-deleted build leaves the listing: it is not servable and not "latest".
+      if (deletedAtById.has(name)) continue
       const directory = join(this.root, name)
       try {
         if (!statSync(directory).isDirectory()) continue
@@ -576,13 +591,21 @@ export class VizshowService {
       builds.push(manifest)
     }
     const sorted = builds.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || right.id.localeCompare(left.id))
+    const trash = [...deletedAtById.entries()]
+      .map(([id, deletedAt]) => this.#trashEntry(id, deletedAt))
+      .sort((left, right) => (right.deletedAt ?? '').localeCompare(left.deletedAt ?? '') || right.id.localeCompare(left.id))
     // Notify on ANY observable field, not just the count or newest id: a re-prompt can
     // rewrite the status/prompt/entry of an id in place without changing either of those.
-    const signature = JSON.stringify(sorted.map((build) => [build.id, build.status, build.createdAt ?? '', build.prompt ?? '', build.entry]))
+    // The trash half covers marker writes/removals, which the flat-watch fallback never sees.
+    const signature = JSON.stringify([
+      sorted.map((build) => [build.id, build.status, build.createdAt ?? '', build.prompt ?? '', build.entry]),
+      trash.map((build) => [build.id, build.deletedAt ?? '']),
+    ])
     const changed = signature !== this.#signature
     this.#signature = signature
     this.#builds = sorted
     this.#latest = sorted[0] ?? null
+    this.#trash = trash
     if (changed) this.#emit()
     // Upgrade the parent fallback to the root watch here, so later builds are not left
     // to cold rescans.
@@ -601,6 +624,52 @@ export class VizshowService {
     const port = await this.#ensureListening()
     if (port === null) return { ok: false, error: 'unavailable' }
     return { ok: true, url: `${this.#baseUrl(port)}/${encodeURIComponent(build.id)}/`, build }
+  }
+
+  /**
+   * Soft-deletes one build: a marker under `.trash/` hides it from the listing, the hub and
+   * `urlFor` while the directory stays on disk for `restore`. Deleting an already-marked
+   * build is a no-op. The id rules are the hub's own (`isBuildId` plus a real directory),
+   * so an id that names nothing is an error, never a silent marker.
+   */
+  softDelete(id: string): void {
+    if (!isBuildId(id)) throw new Error(`invalid build id: ${JSON.stringify(id)}`)
+    const markerPath = this.#trashMarkerPath(id)
+    if (existsSync(markerPath)) return
+    if (!this.#hasDirectory(id)) throw new Error(`unknown build: ${id}`)
+    mkdirSync(join(this.root, TRASH_DIR), { recursive: true })
+    const marker = { id, deletedAt: new Date().toISOString() }
+    writeFileSync(markerPath, `${JSON.stringify(marker, null, '\t')}\n`)
+    // Marker ops rescan DIRECTLY, not through the coalescing watch: the Linux flat-watch
+    // fallback reports nothing inside `.trash`, and the caller must observe the new state.
+    this.#scan()
+  }
+
+  /**
+   * Removes the soft-delete marker, returning the build to the listing. An id with neither
+   * a marker nor a directory is an error; a live build with no marker is already restored.
+   */
+  restore(id: string): void {
+    if (!isBuildId(id)) throw new Error(`invalid build id: ${JSON.stringify(id)}`)
+    const markerPath = this.#trashMarkerPath(id)
+    if (existsSync(markerPath)) {
+      unlinkSync(markerPath)
+      this.#scan()
+      return
+    }
+    if (!this.#hasDirectory(id)) throw new Error(`unknown build: ${id}`)
+  }
+
+  /**
+   * Hard-deletes a build: the directory AND its marker. Only a trashed build (or one whose
+   * directory is already gone) may be purged — a live build must be soft-deleted first.
+   */
+  purge(id: string): void {
+    if (!isBuildId(id)) throw new Error(`invalid build id: ${JSON.stringify(id)}`)
+    if (!existsSync(this.#trashMarkerPath(id)) && this.#hasDirectory(id)) throw new Error(`build is not trashed: ${id}`)
+    rmSync(join(this.root, id), { recursive: true, force: true })
+    rmSync(this.#trashMarkerPath(id), { force: true })
+    this.#scan()
   }
 
   #baseUrl(port: number): string { return `http://127.0.0.1:${port}` }
@@ -751,6 +820,12 @@ export class VizshowService {
     const buildMatch = /^\/([^/]+)\/?$/.exec(pathname)
     if (buildMatch && isBuildId(buildMatch[1])) {
       const id = buildMatch[1]
+      // A soft-deleted build answers exactly like a missing directory: the bytes may still
+      // sit under the root, but no URL resolves to them.
+      if (this.#isTrashed(id)) {
+        response.writeHead(404).end()
+        return
+      }
       const build = this.#servableBuild(id)
       if (build !== null) {
         this.#sendChromeDocument(request, response, this.#renderBuildShell(build, id), SHELL_DOCUMENT_CSP)
@@ -764,6 +839,14 @@ export class VizshowService {
       // rather than drawing a shell around nothing.
       const entry = this.scanAll().find((candidate) => candidate.id === id) ?? null
       this.#sendChromeDocument(request, response, renderStatusPage(entry, id, { port: this.#port, identity: this.#identity() }), STATUS_DOCUMENT_CSP)
+      return
+    }
+
+    // Artefact URLs under a soft-deleted build 404 too (same rule as the shell above);
+    // the reserved routes have all been matched by now, so the first segment is a build id.
+    const artefactMatch = /^\/([^/]+)\//.exec(pathname)
+    if (artefactMatch && isBuildId(artefactMatch[1]) && this.#isTrashed(artefactMatch[1])) {
+      response.writeHead(404).end()
       return
     }
 
@@ -856,6 +939,54 @@ export class VizshowService {
     } catch {
       return false
     }
+  }
+
+  #trashMarkerPath(id: string): string {
+    return join(this.root, TRASH_DIR, `${id}.json`)
+  }
+
+  /** The parsed marker registry, id → deletedAt. An unreadable marker deletes nothing. */
+  #readTrashMarkers(): Map<string, string> {
+    let names: string[]
+    try {
+      names = this.#readdir(join(this.root, TRASH_DIR))
+    } catch {
+      return new Map()
+    }
+    const markers = new Map<string, string>()
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue
+      const id = name.slice(0, -'.json'.length)
+      if (!isBuildId(id)) continue
+      try {
+        const marker = JSON.parse(this.#readFile(this.#trashMarkerPath(id))) as { id?: unknown; deletedAt?: unknown }
+        if (marker.id === id && typeof marker.deletedAt === 'string') markers.set(id, marker.deletedAt)
+      } catch {
+        // Unreadable marker: treat the build as not trashed (the directory still serves).
+      }
+    }
+    return markers
+  }
+
+  #isTrashed(id: string): boolean {
+    return existsSync(this.#trashMarkerPath(id))
+  }
+
+  /**
+   * A trashed build keeps its manifest fields (the directory is still on disk) plus the
+   * marker's `deletedAt`; a build whose manifest is gone degrades to the bare identity.
+   */
+  #trashEntry(id: string, deletedAt: string): VizshowBuild {
+    const directory = join(this.root, id)
+    try {
+      const manifest = parseBuildManifest(JSON.parse(this.#readFile(join(directory, 'BUILD.json'))), id)
+      if (manifest && manifest.status === BUILD_STATUS_DONE && manifestIdMatchesDir(manifest, id) && entryResolvesInside(directory, manifest.entry)) {
+        return { ...manifest, deletedAt }
+      }
+    } catch {
+      // fall through to the bare entry
+    }
+    return { id, status: BUILD_STATUS_DONE, entry: DEFAULT_ENTRY, deletedAt }
   }
 
   /**

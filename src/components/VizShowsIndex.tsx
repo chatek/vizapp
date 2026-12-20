@@ -1,4 +1,4 @@
-import { Bookmark, Check, Clock3, Copy, ExternalLink, Globe, Grid2x2, Layers, List, Lock, Monitor, Plus, RefreshCw, Search, Share2, Store, X } from 'lucide-react'
+import { Bookmark, Check, Clock3, Copy, ExternalLink, Globe, Grid2x2, Layers, List, Lock, Monitor, Plus, RefreshCw, RotateCcw, Search, Share2, Store, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, UIEvent } from 'react'
 import type { MemberOption, MemberSearchResult, RegistryEligibleBuild, RegistryLink, RegistryState, ShareGrantViewEntry, ShareLinkView, ShareListResult, SharedVizShow, VizshowBuild } from '@/types/api'
@@ -58,6 +58,8 @@ export interface VizShowsIndexProps {
   onOpenHosted?(): void
   /** Renders inside the inspector pane: no page max-width, tighter card grid. */
   compact?: boolean
+  /** Soft-deleted LOCAL builds (a `.trash/<id>.json` marker exists), newest delete first. */
+  trash?: VizshowBuild[]
 }
 
 const TAB_OPTIONS: Array<{ value: VizShowsTab; label: string }> = [
@@ -187,9 +189,11 @@ interface ShelfCardProps {
   onOpen(): void
   onTogglePin(): void
   onShare?(): void
+  /** Local builds only: soft-delete the build into the shelf's trash. */
+  onTrash?(): void
 }
 
-function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin, onShare }: ShelfCardProps) {
+function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin, onShare, onTrash }: ShelfCardProps) {
   return <article className={`viz-card${pinned ? ' is-saved' : ''}`} data-viz-card={cardKey}>
     <button type="button" className="viz-card__open" aria-label={`Open ${title}`} title={subtitle} onClick={onOpen}>
       <span className={`viz-card__art viz-card__art--${kind}`} style={artVars(seed)} aria-hidden="true" />
@@ -221,6 +225,11 @@ function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned
       >
         <Bookmark size={12} fill={pinned ? 'currentColor' : 'none'} /> {pinned ? 'Saved' : 'Save'}
       </button>
+      {onTrash ? (
+        <button type="button" className="viz-card__action" aria-label={`Move ${title} to trash`} title="Move to Trash" onClick={onTrash}>
+          <Trash2 size={12} /> Trash
+        </button>
+      ) : null}
     </span>
     {pinned ? <span className="viz-card__pin" aria-hidden="true"><Bookmark size={11} fill="currentColor" /></span> : null}
   </article>
@@ -623,6 +632,7 @@ export function VizShowsIndex({
   onOpenLocalApp,
   onOpenHosted,
   compact = false,
+  trash,
 }: VizShowsIndexProps) {
   const [restored] = useState(readSurface)
   const [mode, setMode] = useState<VizShowsMode>(restored.mode)
@@ -631,6 +641,9 @@ export function VizShowsIndex({
   const [view, setView] = useState<ShelfView>(readShelfView)
   const [pinned, setPinned] = useState<Set<string>>(readPinned)
   const [shareTarget, setShareTarget] = useState<{ ulid: string; title: string } | null>(null)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashBusy, setTrashBusy] = useState(false)
+  const [trashError, setTrashError] = useState<string | null>(null)
   const [focusKey] = useState(readFocusKey)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const browseScrollRef = useRef(restored.scrollTop)
@@ -763,6 +776,34 @@ export function VizShowsIndex({
     action()
   }
 
+  // Soft-delete surface. Actions go straight through `window.prime.vizshow`; the snapshot
+  // (builds/trash) returns via the existing onChanged push, so no local list mutation here.
+  const trashed = useMemo(() => trash ?? [], [trash])
+  const runTrashAction = useCallback(async (label: string, action: () => Promise<void>): Promise<void> => {
+    const api = window.prime?.vizshow
+    if (!api || trashBusy) return
+    setTrashBusy(true)
+    setTrashError(null)
+    try {
+      await action()
+    } catch (cause) {
+      setTrashError(`${label} failed: ${errorMessage(cause)}`)
+    } finally {
+      setTrashBusy(false)
+    }
+  }, [trashBusy])
+  const moveToTrash = useCallback((buildId: string, title: string) => {
+    void runTrashAction(`Move “${title}” to trash`, () => window.prime.vizshow.trash(buildId))
+  }, [runTrashAction])
+  const restoreFromTrash = useCallback((buildId: string, title: string) => {
+    void runTrashAction(`Restore “${title}”`, () => window.prime.vizshow.restore(buildId))
+  }, [runTrashAction])
+  const purgeBuild = useCallback((buildId: string, title: string) => {
+    if (!window.confirm(`Delete “${title}” permanently? This removes the build's files and cannot be undone.`)) return
+    void runTrashAction(`Delete “${title}” permanently`, () => window.prime.vizshow.purge(buildId))
+  }, [runTrashAction])
+  const trashControls = { trashBusy, moveToTrash, restoreFromTrash, purgeBuild }
+
   const viewToggle = <div className="segmented viz-view-toggle" role="group" aria-label="Shelf layout">
     <button
       type="button"
@@ -869,6 +910,7 @@ export function VizShowsIndex({
                   onOpen={() => openCard(build.id, () => { void onOpen(build.id) })}
                   onTogglePin={() => togglePin(build.id)}
                   onShare={shareActions && link ? () => setShareTarget({ ulid: link.ulid, title }) : undefined}
+                  onTrash={() => moveToTrash(build.id, title)}
                 />
               </li>
             })}
@@ -946,6 +988,15 @@ export function VizShowsIndex({
                     <ExternalLink size={14} />
                   </IconButton>
                 ) : null}
+                <button
+                  type="button"
+                  className="button button--compact button--quiet"
+                  disabled={trashControls.trashBusy}
+                  aria-label={`Move ${title} to trash`}
+                  onClick={() => moveToTrash(build.id, title)}
+                >
+                  <Trash2 size={12} /> Trash
+                </button>
               </li>
             })}
           </ul>
@@ -1081,6 +1132,63 @@ export function VizShowsIndex({
         )
       )}
       </div>
+      {trashed.length > 0 ? (
+        <section className="vizshows-section" aria-labelledby="vizshows-trash-title">
+          <button
+            type="button"
+            className="vizshows-mode-btn"
+            aria-expanded={trashOpen}
+            aria-controls="vizshows-trash-list"
+            onClick={() => setTrashOpen((current) => !current)}
+          >
+            Trash ({trashed.length})
+          </button>
+          {trashOpen ? (
+            <div id="vizshows-trash-list">
+              {trashError ? <p className="page-inline-error" role="alert">{trashError}</p> : null}
+              <ul className="activity-list" style={{ margin: 0, padding: 0, listStyle: 'none' }} aria-label="Trashed VizShow builds">
+                {trashed.map((build) => {
+                  const title = buildTitle(build)
+                  return <li key={build.id} className="activity-row">
+                    <span className="activity-row__main">
+                      <span className="activity-icon activity-icon--complete" aria-hidden="true"><Trash2 size={15} /></span>
+                      <span className="activity-main">
+                        <span>
+                          <strong>{title}</strong>
+                          <span className="activity-status" title="Soft-deleted">trashed</span>
+                        </span>
+                        <small>{build.id}</small>
+                        <span>
+                          <span>{build.id.length <= 18 ? build.id : `…${build.id.slice(-16)}`}</span>
+                          {build.deletedAt ? <span title="Moved to trash"><Clock3 size={11} />{formatRelative(build.deletedAt) || 'Unknown time'}</span> : null}
+                        </span>
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="button button--compact button--quiet"
+                      disabled={trashControls.trashBusy}
+                      aria-label={`Restore ${title}`}
+                      onClick={() => restoreFromTrash(build.id, title)}
+                    >
+                      <RotateCcw size={12} /> Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--compact button--quiet"
+                      disabled={trashControls.trashBusy}
+                      aria-label={`Delete ${title} permanently`}
+                      onClick={() => purgeBuild(build.id, title)}
+                    >
+                      <Trash2 size={12} /> Delete Permanently
+                    </button>
+                  </li>
+                })}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       </>) : mode === 'create' ? (
         <section className="vizshows-section" aria-labelledby="vizshows-create-title">
           <h2 className="vizshows-section__title" id="vizshows-create-title">Create a VizShow</h2>
