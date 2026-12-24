@@ -160,9 +160,18 @@ function verifyDashboardPayload(context) {
     }
     for (const [name, spec] of Object.entries(deps)) {
       if (name.startsWith('@vizmaster/')) {
-        throw new Error(
-          `vizshow payload: package.json declares ${name} (${section}) — @vizmaster/* are private workspace packages; a seeded project's npm ci resolves them against the public registry and 404s (P0)`,
-        )
+        // bundle-vizmaster.mjs vendors workspace packages under vendor/ and rewrites
+        // the spec to a local file: reference, so a seeded npm ci resolves offline.
+        const vendored =
+          typeof spec === 'string' &&
+          spec.startsWith('file:vendor/') &&
+          !spec.includes('..') &&
+          fs.existsSync(join(payload, spec.slice('file:'.length)))
+        if (!vendored) {
+          throw new Error(
+            `vizshow payload: package.json declares ${name} (${section}) — @vizmaster/* are private workspace packages; a seeded project's npm ci resolves them against the public registry and 404s (P0)`,
+          )
+        }
       }
       if (typeof spec === 'string' && spec.startsWith('workspace:')) {
         throw new Error(`vizshow payload: package.json declares ${name}@${spec} (${section}) — workspace: protocols cannot resolve outside the member repo (P0)`)
