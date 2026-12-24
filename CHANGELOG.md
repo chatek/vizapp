@@ -4,6 +4,18 @@ All notable changes to Vizmaster are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.27] - 2026-12-24
+
+### Fixed
+- VizApp's VizShows shelf can submit any ready local VizShow build for curator
+  approval, including custom lessons with no shipped catalogue intent. The
+  desktop captures a poster, uploads the pinned build artefact, records the
+  human public-listing consent, and tracks the resulting registry status.
+- Published build-backed records now play in the hosted VizShows shelf at
+  `https://vizmaster.app/play/#/vizshows`: the listing keeps them, the record
+  exposes its build entry URL, and the play surface embeds it in a sandboxed
+  build viewer.
+
 ## [1.1.26] - 2026-12-10
 
 ### Changed

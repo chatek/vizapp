@@ -724,6 +724,12 @@ export function registerIpc(services: Services, expectedRendererUrl: string): Ip
       state,
     }
   })
+  // Submit one ready local build for curator approval through the broker's human-leg chain.
+  handle('vclaw-registry:submit-local', async (_event, payload) => {
+    const service = services.registry
+    if (!service) return { status: 'error' as const, error: 'Local submission is not available' }
+    return service.submitLocal(payload)
+  })
   // A show's builds ARE vizshow build ids, so opening one is the same resolution (and the same
   // lazy loopback bind) as a `vizshow://` link — newest by the build watch's own ordering.
   handle('vclaw-vizshow:show-url', async (_event, showId) => {

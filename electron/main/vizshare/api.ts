@@ -96,6 +96,8 @@ export interface VizShowDraft {
   subject: string
   grade?: number
   lang: string
+  /** Optional creator handle sent with the desktop's human submission. */
+  handle?: string
   promptExcerpt?: string
   /** Publish-consent flag carried through the persisted draft record. */
   promptPublished?: boolean
@@ -136,6 +138,36 @@ export interface VizDraftCompletion {
   promptPublished?: boolean
 }
 
+/** One file body carried by the local-submit build upload (`PUT /:id/build`). */
+export interface VizBuildUploadFile {
+  path: string
+  contentType: string
+  /** Base64 of the exact file bytes. */
+  data: string
+}
+
+/** The trusted-renderer local-submit form body (after main validated nothing yet). */
+export interface VizLocalSubmission {
+  buildId: string
+  title: string
+  blurb: string
+  tags: string[]
+  subject: string
+  grade?: number
+  lang: string
+  handle?: string
+  consent: VizConsent
+  promptPublished?: boolean
+  poster?: { dataUrl: string }
+}
+
+/** Final human edits patched onto a record with If-Match. */
+export interface VizRecordPatch extends VizDraftEdits {
+  consent: VizConsent
+  prompt?: string
+  promptPublished?: boolean
+}
+
 export interface VizPoster {
   mime: 'image/png' | 'image/jpeg' | 'image/webp'
   bytes: Buffer
@@ -167,6 +199,7 @@ const KINDS: readonly VizKind[] = ['elucim', 'vectorplay', 'three']
 const LANG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 const HANDLE = /^[a-z0-9][a-z0-9-]{2,31}$/
 const TUTORIAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const DATA_URL = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/
 
 function fail(message: string): never {
@@ -319,6 +352,53 @@ export function parseSubmission(value: unknown): VizShareSubmission {
     ...(promptPublished === undefined ? {} : { promptPublished }),
     consent,
     poster: { dataUrl },
+  }
+}
+
+/**
+ * Validate the trusted-desktop local-submit form body. Same field bounds as
+ * `parseSubmission`, minus provenance (the human OIDC leg stamps it) and with
+ * the build id, consent union and optional poster. Public-listing consent is
+ * mandatory for a public submission.
+ */
+export function parseLocalSubmission(value: unknown): VizLocalSubmission {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('The submit body must be a JSON object')
+  const body = value as Record<string, unknown>
+  if ('prompt' in body) fail('the prompt is attached by the desktop, not the renderer')
+  const buildId = readString(body, 'buildId', 1, 128)
+  if (!BUILD_ID.test(buildId)) fail('buildId contains unsupported characters')
+  const title = readString(body, 'title', 8, 80)
+  const blurb = readString(body, 'blurb', 40, 280)
+  const tags = readTags(body.tags)
+  const subject = readString(body, 'subject', 1, 64)
+  const grade = readOptionalInteger(body, 'grade', 1, 12)
+  const lang = readString(body, 'lang', 2, 12)
+  if (!LANG.test(lang)) fail('lang must be a language tag such as "en" or "en-GB"')
+  const handle = readOptionalHandle(body, 'handle')
+  const consent = readConsent(body.consent)
+  if (!consent.publicListing) fail('public listing consent is required')
+  const promptPublished = readOptionalBoolean(body, 'promptPublished')
+  let poster: { dataUrl: string } | undefined
+  if ('poster' in body && body.poster !== undefined) {
+    const raw = body.poster
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || !('dataUrl' in raw) || typeof raw.dataUrl !== 'string') {
+      fail('poster must be { dataUrl }')
+    }
+    decodePoster(raw.dataUrl)
+    poster = { dataUrl: raw.dataUrl }
+  }
+  return {
+    buildId,
+    title,
+    blurb,
+    tags,
+    subject,
+    ...(grade === undefined ? {} : { grade }),
+    lang,
+    ...(handle === undefined ? {} : { handle }),
+    consent,
+    ...(promptPublished === undefined ? {} : { promptPublished }),
+    ...(poster === undefined ? {} : { poster }),
   }
 }
 
@@ -492,6 +572,7 @@ function agentDraftBody(draft: VizShowDraft): Record<string, unknown> {
     subject: draft.subject,
     ...(draft.grade === undefined ? {} : { grade: draft.grade }),
     lang: draft.lang,
+    ...(draft.handle === undefined ? {} : { handle: draft.handle }),
     ...(draft.promptExcerpt === undefined ? {} : { promptExcerpt: draft.promptExcerpt }),
     ...(draft.promptPublished === undefined ? {} : { promptPublished: draft.promptPublished }),
   }
@@ -517,8 +598,10 @@ export type SharedWithMeResult =
 export interface VizShowApi {
   createDraft(submission: VizShareSubmission): Promise<{ id: string; revision: number }>
   createDraftOnly(draft: VizShowDraft): Promise<{ id: string; revision: number }>
+  patchRecord(id: string, revision: number, patch: VizRecordPatch): Promise<{ revision: number }>
   uploadPoster(id: string, poster: VizPoster, ifMatch?: string): Promise<{ revision: number }>
-  submit(id: string, ifMatch?: string, consentReceipt?: string): Promise<{ revision: number }>
+  uploadBuild(id: string, files: VizBuildUploadFile[], ifMatch: string): Promise<{ revision: number; rootSha256?: string }>
+  submit(id: string, ifMatch?: string, consentReceipt?: string): Promise<{ revision: number; status?: string }>
   listMine(): Promise<unknown>
   /**
    * Members-only read: the registry's `shared-with-me` display projection,
@@ -597,6 +680,15 @@ class VizShowApiClient implements VizShowApi {
     return { id, revision: revisionFrom(result.headers, 1) }
   }
 
+  async patchRecord(id: string, revision: number, patch: VizRecordPatch): Promise<{ revision: number }> {
+    const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'if-match': `W/"${revision}"` },
+      body: JSON.stringify(patch),
+    })
+    return { revision: revisionFrom(result.headers, revision + 1) }
+  }
+
   async uploadPoster(id: string, poster: VizPoster, ifMatch = 'W/"1"'): Promise<{ revision: number }> {
     const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/poster`, {
       method: 'PUT',
@@ -611,7 +703,26 @@ class VizShowApiClient implements VizShowApi {
     return { revision: revisionFrom(result.headers, 2) }
   }
 
-  async submit(id: string, ifMatch = 'W/"2"', consentReceipt?: string): Promise<{ revision: number }> {
+  async uploadBuild(id: string, files: VizBuildUploadFile[], ifMatch: string): Promise<{ revision: number; rootSha256?: string }> {
+    const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/build`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'if-match': ifMatch },
+      body: JSON.stringify({ files }),
+    })
+    const body = result.body
+    let rootSha256: string | undefined
+    if (typeof body === 'object' && body !== null && 'rootSha256' in body && typeof body.rootSha256 === 'string') {
+      rootSha256 = body.rootSha256
+    }
+    const current = /^W\/"(\d+)"$/.exec(ifMatch)
+    const fallback = current === null ? 1 : Number(current[1]) + 1
+    return {
+      revision: revisionFrom(result.headers, fallback),
+      ...(rootSha256 === undefined ? {} : { rootSha256 }),
+    }
+  }
+
+  async submit(id: string, ifMatch = 'W/"2"', consentReceipt?: string): Promise<{ revision: number; status?: string }> {
     const result = await this.request(`/api/vizshows/${encodeURIComponent(id)}/submit`, {
       method: 'POST',
       headers: {
@@ -619,7 +730,15 @@ class VizShowApiClient implements VizShowApi {
         ...(consentReceipt === undefined || consentReceipt === '' ? {} : { 'x-consent-receipt': consentReceipt }),
       },
     })
-    return { revision: revisionFrom(result.headers, 3) }
+    const body = result.body
+    let status: string | undefined
+    if (typeof body === 'object' && body !== null && 'status' in body && typeof body.status === 'string') {
+      status = body.status
+    }
+    return {
+      revision: revisionFrom(result.headers, 3),
+      ...(status === undefined ? {} : { status }),
+    }
   }
 
   async listMine(): Promise<unknown> {

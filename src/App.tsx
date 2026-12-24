@@ -44,7 +44,7 @@ import { useStableCallback } from '@/hooks/useStableCallback'
 import { useToast } from '@/hooks/useToast'
 import { useWorkspaceActions } from '@/hooks/useWorkspaceActions'
 import { useWorkspaceRuntime } from '@/hooks/useWorkspaceRuntime'
-import { HARNESS_IDS, type AvailableCommand, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
+import { HARNESS_IDS, type AvailableCommand, type CheckoutAction, type CheckoutCatalog, type GitStatus, type HarnessId, type InspectorTab, type NativeHeartbeatRecord, type PrimeModelDescriptor, type PrimeProviderDescriptor, type ProjectRecord, type AutomationScheduleRecord, type QueuedPrompt, type RegistryLocalSubmitInput, type RegistryLocalSubmitOutcome, type RegistryState, type ScheduleTiming, type SessionRecord, type TerminalSelectionContext, type TranscriptMessage, type VizshowBuild, type VoiceTaskStarted, type WorkspaceView } from '@/types/api'
 import { VIZAPP_DOWNLOAD_URL, type ManualUpdateAvailability } from '@/types/manual-update'
 
 const Transcript = lazy(() => import('@/components/Transcript').then((module) => ({ default: module.Transcript })))
@@ -684,6 +684,21 @@ export default function App() {
       setRegistrySyncPending(false)
     }
   }, [refreshRegistry, registrySyncPending, setToast])
+  const submitRegistryLocal = useCallback(
+    async (input: RegistryLocalSubmitInput): Promise<RegistryLocalSubmitOutcome> => {
+      const api = window.prime?.registry
+      if (!api?.submitLocal) return { status: 'error', error: 'Local submission is not available in this build' }
+      try {
+        const outcome = await api.submitLocal(input)
+        if (outcome.state !== undefined) setRegistryState(outcome.state)
+        else await refreshRegistry()
+        return outcome
+      } catch (error) {
+        return { status: 'error', error: `Could not submit VizShow: ${errorMessage(error)}` }
+      }
+    },
+    [refreshRegistry],
+  )
   // `vizshow://` transcript links and the VizShow chip both hand a resolved loopback URL here.
   const vizshow = useVizshow(activeSession?.filePath)
   // The chip's VizShow button opens the loopback server's ROOT hub, never a build. A port is
@@ -1098,11 +1113,12 @@ export default function App() {
     onOpenShared: openVizshowShared,
     onOpenExternal: openVizshowBuildExternal,
     onSync: syncRegistry,
+    onSubmitLocal: submitRegistryLocal,
     onCreate: () => newSessionRef.current(),
     onOpenWeb: openWebHome,
     onOpenLocalApp: openVizShowHub,
     onOpenHosted: openHostedGallery,
-  }), [vizshowBuilds, registryState, registrySyncPending, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, openWebHome, openVizShowHub, openHostedGallery])
+  }), [vizshowBuilds, registryState, registrySyncPending, openVizshowBuild, openVizshowPublished, openVizshowShared, openVizshowBuildExternal, syncRegistry, submitRegistryLocal, openWebHome, openVizShowHub, openHostedGallery])
   // Fetch links/eligibility when the shelf tab opens and whenever the build list gains or loses a row.
   useEffect(() => {
     if (settingsState.inspectorTab !== 'vizshows') return

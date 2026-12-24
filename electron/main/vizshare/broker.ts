@@ -8,10 +8,13 @@
  * capability. Responses never allow credentials.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { VizSharePayloadError, decodePoster, parseDraft, parseDraftCompletion, parseSubmission, type VizShowApi } from './api'
+import { defaultVizshowRoot } from '../registry-sync'
 import { AGENT_ASSERTION_MAX_BYTES, storeAgentAssertion } from './agent-assertion-store'
+import { decodePoster, parseDraft, parseDraftCompletion, parseLocalSubmission, parseSubmission, VizSharePayloadError, type VizShowApi } from './api'
 import { latestBuildTrace, type VizBuildTrace } from './build-trace'
-import { OidcError, ReauthRequiredError, type OidcClient } from './oidc'
+import { type LocalBuildData, readLocalBuild } from './local-build'
+import { type LocalSubmitApi, submitLocalBuild } from './local-submit'
+import { type OidcClient, OidcError, ReauthRequiredError } from './oidc'
 
 /**
  * Page origins the share bridge accepts. 5174 is the DEFAULT PROJECT's pinned
@@ -45,6 +48,20 @@ export interface VizShareBrokerOptions {
   isCapValid: (cap: string) => boolean
   /** File-delivered same-user agent capability; replaces Origin only for the two API routes. */
   isAgentCapValid?: (cap: string) => boolean
+  /**
+   * In-memory main-process capability for `POST /v1/local/submit` (never
+   * written to disk). Agent capabilities and page capabilities are refused on
+   * that route.
+   */
+  isLocalCapValid?: (cap: string) => boolean
+  /**
+   * Registry client on the HUMAN OIDC leg used by local submissions. Required
+   * for `/v1/local/submit`; separate from `api`, whose token source may prefer
+   * the agent-assertion leg for agent drafts.
+   */
+  localApi?: LocalSubmitApi
+  /** Local build reader for `/v1/local/submit`; injectable for tests. */
+  readLocalBuild?: (buildId: string) => LocalBuildData
   /**
    * Where a pushed agent assertion lands (spec §3.2 A). Defaults to the
    * RAM-only store; injectable so route tests never share module state.
@@ -173,6 +190,7 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
 
     const method = request.method ?? 'GET'
     const agentCap = headerValue(request, 'x-vizshare-cap')
+    const localDirect = url.pathname === '/v1/local/submit' && method === 'POST' && agentCap !== null && options.isLocalCapValid?.(agentCap) === true
     // C1 rescope (§4.2): the agent capability reaches exactly POST /v1/draft
     // and GET /v1/mine. /v1/submit is origin-gated renderer traffic only —
     // it completes the consent-bearing chain, which must stay human — and
@@ -190,8 +208,9 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
 
     // Browser requests keep the Origin allow-list and CORS response. A valid
     // file-delivered agent capability is an alternative on exactly these two
-    // non-browser API routes; it never relaxes /callback or page capture.
-    if (!agentDirect) {
+    // non-browser API routes; it never relaxes /callback or page capture. The
+    // main-process local capability is the same shape on its own route.
+    if (!agentDirect && !localDirect) {
       const origin = headerValue(request, 'origin')
       if (origin === null || !(SHARE_ORIGINS as readonly string[]).includes(origin)) {
         sendJson(response, 403, { error: 'forbidden_origin' })
@@ -212,6 +231,27 @@ export function createVizShareBroker(options: VizShareBrokerOptions): VizShareRe
       }
     }
     const cap = agentDirect ? agentCap! : headerValue(request, 'x-vizshare-cap')!
+    if (url.pathname === '/v1/local/submit') {
+      requireMethod(response, method, 'POST')
+      if (method !== 'POST') return
+      if (!localDirect) {
+        sendJson(response, 403, { error: 'invalid_cap' })
+        return
+      }
+      const localApi = options.localApi
+      if (localApi === undefined) {
+        sendJson(response, 503, { error: 'local_submit_unavailable' })
+        return
+      }
+      const submission = parseLocalSubmission(await readJson(request))
+      const result = await submitLocalBuild(submission, {
+        api: localApi,
+        readLocalBuild: options.readLocalBuild ?? ((buildId: string) => readLocalBuild(defaultVizshowRoot(), buildId)),
+        ...(options.captureBuildPoster === undefined ? {} : { captureBuildPoster: options.captureBuildPoster }),
+      })
+      sendJson(response, 200, result)
+      return
+    }
     if (url.pathname === '/v1/capture') {
       requireMethod(response, method, 'POST')
       if (method !== 'POST') return

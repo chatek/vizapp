@@ -24,15 +24,15 @@
  * `net.fetch`) and is injectable for tests.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { once } from 'node:events'
-import { homedir } from 'node:os'
-import { createServer } from 'node:http'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { createServer } from 'node:http'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { createVizShowApi, type VizShareFetch } from './api'
 import { createRegistryTokenSource } from './agent-token-source'
-import { SHARE_ORIGINS, createVizShareBroker, type VizShareRequestListener } from './broker'
+import { createVizShowApi, type VizShareFetch } from './api'
+import { createVizShareBroker, SHARE_ORIGINS, type VizShareRequestListener } from './broker'
 import { OidcClient, type SafeStorageLike } from './oidc'
 
 export interface VizShareWebContents {
@@ -61,6 +61,8 @@ export interface VizShareStartOptions {
   session: { defaultSession: { fetch: VizShareFetch } }
   shell: { openExternal(url: string): Promise<void> }
   safeStorage?: SafeStorageLike
+  /** Hidden-window poster capture for local builds; injectable for tests. */
+  captureBuildPoster?: (buildId: string) => Promise<string | null>
   /** Tests only: replaces `session.defaultSession.fetch`. */
   fetch?: VizShareFetch
 }
@@ -72,6 +74,8 @@ export interface VizShareHandle {
   agentCapabilityPath: string
   /** C1 (§4.3): the second 0600 capability at ~/.vizmaster/vizshare-agent-cap. */
   agentCapabilityHomePath: string
+  /** In-memory main-process capability for the local submission route; never written to disk. */
+  localCap: string
   close(): Promise<void>
 }
 
@@ -135,6 +139,13 @@ export async function startVizShare(options: VizShareStartOptions): Promise<VizS
     fetch: fetchImpl,
     getAccessToken: async () => (await createRegistryTokenSource(oidc)((message) => console.log(message))).token,
   })
+  // Human publication chains never ride the pushed agent-assertion leg.
+  const humanApi = createVizShowApi({
+    fetch: fetchImpl,
+    getAccessToken: async () => oidc.accessToken(),
+  })
+  // Main-process capability for `/v1/local/submit`: memory only, never a file.
+  const localCap = randomBytes(32).toString('base64url')
 
   broker = createVizShareBroker({
     port,
@@ -148,6 +159,9 @@ export async function startVizShare(options: VizShareStartOptions): Promise<VizS
       return false
     },
     isAgentCapValid: (cap) => constantTimeEqual(agentCap, cap),
+    isLocalCapValid: (cap) => constantTimeEqual(localCap, cap),
+    localApi: humanApi,
+    ...(options.captureBuildPoster === undefined ? {} : { captureBuildPoster: options.captureBuildPoster }),
     isCaptureCapValid: (cap) => {
       for (const stored of caps.values()) {
         if (constantTimeEqual(stored, cap)) return true
@@ -201,6 +215,7 @@ export async function startVizShare(options: VizShareStartOptions): Promise<VizS
     redirectUri,
     agentCapabilityPath,
     agentCapabilityHomePath,
+    localCap,
     close: async () => {
       options.app.removeListener('web-contents-created', onWebContentsCreated)
       caps.clear()

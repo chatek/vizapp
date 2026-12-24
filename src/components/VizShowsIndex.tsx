@@ -1,9 +1,10 @@
 import { Bookmark, Clock3, ExternalLink, Globe, Grid2x2, Layers, List, Monitor, Plus, RefreshCw, Search, Store } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, UIEvent } from 'react'
-import type { RegistryEligibleBuild, RegistryLink, RegistryState, SharedVizShow, VizshowBuild } from '@/types/api'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatRelative } from '@/lib/data'
+import type { RegistryEligibleBuild, RegistryLink, RegistryLocalSubmitInput, RegistryLocalSubmitOutcome, RegistryState, SharedVizShow, VizshowBuild } from '@/types/api'
 import { EmptyState, IconButton } from './ui'
+import { VizShowsSubmitModal } from './VizShowsSubmitModal'
 
 export type VizShowsTab = 'mine' | 'published' | 'shared'
 
@@ -28,6 +29,8 @@ export interface VizShowsIndexProps {
   onOpenExternal?(buildId: string): void
   /** Uploads eligible local builds as registry drafts, then refreshes the snapshot. */
   onSync?(): void | Promise<unknown>
+  /** Submits one ready local build for curator approval. */
+  onSubmitLocal?(input: RegistryLocalSubmitInput): Promise<RegistryLocalSubmitOutcome>
   /** Starts a fresh session (Create mode). */
   onCreate?(): void
   /** Opens the hosted web surface (Create / Manage modes). */
@@ -166,9 +169,10 @@ interface ShelfCardProps {
   pinned: boolean
   onOpen(): void
   onTogglePin(): void
+  onSubmit?(): void
 }
 
-function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin }: ShelfCardProps) {
+function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned, onOpen, onTogglePin, onSubmit }: ShelfCardProps) {
   return <article className={`viz-card${pinned ? ' is-saved' : ''}`} data-viz-card={cardKey}>
     <button type="button" className="viz-card__open" aria-label={`Open ${title}`} title={subtitle} onClick={onOpen}>
       <span className={`viz-card__art viz-card__art--${kind}`} style={artVars(seed)} aria-hidden="true" />
@@ -195,6 +199,11 @@ function ShelfCard({ cardKey, seed, title, subtitle, kind, source, badge, pinned
       >
         <Bookmark size={12} fill={pinned ? 'currentColor' : 'none'} /> {pinned ? 'Saved' : 'Save'}
       </button>
+      {onSubmit ? (
+        <button type="button" className="viz-card__action" onClick={onSubmit}>
+          Submit for review
+        </button>
+      ) : null}
     </span>
     {pinned ? <span className="viz-card__pin" aria-hidden="true"><Bookmark size={11} fill="currentColor" /></span> : null}
   </article>
@@ -221,6 +230,7 @@ export function VizShowsIndex({
   sharedAuth,
   onOpenExternal,
   onSync,
+  onSubmitLocal,
   onCreate,
   onOpenWeb,
   onOpenLocalApp,
@@ -234,6 +244,7 @@ export function VizShowsIndex({
   const [view, setView] = useState<ShelfView>(readShelfView)
   const [pinned, setPinned] = useState<Set<string>>(readPinned)
   const [focusKey] = useState(readFocusKey)
+  const [submitBuild, setSubmitBuild] = useState<VizshowBuild | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const browseScrollRef = useRef(restored.scrollTop)
   const focusDoneRef = useRef(false)
@@ -331,6 +342,12 @@ export function VizShowsIndex({
   const authRequired = registry?.authRequired === true
   const linkHasConflict = (link: RegistryLink | undefined): boolean =>
     link !== undefined && link.conflict !== undefined && link.conflict !== null
+  const canSubmitBuild = (buildId: string): boolean => {
+    if (onSubmitLocal === undefined) return false
+    const link = linkByBuild.get(buildId)
+    if (link === undefined || linkHasConflict(link)) return true
+    return link.status !== 'submitted' && link.status !== 'published'
+  }
 
   const badgeFor = (build: VizshowBuild): SyncBadge => {
     const link = linkByBuild.get(build.id)
@@ -406,7 +423,7 @@ export function VizShowsIndex({
       <header className="page-header">
         <div>
           <h1>VizShows</h1>
-          <p>Interactive builds made on this desktop. Open one in the focus canvas; sync shares it as a registry draft.</p>
+          <p>Interactive builds made on this desktop. Open one in the focus canvas, or submit it for curator review.</p>
         </div>
       </header>
       {mode === 'browse' ? (<>
@@ -469,6 +486,7 @@ export function VizShowsIndex({
                   pinned={pinned.has(build.id)}
                   onOpen={() => openCard(build.id, () => { void onOpen(build.id) })}
                   onTogglePin={() => togglePin(build.id)}
+                  onSubmit={canSubmitBuild(build.id) ? () => setSubmitBuild(build) : undefined}
                 />
               </li>
             })}
@@ -520,6 +538,11 @@ export function VizShowsIndex({
                     <RefreshCw size={12} className={syncPending ? 'spin' : undefined} /> Sync
                   </button>
                 ) : null}
+                {canSubmitBuild(build.id) ? (
+                  <button type="button" className="button button--compact button--quiet" aria-label={`Submit ${title} for review`} onClick={() => setSubmitBuild(build)}>
+                    Submit for review
+                  </button>
+                ) : null}
                 {onOpenExternal ? (
                   <IconButton label={`Open ${title} in the system browser`} onClick={() => { void onOpenExternal?.(build.id) }}>
                     <ExternalLink size={14} />
@@ -533,8 +556,8 @@ export function VizShowsIndex({
         links.length === 0 ? (
           <EmptyState icon={<Layers size={24} />} title={authRequired ? 'Sign in to share / sync' : 'Nothing synced yet'}>
             {authRequired
-              ? 'Sign in to share / sync: the registry needs a session before this desktop can upload builds. Sign in, then press Sync on a build.'
-              : 'No builds have been synced yet. Press Sync on a build with a render intent to create its private registry draft — sign in to share / sync when the registry asks for a session.'}
+                      ? 'Sign in to share / sync: the registry needs a session before this desktop can upload builds. Sign in, then press Sync or Submit for review.'
+                      : 'No builds have been submitted yet. Use Submit for review on any ready local build to send it for curator approval; Sync creates a private draft for builds with a render intent.'}
           </EmptyState>
         ) : view === 'cards' ? (
           <ul className="viz-shelf" aria-label="Registry links">
@@ -687,7 +710,7 @@ export function VizShowsIndex({
       ) : (
         <section className="vizshows-section" aria-labelledby="vizshows-manage-title">
           <h2 className="vizshows-section__title" id="vizshows-manage-title">Manage registry</h2>
-          <p className="vizshows-section__copy">Sync local builds as registry drafts and open the hosted surfaces.</p>
+          <p className="vizshows-section__copy">Sync local builds as drafts, submit ready builds for review, and open the hosted surfaces.</p>
           <dl className="vizshows-status">
             <div className="vizshows-status__row">
               <dt>Last sync</dt>
@@ -749,6 +772,9 @@ export function VizShowsIndex({
           </div>
         </section>
       )}
+      {submitBuild !== null && onSubmitLocal !== undefined ? (
+        <VizShowsSubmitModal build={submitBuild} link={linkByBuild.get(submitBuild.id)} onClose={() => setSubmitBuild(null)} onSubmit={onSubmitLocal} />
+      ) : null}
     </div>
   </div>
 }

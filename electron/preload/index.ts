@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, ConnectAgentOutcome, ConnectAgentStep, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
+import type { VizshowSessionResult, AgentBrowserActivityEvent, AgentBrowserPointerEvent, AgentBrowserState, ConnectAgentOutcome, ConnectAgentStep, PrimeEventEnvelope, PrimeWorkApi, PromptCatalogueResult, PromptDraftInput, PromptDraftOutcome, PromptSuggestion, PromptSuggestionConsentRequest, PromptSuggestionInvokeResult, PromptSuggestionOutcome, ProviderAuthEvent, RegistryLocalSubmitInput, RegistryLocalSubmitOutcome, RegistryState, RegistrySyncResult, ScheduleChangeEvent, SessionChangeEvent, TerminalDataEvent, TerminalExitEvent, VclawInboxSnapshot, VizMasterPreviewResult, VizshowBuild, VizshowShow, VizshowShowsSnapshot, VizshowSnapshot } from '../../src/types/api'
 import type { VclawRosterSnapshot } from '../../src/types/roster'
 import type { FabricIntent, FabricIntentResult } from '../../src/types/fabric-intents'
 import type { A2uiPersonCardInput, A2uiSendPersonCardResult, A2uiSurfaceEvent } from '../../src/types/a2ui'
@@ -213,6 +213,7 @@ const api: PrimeWorkApi = {
   registry: {
     state: () => invoke<RegistryState>('vclaw-registry:state'),
     sync: () => invoke<RegistrySyncResult>('vclaw-registry:sync'),
+    submitLocal: (input: RegistryLocalSubmitInput) => invoke<RegistryLocalSubmitOutcome>('vclaw-registry:submit-local', input),
   },
   vizshow: {
     state: () => invoke<VizshowSnapshot>('vclaw-vizshow:state'),

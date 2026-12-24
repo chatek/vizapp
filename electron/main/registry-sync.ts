@@ -53,11 +53,21 @@ export interface RegistrySyncOptions {
   brokerUrl: string
   /** The vizshare agent capability file written by the broker at startup. */
   capPath: string
+  /** In-memory main-process capability for `POST /v1/local/submit` (never on disk). */
+  localCap?: string
   /** Injectable for tests; defaults to the process `fetch`. */
   fetchImpl?: VizShareFetch
 }
 
 export type RegistrySyncStatus = 'synced' | 'skipped' | 'pending' | 'auth_required'
+
+/** Outcome of one local submission, with the refreshed registry state. */
+export interface RegistryLocalSubmitOutcome {
+  status: 'ok' | 'auth_required' | 'error'
+  result?: { id: string; state: 'submitted'; revision: number; status: string }
+  error?: string
+  state?: RegistryState
+}
 
 /** One build's outcome from `syncAll`; the IPC layer aggregates these. */
 export interface RegistrySyncItem {
@@ -103,7 +113,7 @@ function readParams(value: unknown): Record<string, RegistryParam> | null {
   return params
 }
 
-function readIntent(value: unknown): VizshowBuildIntent | null {
+export function readIntent(value: unknown): VizshowBuildIntent | null {
   if (!isRecord(value)) return null
   const tutorialId = typeof value.tutorialId === 'string' ? value.tutorialId.trim() : ''
   if (tutorialId.length === 0 || tutorialId.length > 64) return null
@@ -199,6 +209,7 @@ export class RegistrySyncService {
   private readonly registryRoot: string
   private readonly brokerUrl: string
   private readonly capPath: string
+  private readonly localCap: string | undefined
   private readonly fetchImpl: VizShareFetch
   private lastAuthRequired = false
   private lastError: string | undefined
@@ -211,6 +222,7 @@ export class RegistrySyncService {
     this.registryRoot = resolve(options.registryRoot ?? defaultRegistryRoot())
     this.brokerUrl = options.brokerUrl.trim().replace(/\/+$/, '')
     this.capPath = options.capPath
+    this.localCap = options.localCap
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
   }
 
@@ -313,6 +325,77 @@ export class RegistrySyncService {
       }
     }
     return results
+  }
+
+  /**
+   * Submit one ready local build for curator approval through the broker's
+   * human-leg route. The broker owns the registry chain; this method records
+   * the returned link as `submitted` and returns a refreshed state. Never throws.
+   */
+  async submitLocal(payload: unknown): Promise<RegistryLocalSubmitOutcome> {
+    if (this.localCap === undefined) {
+      return { status: 'error', error: 'Local submission is not available', state: await this.state() }
+    }
+    const buildId = isRecord(payload) && typeof payload['buildId'] === 'string' ? payload['buildId'] : ''
+    let response: Response
+    try {
+      response = await this.fetchImpl(`${this.brokerUrl}/v1/local/submit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-vizshare-cap': this.localCap },
+        body: JSON.stringify(payload ?? null),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return { status: 'error', error: `Could not submit VizShow: ${message}`, state: await this.state() }
+    }
+    const body = await readJsonResponse(response)
+    if (response.status === 401) {
+      this.lastAuthRequired = true
+      return { status: 'auth_required', error: 'Sign in to submit VizShows for review', state: await this.state() }
+    }
+    if (response.status !== 200 && response.status !== 201) {
+      let detail = ''
+      if (isRecord(body)) {
+        const errorField = body['error']
+        const messageField = body['message']
+        if (isRecord(errorField) && typeof errorField['message'] === 'string') detail = errorField['message']
+        else if (typeof errorField === 'string' && typeof messageField === 'string') detail = messageField
+        else if (typeof errorField === 'string') detail = errorField
+        else if (typeof messageField === 'string') detail = messageField
+      }
+      const error = detail.length > 0 ? `Could not submit VizShow (${response.status}): ${detail}` : `Could not submit VizShow (status ${response.status})`
+      return { status: 'error', error, state: await this.state() }
+    }
+    const id = isRecord(body) ? body['id'] : undefined
+    const revision = isRecord(body) ? body['revision'] : undefined
+    if (typeof id !== 'string' || typeof revision !== 'number') {
+      return { status: 'error', error: 'The broker returned an invalid submission response', state: await this.state() }
+    }
+    const status = isRecord(body) && typeof body['status'] === 'string' ? body['status'] : 'submitted'
+    if (buildId.length > 0 && SAFE_ID.test(buildId)) {
+      const raw = readJson(join(this.vizshowRoot, buildId, 'BUILD.json'))
+      const intent = isRecord(raw) ? readIntent(raw['intent']) : null
+      const now = new Date().toISOString()
+      try {
+        writeLink(
+          {
+            schemaVersion: 1,
+            buildId,
+            ulid: id,
+            revision,
+            status: 'submitted',
+            paramsHash: hashParams(intent?.params ?? {}),
+            updatedAt: now,
+            lastSyncedAt: now,
+          },
+          this.registryRoot,
+        )
+      } catch {
+        // The submission stands; the local link is a best-effort cache.
+      }
+    }
+    return { status: 'ok', result: { id, state: 'submitted', revision, status }, state: await this.state() }
   }
 
   /** Local links plus the builds that would be drafted, the newest sync time, and the shared-with-me listing. */

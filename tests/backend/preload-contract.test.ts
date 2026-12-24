@@ -108,6 +108,7 @@ const INVOKE_CASES: Array<[domain: string, method: string, channel: string, args
   ['vclawIdentity', 'connect', 'vclaw-identity:connect', []],
   ['registry', 'state', 'vclaw-registry:state', []],
   ['registry', 'sync', 'vclaw-registry:sync', []],
+  ['registry', 'submitLocal', 'vclaw-registry:submit-local', [{ buildId: 'build-a' }]],
   ['vizshow', 'state', 'vclaw-vizshow:state', []],
   ['vizshow', 'forSession', 'vclaw-vizshow:for-session', ['/session.jsonl']],
   ['vizshow', 'shows', 'vclaw-vizshow:shows', []],

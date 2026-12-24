@@ -159,6 +159,38 @@ export interface RegistrySyncResult {
   state?: RegistryState
 }
 
+/** Real human consent union granted in the submit dialog. */
+export type RegistryConsent = { publicListing: boolean; adult: true; guardian: false } | { publicListing: boolean; adult: false; guardian: true }
+
+/** The review form a trusted renderer submits for one ready local build. */
+export interface RegistryLocalSubmitInput {
+  buildId: string
+  title: string
+  blurb: string
+  tags: string[]
+  subject: string
+  grade?: number
+  lang: string
+  handle?: string
+  consent: RegistryConsent
+  promptPublished?: boolean
+  poster?: { dataUrl: string }
+}
+
+export interface RegistryLocalSubmitResult {
+  id: string
+  state: 'submitted'
+  revision: number
+  status: string
+}
+
+export interface RegistryLocalSubmitOutcome {
+  status: 'ok' | 'auth_required' | 'error'
+  result?: RegistryLocalSubmitResult
+  error?: string
+  state?: RegistryState
+}
+
 /**
  * One creator-composed SHOW (`~/.vizmaster/shows/<id>/SHOW.json`): a named, ordered list of
  * VizShow builds. Untrusted input like every manifest — `parseShowManifest` drops what it cannot
@@ -1193,6 +1225,7 @@ export interface PrimeWorkApi {
   registry?: {
     state(): Promise<RegistryState>
     sync(): Promise<RegistrySyncResult>
+    submitLocal(input: RegistryLocalSubmitInput): Promise<RegistryLocalSubmitOutcome>
   }
 
   app: { getMeta(): Promise<AppMeta>; refreshHarnesses(): Promise<{ meta: AppMeta; settings: AppSettings }>; openExternal(url: string): Promise<boolean>; revealPath(path: string): Promise<boolean>; popupMenu(menu: ApplicationMenuName, x: number, y: number): Promise<boolean>; setTitleBarTheme(theme: TitleBarTheme): Promise<boolean>; onOpenSettings(callback: () => void): () => void; onVizFocusEscape(callback: () => void): () => void }

@@ -73,6 +73,7 @@ import { ompSessionServiceOptions } from './sessions/omp'
 import { piSessionServiceOptions } from './sessions/pi'
 import { type JsonStateStore, openDesktopStateStore, StateCompatibilityError, StateMigrationError } from './store'
 import { startVizShare } from './vizshare'
+import { captureBuildPoster } from './vizshare/build-poster'
 import { TerminalService } from './terminal'
 import { RepositoryUseGate } from './repository-use-gate'
 import { VoiceService, voiceSecretStorageStatus } from './voice'
@@ -874,13 +875,14 @@ async function bootstrap(): Promise<void> {
   await ensurePeopleFocusBridge()
   const stateStore = await openDesktopStateStore(userDataPath)
   // VizMaster@VClaw: local share broker for the dashboard (127.0.0.1)
-  const vizshare = await startVizShare({ app, session, shell, safeStorage })
+  const vizshare = await startVizShare({ app, session, shell, safeStorage, captureBuildPoster })
   // Registry drafts travel through the same loopback broker the agent tools use:
   // the broker owns the OIDC token and maps the body by buildId. Its capability
   // file is the JSON envelope written above; the service reads the inner `cap`.
   const registrySync = new RegistrySyncService({
     brokerUrl: `http://127.0.0.1:${vizshare.port}`,
     capPath: vizshare.agentCapabilityHomePath,
+    localCap: vizshare.localCap,
   })
   store = stateStore
   backgroundMode = new MacBackgroundController({

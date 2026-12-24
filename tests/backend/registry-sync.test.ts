@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { listDue, readLink, writeLink, type LinkRecord } from '../../electron/main/dataset'
-import { RegistrySyncService, deriveBlurb, deriveTitle, hashParams, type VizShareFetch } from '../../electron/main/registry-sync'
+import { type LinkRecord, listDue, readLink, writeLink } from '../../electron/main/dataset'
+import { deriveBlurb, deriveTitle, hashParams, RegistrySyncService, type VizShareFetch } from '../../electron/main/registry-sync'
 
 const tempDirs: string[] = []
 
@@ -75,13 +75,14 @@ function link(overrides: Partial<LinkRecord> = {}): LinkRecord {
 }
 
 function service(
-  options: { builds: string; registry: string; capPath: string; fetchImpl?: VizShareFetch },
+  options: { builds: string; registry: string; capPath: string; fetchImpl?: VizShareFetch; localCap?: string },
 ): RegistrySyncService {
   return new RegistrySyncService({
     vizshowRoot: options.builds,
     registryRoot: options.registry,
     brokerUrl: 'http://127.0.0.1:4567/',
     capPath: options.capPath,
+    ...(options.localCap === undefined ? {} : { localCap: options.localCap }),
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
   })
 }
@@ -271,6 +272,91 @@ describe('draft copy bounds', () => {
     expect(blurb.length).toBeGreaterThanOrEqual(40)
     expect(blurb.length).toBeLessThanOrEqual(280)
     expect(blurb).toContain('hi')
+  })
+})
+
+describe('submitLocal', () => {
+  const SUBMITTED_ID = '01SUBMITTEDVIZSHOWID00000'
+  const form = {
+    buildId: 'build-a',
+    title: 'Water cycle diagram',
+    blurb: 'A labelled water cycle diagram showing evaporation, condensation and rainfall over the sea.',
+    tags: ['vizshow'],
+    subject: 'general',
+    lang: 'en',
+    consent: { publicListing: true, adult: true, guardian: false },
+  }
+
+  function localBroker(submit: (call: BrokerCall) => Response | Promise<Response>) {
+    return broker((call) => {
+      if (call.url.endsWith('/v1/shared-with-me')) return jsonResponse(200, { shows: [] })
+      return submit(call)
+    })
+  }
+
+  it('posts with the in-memory capability and records a submitted link', async () => {
+    const builds = tempDir()
+    const registry = tempDir()
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+    writeBuild(builds, 'build-a', {
+      status: 'done',
+      prompt: PROMPT,
+      intent: { tutorialId: 'tutorial-1', kind: 'vectorplay', params: { speed: 2 } },
+    })
+    const stub = localBroker(() =>
+      jsonResponse(200, {
+        id: SUBMITTED_ID,
+        state: 'submitted',
+        revision: 5,
+        status: 'submitted',
+      }),
+    )
+
+    const outcome = await service({ builds, registry, capPath, localCap: 'local-cap', fetchImpl: stub.fetchImpl }).submitLocal(form)
+
+    expect(outcome.status).toBe('ok')
+    expect(outcome.result).toEqual({ id: SUBMITTED_ID, state: 'submitted', revision: 5, status: 'submitted' })
+    expect(outcome.state?.links).toEqual([expect.objectContaining({ buildId: 'build-a', ulid: SUBMITTED_ID, revision: 5, status: 'submitted' })])
+    const saved = readLink('build-a', registry)
+    expect(saved).toMatchObject({ buildId: 'build-a', ulid: SUBMITTED_ID, revision: 5, status: 'submitted' })
+    expect(saved?.paramsHash).toBe(hashParams({ speed: 2 }))
+
+    const submitCalls = stub.calls.filter((call) => call.url.endsWith('/v1/local/submit'))
+    expect(submitCalls).toHaveLength(1)
+    const headers = new Headers(submitCalls[0]?.init.headers)
+    expect(headers.get('x-vizshare-cap')).toBe('local-cap')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(JSON.parse(String(submitCalls[0]?.init.body))).toEqual(form)
+  })
+
+  it('maps a 401 from the broker to auth_required without writing a link', async () => {
+    const builds = tempDir()
+    const registry = tempDir()
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+    const stub = localBroker(() => jsonResponse(401, { error: 'reauth_required', message: 'Sign in again' }))
+
+    const outcome = await service({ builds, registry, capPath, localCap: 'local-cap', fetchImpl: stub.fetchImpl }).submitLocal(form)
+
+    expect(outcome.status).toBe('auth_required')
+    expect(outcome.state?.authRequired).toBe(true)
+    expect(readLink('build-a', registry)).toBeNull()
+  })
+
+  it('reports an error and never throws when the capability is absent', async () => {
+    const builds = tempDir()
+    const registry = tempDir()
+    const capPath = join(tempDir(), 'cap')
+    writeCap(capPath, 'cap-raw')
+    const stub = localBroker(() => jsonResponse(200, { id: SUBMITTED_ID, revision: 5 }))
+
+    const outcome = await service({ builds, registry, capPath, fetchImpl: stub.fetchImpl }).submitLocal(form)
+
+    expect(outcome.status).toBe('error')
+    expect(outcome.error).toContain('not available')
+    expect(stub.calls.filter((call) => call.url.endsWith('/v1/local/submit'))).toHaveLength(0)
+    expect(readLink('build-a', registry)).toBeNull()
   })
 })
 
